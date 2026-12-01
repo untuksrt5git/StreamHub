@@ -589,6 +589,7 @@ public class WebActivity extends Activity {
         web.evaluateJavascript("postMessage({fp:'pause',hold:1},'*');document.querySelectorAll('video,audio').forEach(m=>m.pause());var c=document.getElementById('fp-native');c&&c.remove()", null);
         Intent in = getIntent();
         startActivityForResult(PlayerActivity.open(this, h.url, h.dash, hd, sniffer.subtitles(), String.valueOf(web.getTitle()))
+            .putExtra("subLabels", new JSONObject(sniffer.subLabels).toString())
             .putExtra("pageTitle", String.valueOf(web.getTitle())).putExtra("pageUrl", String.valueOf(web.getUrl())).putExtra("site", site)
             .putExtra("siteUrl", siteUrl).putExtra("image", lastPoster)
             .putExtra("imdb", in.getStringExtra("imdb")).putExtra("series", in.getBooleanExtra("series", false))
@@ -842,6 +843,11 @@ public class WebActivity extends Activity {
                     } catch (Exception ignored) { }
                 });
             } catch (Exception ignored) { }
+        }
+
+        // A frame's player exposes a subtitle file it has not downloaded yet (a <track> or its settings).
+        @JavascriptInterface public void subtitle(String url, String label, String page) {
+            if (url != null && url.matches("(?i)https?://.+")) sniffer.subtitle(url, label);
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
