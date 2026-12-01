@@ -68,7 +68,7 @@ public class PlayerActivity extends Activity {
     // A server/quality switch happens on the page and starts a new stream: keep the position across it
     static long carryMs, carryAt;
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
-    static final int REQ_CAST = 7;
+    static final int REQ_CAST = 7, REQ_SUBTITLE = 8;
     String casting;                  // the TV this video was sent to, while the phone is its remote
     static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
     static final int GESTURE_BAR_DP = 140;
@@ -1661,13 +1661,18 @@ public class PlayerActivity extends Activity {
                 nums.add(n);
             }
         }
+        boolean upload = type == C.TRACK_TYPE_TEXT;
+        int uploadAt = upload ? labels.size() : -1;
+        if (upload) labels.add("Pilih file subtitle dari perangkat");
         boolean search = type == C.TRACK_TYPE_TEXT && canSearchSubs();
-        if (!search && (labels.isEmpty() || (canOff && labels.size() == 1))) { say(App.t(type == C.TRACK_TYPE_TEXT ? R.string.player_no_subs : R.string.player_no_audio)); return; }
+        if (search && (labels.isEmpty() || !canOff || labels.size() > 0)) { /* search is an additional action */ }
+        if (labels.isEmpty() || (canOff && labels.size() == 1 && !upload)) { say(App.t(type == C.TRACK_TYPE_TEXT ? R.string.player_no_subs : R.string.player_no_audio)); return; }
         int searchAt = search ? labels.size() : -1;
         if (search) labels.add(App.t(R.string.player_search_subs));
         int positionAt = type == C.TRACK_TYPE_TEXT ? labels.size() : -1;
         if (positionAt >= 0) labels.add(App.t(R.string.home_tab_settings));   // size, position, color, background, timing
         sheet(name, labels.toArray(new String[0]), (d, i) -> {
+            if (i == uploadAt) { chooseSubtitleFile(); return; }
             if (i == searchAt) { searchSubs(); return; }
             if (i == positionAt) { subtitleStyle(); return; }
             // Off keeps a file or track picked before from coming back; a track of the stream replaces a file; either way the next resume does the same
@@ -2582,8 +2587,79 @@ public class PlayerActivity extends Activity {
             .putExtra("title", title.getText().toString()), REQ_CAST);
     }
 
+    void chooseSubtitleFile() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");
+        pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/x-subrip", "text/vtt", "application/x-ssa", "text/plain", "application/octet-stream"});
+        pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(pick, REQ_SUBTITLE); }
+        catch (Exception e) { say("Pemilih file tidak tersedia pada perangkat ini"); }
+    }
+
+    private void installLocalSubtitle(Uri uri) {
+        if (uri == null || player == null) return;
+        App.io.execute(() -> {
+            java.io.File copied = null;
+            String display = "subtitle";
+            try {
+                android.database.Cursor c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+                if (c != null) {
+                    try { if (c.moveToFirst()) { String n = c.getString(0); if (n != null && !n.trim().isEmpty()) display = n; } }
+                    finally { c.close(); }
+                }
+                String lower = display.toLowerCase(Locale.ROOT);
+                String ext = lower.matches("(?s).*\\.(srt|vtt|ass|ssa)$") ? lower.substring(lower.lastIndexOf('.') + 1) : "";
+                if (ext.isEmpty()) throw new IOException("Format subtitle tidak didukung");
+                java.io.File dir = new java.io.File(getCacheDir(), "external-subs");
+                if (!dir.exists() && !dir.mkdirs()) throw new IOException("Folder cache tidak dapat dibuat");
+                copied = new java.io.File(dir, "subtitle_" + System.currentTimeMillis() + "." + ext);
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(copied)) {
+                    if (in == null) throw new IOException("File tidak dapat dibaca");
+                    byte[] buf = new byte[16384]; int n; long total = 0;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > 30L * 1024L * 1024L) throw new IOException("Ukuran subtitle melebihi 30 MB");
+                        out.write(buf, 0, n);
+                    }
+                }
+                final java.io.File ready = copied;
+                final String label = display;
+                runOnUiThread(() -> {
+                    if (player == null || isFinishing() || isDestroyed()) return;
+                    String mime = ext.equals("vtt") ? MimeTypes.TEXT_VTT
+                        : ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
+                    subList.removeIf(sc -> "local-upload".equals(sc.id));
+                    subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(ready))
+                        .setId("local-upload").setMimeType(mime).setLanguage(Locale.getDefault().getISO3Language())
+                        .setLabel(label).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build());
+                    mediaItem.setSubtitleConfigurations(subList);
+                    long pos = player.getCurrentPosition();
+                    boolean playing = player.getPlayWhenReady();
+                    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+                    player.setMediaItem(mediaItem.build(), pos);
+                    player.prepare();
+                    player.setPlayWhenReady(playing);
+                    syncCues = null;
+                    App.main.removeCallbacks(syncCheck);
+                    say("Subtitle dimuat: " + label);
+                });
+            } catch (Exception e) {
+                if (copied != null) copied.delete();
+                String message = e.getMessage() == null ? "File subtitle gagal dibaca" : e.getMessage();
+                runOnUiThread(() -> { if (player != null && !isFinishing()) say(message); });
+            }
+        });
+    }
+
     @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_SUBTITLE) {
+            if (res == RESULT_OK && data != null && data.getData() != null) installLocalSubtitle(data.getData());
+            return;
+        }
         if (req != REQ_CAST || player == null) return;
         if (data != null && data.hasExtra("at")) {
             // Stopped casting (or the TV closed the video): carry on here from where the TV was
