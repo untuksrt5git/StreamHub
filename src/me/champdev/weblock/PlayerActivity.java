@@ -1129,11 +1129,14 @@ public class PlayerActivity extends Activity {
         if (!mime.isEmpty()) item.setMimeType(mime);
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
         List<String> found = getIntent().getStringArrayListExtra("subs");
+        JSONObject pageSubLabels;
+        try { pageSubLabels = new JSONObject(String.valueOf(getIntent().getStringExtra("subLabels"))); }
+        catch (org.json.JSONException e) { pageSubLabels = new JSONObject(); }
         for (int i = 0; found != null && i < found.size(); i++) {
-            String s = found.get(i);
+            String s = found.get(i), pageLabel = pageSubLabels.optString(s);
             subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
                 .setMimeType(Sniffer.path(s).endsWith(".srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_VTT)
-                .setLabel(App.t(R.string.player_subs_file, i + 1, fileName(s))).build());
+                .setLabel(pageLabel.isEmpty() ? App.t(R.string.player_subs_file, i + 1, fileName(s)) : pageLabel).build());
         }
         item.setSubtitleConfigurations(subs);
 
