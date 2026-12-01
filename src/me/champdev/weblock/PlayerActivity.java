@@ -546,6 +546,11 @@ public class PlayerActivity extends Activity {
 
             @Override public void onStopTrackingTouch(SeekBar s) { dragging = false; commitSeek(); }
         });
+        seek.setOnKeyListener((v, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP) commitSeek();
+            return false;
+        });
         time = new TextView(this);
         time.setTextColor(Color.WHITE);
         time.setTextSize(14);
@@ -1530,7 +1535,8 @@ public class PlayerActivity extends Activity {
             if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (down) {
                     View at = getCurrentFocus(), n = at == null ? null : at.focusSearch(k == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN);
-                    if (n != null && chips.contains(n)) n.requestFocus();
+                    if (n == seek) seek.requestFocus();
+                    else if (n != null && chips.contains(n)) n.requestFocus();
                     else if (k == KeyEvent.KEYCODE_DPAD_UP) rowFocus(false);
                     else if (chipEpisodes.getVisibility() == View.VISIBLE && r == 0) chipEpisodes.performClick();   // Down again: the strip of channels / more to watch
                 }
@@ -1557,6 +1563,7 @@ public class PlayerActivity extends Activity {
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
                 showControls();
+                if (App.tv && seek.getVisibility() == View.VISIBLE) seek.requestFocus();
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_MENU:
                 if (r == 0) rowFocus(true);
