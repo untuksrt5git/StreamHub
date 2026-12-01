@@ -2,6 +2,16 @@
 
 Only the current version is kept here: each `vX.Y.Z` tag publishes the TV and Android APKs, and this section becomes the release notes.
 
+## 2.27.2-streamhub.1
+
+### ✨ New
+- StreamHub Player can load external subtitle files from device storage: SRT, VTT, ASS and SSA.
+- Site-player subtitle tracks discovered in the page are passed to the native player with their labels.
+- Ported AnantPlay 2.27.2's expanded server, audio-language and subtitle discovery from streaming pages.
+
+### 🐛 Fixed
+- Loading a local subtitle keeps the current playback position and replaces the previously selected external subtitle.
+
 ## 2.24.0
 
 ### ✨ New
