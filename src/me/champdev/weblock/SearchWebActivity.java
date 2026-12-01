@@ -78,17 +78,17 @@ public class SearchWebActivity extends Activity {
             String html="";
             try {
                 String address="https://html.duckduckgo.com/html/?q="+Uri.encode(q);
-                java.net.HttpURLConnection c=Warp.open(address); c.setInstanceFollowRedirects(true);
-                c.setConnectTimeout(12000); c.setReadTimeout(18000);
-                c.setRequestProperty("Accept","text/html"); c.connect();
-                try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                    byte[] buf=new byte[8192]; int n,total=0;
-                    while((n=in.read(buf))>0 && total<900*1024){out.write(buf,0,n);total+=n;}
-                    html=out.toString("UTF-8");
-                } finally {c.disconnect();}
+                html=downloadSearch(address, java.net.Proxy.NO_PROXY);
+                // Jika jaringan langsung memblokir DuckDuckGo, coba melalui WARP. Jangan
+                // memaksa proxy WARP pada percobaan pertama: CONNECT 502 berasal dari proxy.
+                if(html.isEmpty() && Warp.state==Warp.State.ON && Warp.port>0) {
+                    html=downloadSearch(address,new java.net.Proxy(java.net.Proxy.Type.HTTP,
+                        new java.net.InetSocketAddress("127.0.0.1",Warp.port)));
+                }
+                if(html.isEmpty()) throw new java.io.IOException("Server pencarian tidak mengirim halaman hasil.");
             } catch(Exception e) {
                 final String msg=e.getMessage()==null?"koneksi gagal":e.getMessage();
-                runOnUiThread(()->status.setText("Pencarian gagal: "+msg)); return;
+                runOnUiThread(()->status.setText("Pencarian gagal: "+msg+" (coba matikan WARP sementara atau ganti jaringan).")); return;
             }
             List<JSONObject> items=parse(html);
             runOnUiThread(()->{
@@ -97,6 +97,23 @@ public class SearchWebActivity extends Activity {
                 for(JSONObject item:items) addResult(item);
             });
         });
+    }
+
+    /** Fetch search HTML with an explicit route; avoids routing through a broken WARP CONNECT by default. */
+    private String downloadSearch(String address, java.net.Proxy proxy) throws Exception {
+        java.net.HttpURLConnection c=Warp.connect(address,proxy,12000,18000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("Accept","text/html,application/xhtml+xml");
+        c.setRequestProperty("Accept-Language","id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
+        try {
+            int code=c.getResponseCode();
+            if(code<200||code>=300) throw new java.io.IOException("HTTP "+code);
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+                byte[] buf=new byte[8192];int n,total=0;
+                while((n=in.read(buf))>0&&total<900*1024){out.write(buf,0,n);total+=n;}
+                return out.toString("UTF-8");
+            }
+        } finally { c.disconnect(); }
     }
 
     private List<JSONObject> parse(String html) {
