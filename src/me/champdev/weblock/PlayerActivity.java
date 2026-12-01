@@ -1665,7 +1665,6 @@ public class PlayerActivity extends Activity {
         int uploadAt = upload ? labels.size() : -1;
         if (upload) labels.add("Pilih file subtitle dari perangkat");
         boolean search = type == C.TRACK_TYPE_TEXT && canSearchSubs();
-        if (search && (labels.isEmpty() || !canOff || labels.size() > 0)) { /* search is an additional action */ }
         if (labels.isEmpty() || (canOff && labels.size() == 1 && !upload)) { say(App.t(type == C.TRACK_TYPE_TEXT ? R.string.player_no_subs : R.string.player_no_audio)); return; }
         int searchAt = search ? labels.size() : -1;
         if (search) labels.add(App.t(R.string.player_search_subs));
