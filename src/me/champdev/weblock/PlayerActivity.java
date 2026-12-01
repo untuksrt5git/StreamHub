@@ -1674,7 +1674,7 @@ public class PlayerActivity extends Activity {
         int positionAt = type == C.TRACK_TYPE_TEXT ? labels.size() : -1;
         if (positionAt >= 0) labels.add(App.t(R.string.home_tab_settings));   // size, position, color, background, timing
         sheet(name, labels.toArray(new String[0]), (d, i) -> {
-            if (i == uploadAt) { chooseSubtitleFile(); return; }
+            if (i == uploadAt) { subtitleRequest++; chooseSubtitleFile(); return; }
             if (i == searchAt) { searchSubs(); return; }
             if (i == positionAt) { subtitleStyle(); return; }
             // Off keeps a file or track picked before from coming back; a track of the stream replaces a file; either way the next resume does the same
@@ -2632,7 +2632,7 @@ public class PlayerActivity extends Activity {
                     if (player == null || isFinishing() || isDestroyed()) return;
                     String mime = ext.equals("vtt") ? MimeTypes.TEXT_VTT
                         : ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
-                    subList.removeIf(sc -> "local-upload".equals(sc.id));
+                    subList.removeIf(sc -> "local-upload".equals(sc.id) || "opensubtitles".equals(sc.id));
                     subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(ready))
                         .setId("local-upload").setMimeType(mime).setLanguage(Locale.getDefault().getISO3Language())
                         .setLabel(label).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build());
