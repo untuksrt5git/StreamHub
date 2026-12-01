@@ -57,6 +57,7 @@ final class Sniffer {
     void fresh() {
         manifests.clear();
         subs.clear();
+        subLabels.clear();
         armed = true;
         handed = "";
     }
