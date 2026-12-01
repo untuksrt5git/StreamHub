@@ -27,6 +27,7 @@ final class Sniffer {
 
     private final List<Hit> manifests = new CopyOnWriteArrayList<>();
     private final List<String> subs = new CopyOnWriteArrayList<>();
+    final Map<String, String> subLabels = new java.util.concurrent.ConcurrentHashMap<>();
     private final Runnable onSeen, onFound;
     private volatile boolean armed = true, pending;
     private volatile String handed = "";   // folder of the stream last given to the player
@@ -107,6 +108,13 @@ final class Sniffer {
         boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
         if (hls || dash || flv) manifest(url, dash, headers);
         else if ((p.endsWith(".vtt") || p.endsWith(".srt")) && subs.size() < 8 && !subs.contains(url)) subs.add(url);
+    }
+
+    /** A subtitle file exposed by the page player's own track/settings menu. Any thread. */
+    void subtitle(String url, String label) {
+        if (url == null || !url.matches("(?i)https?://.+")) return;
+        if (label != null && !label.trim().isEmpty()) subLabels.put(url, label.trim());
+        if (subs.size() < 12 && !subs.contains(url)) subs.add(url);
     }
 
     /** A playlist the page downloaded under a URL with no .m3u8 in it (found by its first bytes). Any thread. */
