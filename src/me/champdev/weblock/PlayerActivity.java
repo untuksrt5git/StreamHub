@@ -70,7 +70,7 @@ public class PlayerActivity extends Activity {
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
     static final int REQ_CAST = 7, REQ_SUBTITLE = 8;
     String casting;                  // the TV this video was sent to, while the phone is its remote
-    static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+    static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f};
     static final int GESTURE_BAR_DP = 140;
 
     ExoPlayer player;
@@ -530,8 +530,11 @@ public class PlayerActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         seek = new SeekBar(this);
-        seek.setFocusable(false);
-        seek.setPadding(dp(14), dp(14), dp(14), dp(14));   // a finger-sized strip to grab
+        // A proper scrubbable timeline: finger-sized on phones and reachable with a TV remote.
+        seek.setFocusable(App.tv);
+        seek.setFocusableInTouchMode(false);
+        seek.setMinimumHeight(dp(42));
+        seek.setPadding(dp(10), dp(10), dp(10), dp(10));
         seek.setProgressTintList(android.content.res.ColorStateList.valueOf(Home.ACCENT));
         seek.setThumbTintList(android.content.res.ColorStateList.valueOf(Home.ACCENT));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -548,7 +551,8 @@ public class PlayerActivity extends Activity {
         time.setTextSize(14);
         time.setPadding(0, 0, dp(10), 0);
         row.addView(time);
-        row.addView(seek, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams seekParams = new LinearLayout.LayoutParams(0, dp(46), 1);
+        row.addView(seek, seekParams);
         timeTotal = new TextView(this);
         timeTotal.setTextColor(Color.WHITE);
         timeTotal.setTextSize(14);
@@ -1501,6 +1505,21 @@ public class PlayerActivity extends Activity {
         if (step != 0 && channelStep(step) != null) {
             if (down && r == 0) playChannel(channelStep(step));
             return true;
+        }
+        if (seek != null && seek.hasFocus()) {
+            // On Android TV the timeline itself is a slider: left/right scrub it, up returns to the action buttons.
+            if (down) showControls();
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT
+                || k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) return super.dispatchKeyEvent(e);
+                if (down && r == 0) { dragging = true; commitSeek(); }
+                return true;
+            }
+            if ((k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) && down) {
+                if (k == KeyEvent.KEYCODE_DPAD_UP) rowFocus(true);
+                else { seek.clearFocus(); }
+                return true;
+            }
         }
         if (inRow()) {
             // On the action row the normal focus keys work: Left/Right move, OK presses (it clicks on key up, so pass both)
