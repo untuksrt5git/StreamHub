@@ -49,20 +49,24 @@
   let items = [];                                     // {label, on, el | opener}
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const label = e => (e.innerText || '').trim().replace(/\s+/g, ' ');
-  const junk = /reorder|drag|close|cancel|dismiss|^back\b|search all|again|^[x×✕]$/i;
-  const onTok = /^(is[-_])?(active|selected|current|checked|playing)$|[-_](active|selected|current)$/i;
+  const junk = /reorder|drag|close|cancel|dismiss|^back\b|search all|again|favou?rite|change (server|source)|^up to \d|^[x×✕]$/i;
+  const onTok = /^(is[-_])?(active|selected|current|checked|playing|sel)$|[-_](active|selected|current)$/i;
   const optSel = 'button,[role=option],[role=menuitem],[role=radio],li,a';
   const leaf = e => !e.querySelector(optSel);
 
   const isOn = e => {
+    if ([...e.querySelectorAll('*')].some(c => !c.children.length && /^(playing|now playing|current|active|selected)$/i.test((c.textContent || '').trim()))) return true;
     for (let n = e, i = 0; n && i < 4; n = n.parentElement, i++) {
+      if (i > 0 && n.querySelectorAll(optSel).length > 1) break;
       if ([...n.classList].some(t => onTok.test(t))) return true;
-      if (n.getAttribute('aria-selected') === 'true' || n.getAttribute('aria-checked') === 'true' || n.hasAttribute('aria-current')) return true;
+      const cur = n.getAttribute('aria-current');
+      if (n.getAttribute('aria-selected') === 'true' || n.getAttribute('aria-checked') === 'true' || n.getAttribute('aria-pressed') === 'true' || (cur && cur !== 'false')) return true;
     }
     return false;
   };
   const click = e => {
     if (window.__apAllowPlay) window.__apAllowPlay();   // the app pressing an episode, a server or Play: what starts next was asked for
+    if (e.matches && e.matches('a[href]')) { e.click(); return; }   // a link: its own click only (a page cancelled the synthetic mouseup, and the link went nowhere)
     for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
       e.dispatchEvent(new (t[0] === 'p' ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, view: window }));
     e.click();
@@ -75,16 +79,19 @@
     await wait(450);
   };
 
+  // a player's settings rows (Quality Auto, Playback speed Normal, Subtitles Off...): never a server or a language
+  const settingRow = /^(quality|audio|subtitles?|subtitles\/cc|captions?|cc|speed|playback( speed| settings)?|ambient( mode)?|more|settings|aspect ratio|loop|autoplay|sleep timer|subtitle settings|download|watch party|connection|source connection)\b/i;
   // 1) choices already on screen: a group of 2+ siblings that say server / source / mirror
   const named = /\b(servers?|sources?|mirrors?|providers?)\b/i;
   const meta = e => String(e.className && e.className.baseVal === undefined ? e.className : '') + ' ' + e.id + ' ' + [...e.attributes].filter(a => /^data-/.test(a.name)).map(a => a.name + a.value).join(' ');
   const onScreen = () => {
     const all = [...document.querySelectorAll('button,a,li,span,div,[role=tab],[role=button],[role=option]')].filter(e => {
       const t = label(e);
-      if (t.length < 2 || t.length > 28) return false;
+      // not a menu's own row that only says what it opens (a player's "Server" and "Provider" rows)
+      if (t.length < 2 || t.length > 28 || /^(servers?|sources?|mirrors?|providers?|episodes?|seasons?)$/i.test(t) || settingRow.test(t)) return false;
       const r = e.getBoundingClientRect();
       if (r.width < 10 || r.height < 10 || r.width > 420 || !leaf(e)) return false;
-      return /^(server|source|mirror|provider|player|embed)\b/i.test(t) || named.test(meta(e));
+      return /^(server|source|mirror|provider|player|embed)\b/i.test(t) || /\bserver$|^backup\b/i.test(t) || named.test(meta(e));
     });
     const g = new Map();
     for (const e of all) { const p = e.parentElement; if (!g.has(p)) g.set(p, []); g.get(p).push(e); }
@@ -104,7 +111,7 @@
 
   // 1b) a "Server(s)" or "Quality" heading with entries under it, even inside a popup that is hidden right now
   //     (hidden entries can still be pressed from script)
-  const headRe = /^(servers?|sources?|mirrors?|providers?)$/i, qualRe = /^(quality|qualities|resolution)$/i;
+  const headRe = /^(servers?|sources?|mirrors?|providers?)(\s*[·:(-]?\s*\d+\)?)?$/i, qualRe = /^(quality|qualities|resolution)$/i;
   // AUDIO (a language list: English, Hindi...) is its own group; SUBTITLES only marks where the audio list ends
   // (not a plain "Language" heading: that is often the site's own language switcher, whose links leave the page)
   const audioHeadRe = /^(audio|audio languages?|audio tracks?|dubs?)$/i, subsHeadRe = /^(subtitles?|captions?|cc|languages?)$/i;
@@ -112,6 +119,28 @@
   const textOf = e => [...e.querySelectorAll('*')].filter(c => !c.children.length).map(c => (c.textContent || '').trim()).filter(Boolean).join(' ') || (e.textContent || '').trim();
   // Just the name of an entry ("Lavender" of "Lavender No stream found")
   const firstText = e => [...e.querySelectorAll('*')].filter(c => !c.children.length).map(c => (c.textContent || '').trim()).find(Boolean) || (e.textContent || '').trim();
+  // A server's or language's name: its first piece that is not a badge, a number or a ping ("Theia" of "4K Theia", "Spectrum" of
+  // "01 Spectrum", "Eren" of "Eren Main 4K 404 ms")
+  const badge = /^(4k|uhd|fhd|hd|sd|hq|cam|new|hot|beta|main|backup|stable|multilang|multi-?(lang|audio)|available|unavailable|connecting…?|not checked|up to 4k|didn't play|no details|no data|measuring speed|\d+(\.\d+)?\s*mbps|waiting|found|ready|switch|playing|\d{1,3}|\d+\s*ms|\d{3,4}p|…|\.\.\.)$/i;
+  const nameOf = e => {
+    const p = [...e.querySelectorAll('*')].filter(c => !c.children.length && !c.closest('[aria-hidden=true]')).map(c => (c.textContent || '').trim()).filter(t => t && /[\p{L}\p{N}]/u.test(t));
+    // without a flag or an icon in front ("🇺🇸Miami")
+    return (p.find(t => !badge.test(t)) || p[0] || (e.textContent || '').trim()).replace(/^[\p{Extended_Pictographic}\p{Regional_Indicator}\uFE0F\u200d\s]+|[\p{Extended_Pictographic}\p{Regional_Indicator}\uFE0F\u200d\s]+$/gu, '');
+  };
+  // Elements that are on screen now: a menu that only becomes visible (already in the page) shows up as "new" against this
+  const shownSet = () => new Set([...document.getElementsByTagName('*')].filter(e => e.getClientRects().length));
+  const fresh = before => [...document.getElementsByTagName('*')].filter(e => !before.has(e) && e.getClientRects().length);
+  // A player's own button, not the site's: not in its navigation or a link, and in a box that holds a video about its size
+  // (a site's sidebar "Settings" opened the site's settings page and left the player)
+  const playerish = b => {
+    if (b.closest('nav,aside,header,footer,[role=navigation],a[href]')) return false;
+    const v = [...document.querySelectorAll('video')].sort((a, c) => c.clientWidth - a.clientWidth)[0];
+    if (!v) return false;
+    const q = v.getBoundingClientRect();
+    for (let n = b.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement)
+      if (n.contains(v)) { const r = n.getBoundingClientRect(); return r.width * r.height <= Math.max(q.width * q.height * 3, 1); }
+    return false;
+  };
   const headed = () => {
     const out = { s: [], q: [], a: [] };
     const heads = [...document.querySelectorAll('*')].filter(h => {
@@ -133,10 +162,14 @@
         const shared = others.filter(o => c.contains(o)), next = shared.find(o => after(h, o));
         const mine = e => !shared.length || (after(h, e) && (!next || after(e, next)));
         // an audio box can hold its subtitle buttons too ("External subtitles", "Upload", "Subtitle style"): languages only, no links
-        const opts = [...c.querySelectorAll(optSel)].filter(e => leaf(e) && !e.contains(h) && mine(e) && !(kind === 'a' && (e.matches('a[href]') || /subtitle|caption|upload|style|sync/i.test(textOf(e)))));
-        const names = opts.map(textOf);
-        if (opts.length >= 2 && names.every(n => n.length >= 1 && n.length <= 30 && !junk.test(n))) {
-          out[kind] = markOdd(opts.slice(0, 24).map((e, j) => ({ label: names[j], on: isOn(e), el: e })));
+        // (not the icon buttons beside each entry: a Favorite star, a pin)
+        const opts = [...c.querySelectorAll(optSel)].filter(e => leaf(e) && !e.contains(h) && mine(e) && !(kind === 'a' && (e.matches('a[href]') || /subtitle|caption|upload|style|sync|appearance|customi[sz]e|search|^off$|^none$/i.test(textOf(e))))
+          && nameOf(e) && !junk.test(e.getAttribute('aria-label') || ''));
+        // a quality reads whole ("1080p Full HD"); a server or language by its name only ("Vexon" of "Vexon Ready", "Hindi" of "Hindi BigBang")
+        const names = opts.map(kind === 'q' ? textOf : nameOf);
+        if (opts.length >= 2 && names.every(n => n.length >= 1 && n.length <= 30 && !junk.test(n)) && new Set(names).size > 1) {
+          const seen = {};
+          out[kind] = markOdd(opts.slice(0, 24).map((e, j) => { const c = seen[names[j]] = (seen[names[j]] || 0) + 1; return { label: c > 1 ? names[j] + ' #' + c : names[j], on: isOn(e), el: e }; }));
           break;
         }
       }
@@ -159,6 +192,8 @@
       // episode ranges, page numbers, years: not a server or language. (The dash is escaped: ",-–" was a range that matched
       // nearly every letter, so dropdowns like Sub / Dub or Vidstream / Mp4upload were skipped as "numbers")
       if (names.every(n => /^[\d\s.,\-–]+$/.test(n))) continue;
+      // nor the seasons ("Season 1" .. "Season 5"), whatever caption sits near it
+      if (names.every(n => /^(season|s)\s*\d+/i.test(n)) || /season/i.test(sel.getAttribute('aria-label') || sel.name || '')) continue;
       let kind = kindOf([sel.getAttribute('aria-label'), sel.name, sel.id].join(' '));
       const lab = !kind && sel.id && document.querySelector('label[for="' + CSS.escape(sel.id) + '"]');
       if (lab) kind = kindOf(lab.textContent || '');
@@ -188,7 +223,8 @@
   const combos = async () => {
     const out = { s: [], a: [], q: [] };
     for (const kind of ['a', 's']) {   // not quality: AnantPlayer picks it, and opening that menu shows on screen
-      const b = comboBtn(kind);
+      let b = comboBtn(kind);
+      if (!b && document.querySelector('video')) { await wake(); b = comboBtn(kind); }   // the player's controls hide after a few seconds
       if (!b) continue;
       const before = new Set(visibleOptions());
       click(b);
@@ -196,7 +232,7 @@
       const opts = visibleOptions().filter(o => !before.has(o));
       const names = opts.map(textOf);
       const now = firstText(b);
-      if (opts.length >= 2 && names.every(n => n.length >= 1 && n.length <= 40)) out[kind] = names.map((n, i) => ({ label: n, on: picked(opts[i]) || n === now, combo: b }));
+      if (opts.length >= 2 && names.every(n => n.length >= 1 && n.length <= 40)) out[kind] = opts.map((o, i) => ({ label: nameOf(o), on: picked(o) || names[i] === now, combo: b }));
       await closeList(b);
     }
     return out;
@@ -211,17 +247,34 @@
     return [];
   };
 
+  // 1f) <details> dropdowns: the summary says the current pick, the buttons inside are the choices (7Movies: Direct / Embed, then
+  //     BigBang, Vexon...). Pressed from script while closed. A mode list (Direct / Embed) is not a server list
+  const detailsList = () => {
+    const lists = [];
+    for (const d of document.querySelectorAll('details')) {
+      const opts = [...d.querySelectorAll(optSel)].filter(e => leaf(e) && !e.closest('summary')), names = opts.map(textOf);
+      const now = ((d.querySelector('summary') || {}).textContent || '').trim();
+      if (opts.length < 2 || !names.includes(now) || names.some(n => !n || n.length > 30 || junk.test(n)) || names.every(n => /^(direct|embed|iframe|auto)$/i.test(n))) continue;
+      lists.push(names.map((n, i) => ({ label: n, on: n === now, el: opts[i] })));
+    }
+    return lists.sort((a, b) => b.length - a.length)[0] || [];
+  };
+
   // A real list names its entries apart: a pair of "10"s (the player's skip buttons, drawn again) is not a server list
-  const distinct = l => l.length >= 2 && new Set(l.map(x => x.label)).size === l.length && !l.every(x => /^([+-]\d+|\d+\s*s(ec)?)$/i.test(x.label));
+  const distinct = l => l.length >= 2 && new Set(l.map(x => x.label)).size === l.length && !l.every(x => /^([+-]\d+|\d+\s*s(ec)?)$/i.test(x.label))
+    && !l.some(x => /^(home|movies|tv( shows)?|series|search|skip intro|watch options|log ?in|sign (in|up)|my list|discord|telegram)$/i.test(x.label));
 
   // 2) a button called Servers / Sources that opens a menu: open it, read the entries, close it again
   const openers = () => [...document.querySelectorAll('button,[role=button],a')].filter(b => {
-    const t = (b.getAttribute('aria-label') || b.title || label(b)).trim();
-    return /^(servers?|sources?|mirrors?|change (server|source))$/i.test(t);
+    const say = [b.getAttribute('aria-label'), b.title, label(b)].map(x => (x || '').trim());
+    // "Servers", "Select Direct Server", or a pill that names the current one ("Server: Jett, 1080p. Change server")
+    return say.some(t => /^(servers?|sources?|mirrors?|(change|select)( \w+)? (server|source))$/i.test(t)) || /^(server|source):/i.test(say[0])
+      || /^(server|source)\b.*\bchange (server|source)$/i.test(say[0]) || /^(server|source) ·/i.test(say[1]);
   });
   const entries = added => added.filter(e => e.matches(optSel) && leaf(e)).filter(e => {
-    const t = firstText(e);
-    return t.length >= 1 && t.length <= 30 && !junk.test(t) && !junk.test(e.getAttribute('aria-label') || '');
+    const t = nameOf(e);
+    // not the menu's own header or back row ("Servers", "Audio"), nor a guided tour's buttons
+    return t.length >= 1 && t.length <= 30 && !junk.test(t) && !junk.test(e.getAttribute('aria-label') || '') && !/^(servers?|sources?|audio|languages?|episodes?|seasons?|skip tour|next|previous)$/i.test(t) && !/^(more|show|load) (servers?|sources?)\b/i.test(textOf(e)) && !e.matches('[role=tab]') && !settingRow.test(textOf(e)) && !/tour/i.test(String(e.className));
   });
   const closeMenu = (added, op) => {
     const x = added.find(e => /close|dismiss|cancel/i.test(e.getAttribute('aria-label') || e.title || ''));
@@ -231,44 +284,68 @@
     let ops = openers();
     if (!ops.length) { await wake(); ops = openers(); }
     for (const op of ops) {
-      const before = new Set(document.getElementsByTagName('*'));
+      const before = shownSet();
       click(op);
       // the panel may slide in after the player redraws its own controls: look again a moment later
       let added = [], list = [];
       for (let i = 0; i < 3 && !distinct(list); i++) {
         await wait(i ? 500 : 700);
-        added = [...document.getElementsByTagName('*')].filter(e => !before.has(e));
-        list = entries(added).slice(0, 12).map(e => ({ label: label(e), on: isOn(e), menu: true }));
+        added = fresh(before);
+        // a first-run guide in place of the menu (Lightflix): skip it, then open the menu again
+        const tour = added.find(e => e.matches('button,[role=button]') && /^skip( the)? (tour|guide|tutorial)$/i.test(label(e) || e.textContent.trim()));
+        if (tour) { click(tour); await wait(400); click(op); await wait(700); added = fresh(before); }
+        list = entries(added).slice(0, 24).map(e => ({ label: nameOf(e), on: isOn(e), menu: true }));
+        const hs = headed().s;
+        if (distinct(hs)) list = hs.map(x => ({ label: x.label, on: x.on, menu: true }));
+        const seen = {};
+        list.forEach(x => { const n = seen[x.label] = (seen[x.label] || 0) + 1; if (n > 1) x.label += ' #' + n; });
       }
       closeMenu(added, op);
       if (distinct(list)) return list;
     }
     return [];
   };
+  // 2c) languages a player draws only once its "Audio" / "Audio & Subtitles" button is pressed (vidrift): open, read, close with Escape
+  //     (the entries stay in the page, so a pick presses them like any other)
+  const viaAudio = async () => {
+    const op = [...document.querySelectorAll('button,[role=button]')].find(b => ([b.getAttribute('aria-label'), b.title, b.textContent].some(t => /^audio( (&|and) subtitles| languages?| tracks?)?$/i.test((t || '').trim()))
+      || /^audio$/i.test(firstText(b))) && playerish(b));
+    if (!op) return [];
+    const before = shownSet();
+    click(op);
+    await wait(600);
+    let a = headed().a;
+    // a settings row ("Audio  English") that swaps the panel to the languages: the entries that came on screen
+    if (a.length < 2) { const l = entries(fresh(before)).map(e => ({ label: nameOf(e), on: isOn(e), el: e })); if (distinct(l) && l.length <= 24) a = l; }
+    for (const t of [document.activeElement, document, document.body]) if (t) t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    return a;
+  };
   // 2b) Servers hide one level deeper: a Settings button opens a menu with a "Source" / "Server" row, which opens the list
-  const settingsBtns = () => [...document.querySelectorAll('button,[role=button]')].filter(b => /^(settings?|options?|more options|menu)$/i.test((b.getAttribute('aria-label') || b.title || label(b)).trim()));
-  const sourceRow = added => added.find(e => e.matches(optSel) && /^(servers?|sources?)$/i.test(firstText(e)));
+  const settingsBtns = () => [...document.querySelectorAll('button,[role=button]')].filter(b => /^(settings?|options?|more options|menu|playback settings|player settings)$/i.test((b.getAttribute('aria-label') || b.title || label(b)).trim()) && playerish(b));
+  const ownText = e => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) { const t = n.textContent.trim(); if (t) return t; } return ''; };
+  const sourceRow = added => added.find(e => e.matches(optSel) && (/^(servers?|sources?)$/i.test(firstText(e)) || /^(servers?|sources?)$/i.test(ownText(e)) || /^(servers?|sources?)\b/i.test(textOf(e)) || /^(server|source)\b/i.test(e.getAttribute('aria-label') || '')));
   // The site may already have the Settings menu open (some keep it open after a pick): then use it instead of clicking again
   const openRow = () => [...document.querySelectorAll(optSel)].find(e => /^(servers?|sources?)$/i.test(firstText(e)) && e.closest('[role=dialog],[role=menu]'));
-  const sourceList = () => {
-    const dlg = [...document.querySelectorAll('[role=dialog],[role=menu],[role=listbox]')].reverse().find(d => /server|source/i.test(d.getAttribute('aria-label') || ''));
-    return entries([...(dlg || document.body).querySelectorAll('*')]);
+  const sourceList = before => {
+    const dlg = [...document.querySelectorAll('[role=dialog],[role=menu],[role=listbox],[role=group],[aria-label]')].reverse().find(d => !d.matches(optSel) && /server|source/i.test(d.getAttribute('aria-label') || '') && d.getClientRects().length);
+    // no labelled dialog: what came on screen once the row was pressed (the whole page held Skip Intro, Next and the like)
+    return entries(dlg ? [...dlg.querySelectorAll('*')] : before ? fresh(before) : []);
   };
   const viaSettings = async () => {
     let ops = settingsBtns();
     if (!ops.length) { await wake(); ops = settingsBtns(); }
     for (const op of ops) {
-      const before = new Set(document.getElementsByTagName('*'));
+      const before = shownSet();
       let row = openRow(), added = [];
       if (!row) {
         click(op);
         await wait(700);
-        added = [...document.getElementsByTagName('*')].filter(e => !before.has(e));
+        added = fresh(before);
         row = sourceRow(added);
       }
       let list = [];
-      if (row) { click(row); await wait(700); list = sourceList(); }
-      const names = list.map(firstText), marks = list.map(isOn);
+      if (row) { const b2 = shownSet(); click(row); await wait(700); list = sourceList(b2); }
+      const names = list.map(nameOf), marks = list.map(isOn);
       closeMenu(added, op);
       if (list.length >= 2) return names.slice(0, 24).map((n, i) => ({ label: n, on: marks[i], settings: true }));
     }
@@ -288,7 +365,7 @@
       if (!b) return;
       click(b);
       await wait(450);
-      const t = visibleOptions().find(o => textOf(o) === it.label);
+      const t = visibleOptions().find(o => nameOf(o) === it.label || textOf(o) === it.label);
       if (t) click(t); else await closeList(b);
       return;
     }
@@ -300,7 +377,7 @@
     if (it.el && document.contains(it.el)) { click(it.el); return; }
     // The page re-drew its list while it was paused: find the entry again by its name
     if (it.el) {
-      const fresh = (it.kind === 'a' ? headed().a.concat(audioToggles()) : headed()[it.kind === 'q' ? 'q' : 's']).find(x => x.label === it.label);
+      const fresh = (it.kind === 'a' ? headed().a.concat(audioToggles()) : headed()[it.kind === 'q' ? 'q' : 's'].concat(it.kind === 's' ? detailsList() : [])).find(x => x.label === it.label);
       if (fresh) { click(fresh.el); return; }
     }
     if (it.settings) {
@@ -315,9 +392,10 @@
         row = sourceRow([...document.getElementsByTagName('*')].filter(e => !before.has(e)));
       }
       if (!row) return;
+      const b2 = shownSet();
       click(row);
       await wait(700);
-      const t = sourceList().find(e => firstText(e) === it.label);
+      const t = sourceList(b2).find(e => nameOf(e) === it.label);
       if (t) click(t);
       return;
     }
@@ -327,7 +405,8 @@
     if (!op) return;
     click(op);
     await wait(700);
-    const t = [...document.querySelectorAll(optSel)].find(e => leaf(e) && label(e) === it.label);
+    const m = /^(.*) #(\d+)$/.exec(it.label), base = m ? m[1] : it.label;
+    const t = [...document.querySelectorAll(optSel)].filter(e => leaf(e) && nameOf(e) === base)[m ? +m[2] - 1 : 0];
     if (t) click(t);
   };
 
@@ -379,40 +458,64 @@
   // An episode in the page's own list: the season first (a <select>, tab or button that says "Season 2" / "S2"), then the entry
   // that says 3 / "Ep 3" / "Episode 3 - Name" (or carries data-episode / data-number 3) among 3+ such entries under one parent
   const seasonRe = n => new RegExp('^(season|s)\\s*0*' + n + '(?![0-9])', 'i');
-  const epAny = /^(e|ep|eps|episode)?\.?\s*\d{1,4}(?![0-9])/i;
-  const epRe = n => new RegExp('^(e|ep|eps|episode)?\\.?\\s*0*' + n + '(?![0-9])(?!\\s*(min|mins|h|sec|views?|st|nd|rd|th)\\b)', 'i');
+  // also "Season 1 · Episode 3" under the episode's name
+  const epAny = /^((play|reveal)\s+)?(season\s*\d+\s*[·•|,-]\s*)?(e|ep|eps|episode)?\.?\s*\d{1,4}(?![0-9])/i;
+  const epRe = n => new RegExp('^((play|reveal)\\s+)?(season\\s*\\d+\\s*[·•|,-]\\s*)?(e|ep|eps|episode)?\\.?\\s*0*' + n + '(?![0-9])(?!\\s*(min|mins|h|sec|views?|st|nd|rd|th)\\b)', 'i');
   const epNum = e => e.getAttribute('data-episode') || e.getAttribute('data-number') || e.getAttribute('data-ep');
   // A list that sits behind a button (a player's own Episodes menu, P-Stream): press "Episodes", and when the season shown is not
   // the one wanted, press the season's own button too (it opens the list of seasons)
   const shownBtn = re => [...document.querySelectorAll('button,[role=button],a')].find(b => {
     const r = b.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && re.test((label(b) || b.getAttribute('aria-label') || '').trim());
+    return r.width > 0 && r.height > 0 && re.test((label(b) || b.getAttribute('aria-label') || b.title || '').trim());
   });
   // a "Choose a season" dropdown (its label says the season shown: "Season 2 3 / 9")
-  const seasonMenu = () => [...document.querySelectorAll('button[aria-haspopup],[role=combobox]')].find(b => {
+  const seasonMenu = () => [...document.querySelectorAll('button[aria-haspopup],[role=combobox],button[aria-label]')].find(b => {
     const r = b.getBoundingClientRect();
-    return r.width > 0 && /season/i.test((b.getAttribute('aria-label') || '') + ' ' + label(b));
+    return r.width > 0 && (b.matches('[aria-haspopup],[role=combobox]') ? /season/i.test((b.getAttribute('aria-label') || '') + ' ' + label(b)) : /^(choose|select|change) season$/i.test(b.getAttribute('aria-label')));
   });
+  const epSig = () => [...document.querySelectorAll('a,button,li,[role=button],[role=option],[data-episode]')].filter(x => x.getClientRects().length && epAny.test(label(x))).slice(0, 8).map(x => label(x).slice(0, 40)).join('|');
+  const settle = async before => {
+    let last = before, still = 0;
+    for (let i = 0; i < 24; i++) {
+      await wait(300);
+      const now = epSig();
+      if (now !== before && now === last) { if (++still >= 3) return; } else still = 0;
+      last = now;
+    }
+  };
+  // a season control says "Season 2" in its own text or in its first piece ("Season 2" + "13" episodes read "Season 213")
+  const saysSeason = (x, s) => seasonRe(s).test(label(x)) || seasonRe(s).test(firstText(x));
   const seasonPick = async s => {
-    const sel = [...document.querySelectorAll('select')].find(x => [...x.options].some(o => seasonRe(s).test(o.text.trim())));
-    if (sel) {
+    // a visible dropdown first: a hidden one may drive nothing on screen (a site kept an unused copy of its season list)
+    const sels = [...document.querySelectorAll('select')].filter(x => [...x.options].some(o => seasonRe(s).test(o.text.trim())));
+    const sel = sels.find(x => x.getClientRects().length && !x.closest('[hidden]')) || sels[0];
+    // buttons, tabs, and the plain clickable boxes some sites draw (cheap text test first: this looks at every div)
+    const pills = [...document.querySelectorAll('button,a,li,[role=tab],[role=option],[role=button],[role=menuitem],div,span')].filter(x => {
+      const t = x.textContent || '';
+      return t.length < 40 && /\bs(eason)?\s*\d/i.test(t) && x.getClientRects().length && leaf(x) && !x.matches('[aria-haspopup],[role=combobox]')
+        && label(x).length < 40 && saysSeason(x, s) && (x.matches('button,a,li,[role]') || (x.childElementCount <= 3 && getComputedStyle(x).cursor === 'pointer'));
+    });
+    if (sel && (sel.getClientRects().length || !pills.length)) {
       const i = [...sel.options].findIndex(o => seasonRe(s).test(o.text.trim()));
-      if (sel.selectedIndex !== i) { choose(sel, i); await wait(1200); }
+      if (sel.selectedIndex !== i) { const b = epSig(); choose(sel, i); await settle(b); }
       return true;
     }
     const m = seasonMenu();
-    if (m && seasonRe(s).test(label(m))) return true;   // already showing that season
-    const b = [...document.querySelectorAll('button,a,li,[role=tab],[role=option],[role=button]')].find(x => leaf(x) && !x.matches('[aria-haspopup],[role=combobox]') && label(x).length < 20 && seasonRe(s).test(label(x)));
-    if (b) { if (!isOn(b)) { click(b); await wait(1200); } return true; }
+    if (m && saysSeason(m, s)) return true;   // already showing that season
+    const b = pills.sort((x, y) => x.childElementCount - y.childElementCount)[0];
+    if (b) { if (!isOn(b)) { const before = epSig(); click(b); await settle(before); } return true; }
     return false;
   };
   const episodeHit = n => {
     // its own text, or a piece of it: "E3 · 53 min" under the episode's name
-    const pieces = x => [label(x)].concat([...x.querySelectorAll('*')].filter(c => !c.children.length).map(c => (c.textContent || '').trim()).filter(t => t && t.length < 40));
-    const all = [...document.querySelectorAll('a,button,li,article,[role=button],[role=option],[data-episode],[data-number],[data-ep]')].filter(x => {
-      const t = label(x);
+    const pieces = x => [label(x), x.getAttribute('aria-label') || ''].concat([...x.querySelectorAll('*')].filter(c => !c.children.length).map(c => (c.textContent || '').trim()).filter(t => t && t.length < 40));
+    let all = [...document.querySelectorAll('a,button,li,article,[role=button],[role=option],[data-episode],[data-number],[data-ep]')].filter(x => {
+      if (x.matches('[data-season]') || x.closest('[aria-label=Seasons i],[aria-label="Choose season" i]') || (/\bseason\b/i.test(label(x)) && !/\bepisode\b|\bep?\s*\d/i.test(label(x)))) return false;
+      const t = label(x) || x.getAttribute('aria-label');
       return epNum(x) !== null || (t && t.length < 400 && pieces(x).some(p => epAny.test(p)));
     });
+    const seen = all.filter(x => x.getClientRects().length);
+    if (seen.length >= 3) all = seen;
     // 3+ entries under one parent; a row that wraps each entry with its own icons (P-Stream) puts them a level or two further apart
     for (let depth = 1; depth <= 6; depth++) {   // the closest grouping wins
       const g = new Map();
@@ -425,7 +528,12 @@
       for (const v of g.values()) {
         if (v.length < 3) continue;
         const hit = v.find(x => +epNum(x) === n) || v.find(x => pieces(x).some(p => epRe(n).test(p)));
-        if (hit) return hit;
+        if (hit) {
+          // a row that only expands its description, or a wrapper: its link (or button) is what goes to the episode
+          if (hit.matches('button[aria-expanded][aria-controls]')) { const a = hit.parentElement && hit.parentElement.querySelector('a[href]'); if (a) return a; }
+          if (!hit.matches('a,button,[role=button],[role=option]')) return hit.querySelector('a[href]') || hit.querySelector('button,[role=button]') || hit;
+          return hit;
+        }
       }
     }
     return null;
@@ -437,20 +545,40 @@
       let seasonOk = seasonDone || await seasonPick(s);
       if (!seasonOk) {
         // the season dropdown: its options may be bare numbers (1, 2, 3) once it is open
-        const menu = seasonMenu() || shownBtn(/^season\s*\d+/i);
+        const menu = seasonMenu() || shownBtn(/^season\s*\d+/i) || [...document.querySelectorAll('div,span')].find(x => x.childElementCount <= 3 && (x.textContent || '').length < 24
+          && /^season\s*\d+$/i.test((x.textContent || '').trim()) && x.getClientRects().length && getComputedStyle(x).cursor === 'pointer');
         if (menu) {
+          const before = epSig();
           click(menu);
           await wait(900);
-          const o = visibleOptions().find(x => { const t = textOf(x).trim(); return t === String(s) || seasonRe(s).test(t); });
-          if (o) { click(o); await wait(1200); seasonOk = true; } else seasonOk = await seasonPick(s);
+          const o = visibleOptions().find(x => { const t = textOf(x).trim(); return t === String(s) || seasonRe(s).test(t) || seasonRe(s).test(firstText(x)); });
+          if (o) {
+            click(o);
+            await wait(500);
+            const m2 = seasonMenu();
+            if (m2 && !saysSeason(m2, s) && visibleOptions().includes(o)) { o.focus(); for (const t of ['keydown', 'keyup']) o.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true })); }
+            await settle(before);
+            const m3 = seasonMenu();
+            seasonOk = !m3 || saysSeason(m3, s);
+          } else seasonOk = await seasonPick(s);
         }
       }
       if (seasonOk) seasonDone = true;
       const hit = seasonOk ? episodeHit(n) : null;
-      if (hit) { hit.scrollIntoView({ block: 'center' }); click(hit); return true; }
+      if (hit) {
+        hit.scrollIntoView({ block: 'center' });
+        click(hit);
+        if (/^reveal episode/i.test(hit.getAttribute('aria-label') || '')) {
+          await wait(500);
+          const row = hit.closest('li,article') || hit.parentElement, p = row && [...row.querySelectorAll('button,a')].find(x => /^play episode/i.test(x.getAttribute('aria-label') || ''));
+          if (p) click(p);
+        }
+        return true;
+      }
       if (opened) { await wait(700); continue; }
-      const menu = shownBtn(/^(episodes?|episode list|all episodes|seasons?)$/i);
-      if (!menu) { misses++; await wait(700); continue; }   // the player may not have drawn its controls yet
+      let menu = shownBtn(/^(episodes?|episode list|all episodes|seasons?)$/i);
+      if (menu && menu.matches('a[href]') && new URL(menu.href, location.href).pathname !== location.pathname) menu = null;
+      if (!menu) { misses++; await wake(); await wait(250); continue; }   // the player may not have drawn its controls yet, or hid them
       click(menu);
       opened = true;
       await wait(1000);
@@ -463,16 +591,19 @@
   const startPlayer = () => {
     try { if (window.jwplayer && jwplayer().getState && jwplayer().getState() !== 'playing') { jwplayer().play(); return true; } } catch (x) { }
     const area = e => { const r = e.getBoundingClientRect(); return r.width * r.height; };
+    const onTop = e => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; if (y < 0 || y > innerHeight) return true; const t = document.elementFromPoint(x, y); return !t || e === t || e.contains(t) || t.contains(e); };
     const b = [...document.querySelectorAll('button,[role=button],div,span,a')].filter(e => {
       const r = e.getBoundingClientRect();
-      if (r.width < 24 || r.height < 24 || r.bottom < 0 || r.top > innerHeight) return false;
+      if (r.width < 24 || r.height < 24 || r.bottom < 0 || r.top > innerHeight || !onTop(e)) return false;
       return /^play( video)?$/i.test((e.getAttribute('aria-label') || e.title || '').trim()) || playRe.test(String(e.className && e.className.baseVal === undefined ? e.className : ''));
     }).sort((x, y) => area(y) - area(x))[0];
     if (b) { click(b); return true; }
     // a title's page with its own Play / Watch now button (it leads to the player)
-    const w = [...document.querySelectorAll('button,a,[role=button]')].filter(e => {
+    const onWatch = window === top && /\/(watch|play|player)\b/i.test(location.pathname + location.hash);
+    const w = onWatch ? null : [...document.querySelectorAll('button,a,[role=button]')].filter(e => {
       const r = e.getBoundingClientRect();
-      return r.width >= 40 && r.height >= 24 && r.bottom > 0 && r.top < innerHeight * 1.5 && /^(\u25B6\s*)?(play|play now|watch|watch now|watch movie|start watching|resume)$/i.test((e.innerText || '').trim());
+      return r.width >= 40 && r.height >= 24 && r.bottom > 0 && r.top < innerHeight * 1.5 && !e.matches('[role=tab]') && onTop(e)
+        && /^(\u25B6\s*)?(play|play now|watch|watch now|watch movie|start watching|resume|continue( s\d+\s*:?\s*e\d+)?|from start)$/i.test(nameOf(e) || (e.innerText || '').trim());
     }).sort((x, y) => area(y) - area(x))[0];
     if (w) { click(w); return true; }
     const v = [...document.querySelectorAll('video')].find(x => x.paused && (x.currentSrc || x.src) && area(x) > 20000);
@@ -515,12 +646,14 @@
       // an AUDIO heading's own list (English, Hindi...) beats a guess from a menu that also holds the subtitle languages
       if (h.a.length >= 2) ns.a = h.a;
       else if (ns.a.length < 2) ns.a = audioToggles();
+      if (ns.a.length < 2) ns.a = await viaAudio();
       // a dropdown that is labelled Server / Source is the most reliable list; guessing from the look of buttons comes after it
       let sv = ns.s.length >= 2 ? ns.s : markOdd(onScreen());
       if (!distinct(sv)) sv = h.s;
+      if (!distinct(sv)) sv = detailsList();
       if (!distinct(sv) && deep) sv = await viaMenu();
       if (!distinct(sv) && deep) sv = await viaSettings();
-      if (!distinct(sv)) sv = [];
+      if (!distinct(sv) || (window !== top && d.deep === false)) sv = [];   // the top page already has the server list
       const qs = h.q.length ? h.q : ns.q;
       items = sv.map(x => Object.assign(x, { kind: 's' })).concat(qs.map(x => Object.assign(x, { kind: 'q' })))
         .concat(ns.a.length >= 2 ? ns.a.map(x => Object.assign(x, { kind: 'a' })) : []);
@@ -618,12 +751,83 @@
       const b = [...d.querySelectorAll('button,[role=button],a')].find(x => closeWord.test(((x.innerText || '').trim() || x.getAttribute('aria-label') || x.title || '').trim()) && !/discord|telegram|reddit/i.test(x.href || ''));
       if (b) { b.click(); continue; }
       const box = d.closest('[role=dialog],[aria-modal=true],dialog') || d;
-      // nothing to press: take it away, with the dimmed layer behind it, and let the page scroll again
+      // nothing to press: hide it, with the dimmed layer behind it, and let the page scroll again (hidden, not removed: a React page
+      // whose node was taken from under it threw its whole tree away and went blank)
       const back = box.parentElement && getComputedStyle(box.parentElement).position === 'fixed' ? box.parentElement : box;
-      back.remove();
+      back.style.setProperty('display', 'none', 'important');
       for (const el of [document.documentElement, document.body]) if (el && getComputedStyle(el).overflow === 'hidden') el.style.setProperty('overflow', 'auto', 'important');
     }
   };
   let n = 0;
   const t = setInterval(() => { try { sweep(); } catch (e) { } if (++n > 30) clearInterval(t); }, 1000);
+  // Subtitles a page's player has but has not downloaded (most load a file only once captions are turned on in them): its <track>
+  // elements and the .vtt / .srt addresses in its settings, with their labels, go to the app so its own player offers them (issue #37)
+  const subsSeen = new Set();
+  const harvest = () => {
+    if (!window.AnantPlay || !AnantPlay.subtitle) return;
+    const add = (u, label) => {
+      try { u = new URL(u.replace(/\\\//g, '/'), location.href).href; } catch (e) { return; }
+      // seek-bar pictures and chapter lists are .vtt files too: never subtitles
+      if (!/^https?:/.test(u) || /thumb|sprite|preview|storyboard|chapter|tiles?\b/i.test(u.split('?')[0]) || subsSeen.has(u) || subsSeen.size >= 12) return;
+      subsSeen.add(u);
+      AnantPlay.subtitle(u, (label || '').trim(), location.href);
+    };
+    document.querySelectorAll('track[src]').forEach(t => { if (!t.kind || /subtitles|captions/i.test(t.kind)) add(t.getAttribute('src'), t.label || t.srclang); });
+    const html = document.documentElement ? document.documentElement.innerHTML : '';
+    if (!/\.(vtt|srt)\b/i.test(html)) return;
+    // a player's track list: {"file": ".../en.vtt", "label": "English"} (either order, JSON slashes escaped or not)
+    for (const m of html.matchAll(/\{[^{}]{0,400}?\.(?:vtt|srt)\b[^{}]{0,400}?\}/gi)) {
+      if (/["']?kind["']?\s*:\s*["'](thumbnails|chapters|metadata|descriptions)["']/i.test(m[0])) continue;
+      const u = m[0].match(/["']?(?:file|src|url|path)["']?\s*:\s*["']([^"']+?\.(?:vtt|srt)(?:\?[^"']*)?)["']/i);
+      const l = m[0].match(/["']?(?:label|lang|language|srclang|name)["']?\s*:\s*["']([^"']{1,40})["']/i);
+      if (u) add(u[1], l && l[1]);
+    }
+    for (const m of html.matchAll(/https?:(?:\\?\/){2}[^"'\s<>()]+?\.(?:vtt|srt)(?:\?[^"'\s<>()]*)?(?=["'\s<>()])/gi)) add(m[0], '');
+  };
+  let h = 0;
+  const ht = setInterval(() => { try { harvest(); } catch (e) { } if (++h > 20) clearInterval(ht); }, 1500);
+  document.addEventListener('play', () => { try { harvest(); } catch (e) { } }, true);
+  document.addEventListener('DOMContentLoaded', () => { try { harvest(); } catch (e) { } });   // before the stream is handed over (0.7 s after it shows)
+})();
+
+// Overlay ads (top frame): an ad script puts its picture in a frame, inside a box fixed over everything at the highest
+// z-index there is, added straight to <body> or <html>: fake dialogs ("install this browser to unlock", "I'm not a robot"),
+// in-page "notifications". Their hosts change every few days, so no blocklist has them: the box gives them away.
+// It is hidden and its frames emptied (their scripts stop) as soon as it shows up, and again whenever the script brings it
+// back. Only a box whose frames the script wrote itself (srcdoc, or no address): a consent dialog sits the same way, but
+// its frame loads from its provider, and hiding it would leave the page locked behind it. A site's own dialog is part of
+// its page and carries no frame, a player is never fixed on top of everything, and the app's own button (#fp-native) is
+// left alone.
+(() => {
+  if (window !== top || window.__fpAds) return;
+  window.__fpAds = 1;
+  const frames = el => [...el.querySelectorAll('iframe'), ...(el.shadowRoot ? el.shadowRoot.querySelectorAll('iframe') : [])];
+  const written = f => f.hasAttribute('srcdoc') || !/^https?:/i.test(f.getAttribute('src') || '');
+  const isAd = el => {
+    if (!(el instanceof HTMLElement) || el.id.startsWith('fp-')) return false;
+    const s = getComputedStyle(el);
+    if (s.position !== 'fixed' || !(+s.zIndex >= 2147483000) || s.display === 'none') return false;
+    const fs = frames(el);
+    return fs.length > 0 && fs.every(written) && !el.querySelector('video');
+  };
+  const look = el => {
+    try {
+      if (!isAd(el)) return;
+      el.style.setProperty('display', 'none', 'important');
+      for (const f of frames(el)) { f.removeAttribute('srcdoc'); f.src = 'about:blank'; }
+    } catch (e) { }
+  };
+  // every 2 s for a box restyled after it was added
+  setInterval(() => { for (const p of [document.documentElement, document.body]) if (p) for (const el of p.children) look(el); }, 2000);
+  // and at once when added (its style may be set a moment later: look again then). This runs before the page has an
+  // <html>, so the document is watched for it, and <html> for <body>, as each one comes.
+  const watch = () => { for (const p of [document, document.documentElement, document.body]) if (p) added.observe(p, { childList: true }); };
+  const added = new MutationObserver(ms => {
+    for (const m of ms) for (const n of m.addedNodes) {
+      if (n === document.documentElement || n === document.body) { watch(); continue; }
+      look(n);
+      setTimeout(() => look(n), 250);
+    }
+  });
+  watch();
 })();
