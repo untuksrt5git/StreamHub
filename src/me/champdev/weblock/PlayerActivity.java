@@ -80,7 +80,7 @@ public class PlayerActivity extends Activity {
     TextView subtitle, title, time, timeTotal, notice;
     View spinner;
     ImageView playPause;
-    SeekBar seek;
+    SeekBar seek, miniSeek;
     View controls;
     String base;
     ProxySelector previousProxy;
@@ -592,6 +592,42 @@ public class PlayerActivity extends Activity {
         overlay.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         controls = overlay;
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+
+        // Persistent edge timeline: like the system brightness/volume slider, it stays
+        // visible when the full player controls fade away.
+        miniSeek = new SeekBar(this);
+        miniSeek.setMax(1000);
+        miniSeek.setProgress(0);
+        miniSeek.setFocusable(App.tv);
+        miniSeek.setFocusableInTouchMode(false);
+        miniSeek.setPadding(dp(8), 0, dp(8), 0);
+        miniSeek.setMinimumHeight(dp(24));
+        miniSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(Home.ACCENT));
+        miniSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        miniSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
+                if (fromUser && player != null) {
+                    long duration = player.getDuration();
+                    if (duration > 0 && duration != C.TIME_UNSET) {
+                        pending = duration * value / 1000L;
+                        time.setText(clock(pending));
+                        if (seek != null) seek.setProgress((int) pending);
+                    }
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { dragging = true; showControls(); }
+            @Override public void onStopTrackingTouch(SeekBar b) { dragging = false; commitSeek(); }
+        });
+        miniSeek.setOnKeyListener((v, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP) commitSeek();
+            return false;
+        });
+        FrameLayout.LayoutParams timelineParams = new FrameLayout.LayoutParams(-1, dp(18), Gravity.BOTTOM);
+        timelineParams.leftMargin = dp(2);
+        timelineParams.rightMargin = dp(2);
+        timelineParams.bottomMargin = dp(0);
+        root.addView(miniSeek, timelineParams);
         tip = new TextView(this);
         tip.setTextColor(Color.WHITE);
         tip.setTextSize(14);
@@ -1466,8 +1502,13 @@ public class PlayerActivity extends Activity {
         long dur = player.getDuration(), pos = pending >= 0 ? pending : player.getCurrentPosition();
         boolean live = dur == C.TIME_UNSET || player.isCurrentMediaItemLive();
         seek.setVisibility(live ? View.INVISIBLE : View.VISIBLE);
+        miniSeek.setVisibility(live ? View.GONE : View.VISIBLE);
         rew.setVisibility(live ? View.GONE : View.VISIBLE);
         fwd.setVisibility(live ? View.GONE : View.VISIBLE);
+        if (!live && dur > 0) {
+            miniSeek.setMax(1000);
+            if (!dragging) miniSeek.setProgress((int) Math.min(1000L, pos * 1000L / dur));
+        }
         if (!live && !dragging) {
             seek.setMax((int) dur);
             seek.setProgress((int) pos);
