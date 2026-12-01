@@ -601,9 +601,33 @@ public class PlayerActivity extends Activity {
         miniSeek.setFocusable(App.tv);
         miniSeek.setFocusableInTouchMode(false);
         miniSeek.setPadding(dp(8), 0, dp(8), 0);
-        miniSeek.setMinimumHeight(dp(24));
-        miniSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(Home.ACCENT));
-        miniSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        miniSeek.setMinimumHeight(dp(20));
+        // A slim rounded track and a compact circular thumb, close to Android's
+        // brightness/volume control rather than the large default media SeekBar.
+        GradientDrawable track = new GradientDrawable();
+        track.setShape(GradientDrawable.RECTANGLE);
+        track.setCornerRadius(dp(2));
+        track.setColor(0x80FFFFFF);
+        track.setSize(-1, dp(3));
+        GradientDrawable filled = new GradientDrawable();
+        filled.setShape(GradientDrawable.RECTANGLE);
+        filled.setCornerRadius(dp(2));
+        filled.setColor(Home.ACCENT);
+        filled.setSize(-1, dp(3));
+        android.graphics.drawable.ClipDrawable clipped = new android.graphics.drawable.ClipDrawable(
+            filled, Gravity.LEFT, android.view.Gravity.HORIZONTAL_GRAVITY_MASK);
+        android.graphics.drawable.LayerDrawable timeline = new android.graphics.drawable.LayerDrawable(
+            new android.graphics.drawable.Drawable[]{track, clipped});
+        timeline.setId(0, android.R.id.background);
+        timeline.setId(1, android.R.id.progress);
+        miniSeek.setProgressDrawable(timeline);
+        GradientDrawable knob = new GradientDrawable();
+        knob.setShape(GradientDrawable.OVAL);
+        knob.setColor(Color.WHITE);
+        knob.setStroke(dp(2), Home.ACCENT);
+        knob.setSize(dp(12), dp(12));
+        miniSeek.setThumb(knob);
+        miniSeek.setThumbOffset(dp(6));
         miniSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
                 if (fromUser && player != null) {
