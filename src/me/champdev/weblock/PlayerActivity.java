@@ -604,11 +604,11 @@ public class PlayerActivity extends Activity {
         miniSeek.setMinimumHeight(dp(20));
         // A slim rounded track and a compact circular thumb, close to Android's
         // brightness/volume control rather than the large default media SeekBar.
-        GradientDrawable track = new GradientDrawable();
-        track.setShape(GradientDrawable.RECTANGLE);
-        track.setCornerRadius(dp(2));
-        track.setColor(0x80FFFFFF);
-        track.setSize(-1, dp(3));
+        GradientDrawable timelineTrack = new GradientDrawable();
+        timelineTrack.setShape(GradientDrawable.RECTANGLE);
+        timelineTrack.setCornerRadius(dp(2));
+        timelineTrack.setColor(0x80FFFFFF);
+        timelineTrack.setSize(-1, dp(3));
         GradientDrawable filled = new GradientDrawable();
         filled.setShape(GradientDrawable.RECTANGLE);
         filled.setCornerRadius(dp(2));
@@ -617,7 +617,7 @@ public class PlayerActivity extends Activity {
         android.graphics.drawable.ClipDrawable clipped = new android.graphics.drawable.ClipDrawable(
             filled, Gravity.LEFT, android.view.Gravity.HORIZONTAL_GRAVITY_MASK);
         android.graphics.drawable.LayerDrawable timeline = new android.graphics.drawable.LayerDrawable(
-            new android.graphics.drawable.Drawable[]{track, clipped});
+            new android.graphics.drawable.Drawable[]{timelineTrack, clipped});
         timeline.setId(0, android.R.id.background);
         timeline.setId(1, android.R.id.progress);
         miniSeek.setProgressDrawable(timeline);
