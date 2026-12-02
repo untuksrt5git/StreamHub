@@ -71,6 +71,8 @@ import java.util.Map;
 /** One streaming site, full screen, with downloads, uploads, permissions, ad and pop-up blocking. */
 public class WebActivity extends Activity {
     static final int REQ_FILE = 1, REQ_STORAGE = 5, REQ_PLAY = 6;
+    // A quality label mistakenly exposed as an audio language is not a Sub / Dub option.
+    static final java.util.regex.Pattern NOT_AUDIO = java.util.regex.Pattern.compile("(?i)^(auto|\\d{3,4}p?|[248]k|[fuq]?hd|sd|hq|cam)\\b");
     // The chip that takes you back to the native player after Back
     // The Native player button: on the site's own player (the biggest video, else the biggest frame), top left, scrolling with it;
     // a tab on the right edge when there is no player to sit on
@@ -838,6 +840,7 @@ public class WebActivity extends Activity {
                         for (int i = 0; i < a.length(); i++) {
                             JSONObject o = a.getJSONObject(i);
                             String kind = o.optString("kind");
+                            if ("a".equals(kind) && NOT_AUDIO.matcher(o.getString("label")).find()) continue;   // a quality menu read as languages: no Sub / Dub on a movie
                             ("q".equals(kind) ? qualities : "a".equals(kind) ? audios : servers).put(o.getString("k"), new String[]{o.getString("label"), o.optBoolean("on") ? "1" : ""});
                         }
                     } catch (Exception ignored) { }
