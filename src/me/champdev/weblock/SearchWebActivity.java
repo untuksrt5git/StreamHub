@@ -77,15 +77,29 @@ public class SearchWebActivity extends Activity {
         App.io.execute(()->{
             String html="";
             try {
-                String address="https://html.duckduckgo.com/html/?q="+Uri.encode(q);
-                html=downloadSearch(address, java.net.Proxy.NO_PROXY);
-                // Jika jaringan langsung memblokir DuckDuckGo, coba melalui WARP. Jangan
-                // memaksa proxy WARP pada percobaan pertama: CONNECT 502 berasal dari proxy.
-                if(html.isEmpty() && Warp.state==Warp.State.ON && Warp.port>0) {
-                    html=downloadSearch(address,new java.net.Proxy(java.net.Proxy.Type.HTTP,
-                        new java.net.InetSocketAddress("127.0.0.1",Warp.port)));
+                String encoded=Uri.encode(q);
+                String[] addresses={
+                    "https://html.duckduckgo.com/html/?q="+encoded,
+                    "https://lite.duckduckgo.com/lite/?q="+encoded
+                };
+                Exception lastError=null;
+                // Try both DDG HTML frontends directly first. A failed direct attempt must not
+                // prevent trying WARP: earlier CONNECT 502 exceptions skipped the fallback.
+                for(String address:addresses) {
+                    try { html=downloadSearch(address,java.net.Proxy.NO_PROXY); if(!html.isEmpty()) break; }
+                    catch(Exception e) { lastError=e; }
                 }
-                if(html.isEmpty()) throw new java.io.IOException("Server pencarian tidak mengirim halaman hasil.");
+                if(html.isEmpty() && Warp.state==Warp.State.ON && Warp.port>0) {
+                    java.net.Proxy proxy=new java.net.Proxy(java.net.Proxy.Type.HTTP,
+                        new java.net.InetSocketAddress("127.0.0.1",Warp.port));
+                    for(String address:addresses) {
+                        try { html=downloadSearch(address,proxy); if(!html.isEmpty()) break; }
+                        catch(Exception e) { lastError=e; }
+                    }
+                }
+                if(html.isEmpty()) throw new java.io.IOException(lastError==null
+                    ? "DuckDuckGo tidak mengirim halaman hasil (HTTP/halaman kosong)."
+                    : "Koneksi DuckDuckGo gagal: "+lastError.getMessage());
             } catch(Exception e) {
                 final String msg=e.getMessage()==null?"koneksi gagal":e.getMessage();
                 runOnUiThread(()->status.setText("Pencarian gagal: "+msg+" (coba matikan WARP sementara atau ganti jaringan).")); return;
@@ -118,7 +132,7 @@ public class SearchWebActivity extends Activity {
 
     private List<JSONObject> parse(String html) {
         LinkedHashMap<String,JSONObject> out=new LinkedHashMap<>();
-        Pattern p=Pattern.compile("(?is)<a[^>]+class=[\"'][^\"']*result__a[^\"']*[\"'][^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>");
+        Pattern p=Pattern.compile("(?is)<a[^>]+class=[\"'][^\"']*(?:result__a|result-link)[^\"']*[\"'][^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>");
         Matcher m=p.matcher(html==null?"":html);
         while(m.find()&&out.size()<30){
             String url=decodeEntities(m.group(1)), title=clean(m.group(2));
