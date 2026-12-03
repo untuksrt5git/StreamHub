@@ -628,6 +628,15 @@ public class PlayerActivity extends Activity {
         knob.setSize(dp(12), dp(12));
         miniSeek.setThumb(knob);
         miniSeek.setThumbOffset(dp(6));
+        // Center-screen seek HUD with a translucent volume/brightness-style capsule.
+        final FrameLayout scrubHud = new FrameLayout(this);
+        GradientDrawable hudBg = new GradientDrawable();
+        hudBg.setCornerRadius(dp(24));
+        hudBg.setColor(0x990D0D0D);
+        hudBg.setStroke(dp(1), 0x30FFFFFF);
+        scrubHud.setBackground(hudBg);
+        scrubHud.setPadding(dp(18), dp(7), dp(18), dp(7));
+        final Runnable hideScrubHud = () -> { if (!dragging && !App.tv) scrubHud.setVisibility(View.GONE); };
         miniSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
                 if (fromUser && player != null) {
@@ -639,19 +648,36 @@ public class PlayerActivity extends Activity {
                     }
                 }
             }
-            @Override public void onStartTrackingTouch(SeekBar b) { dragging = true; showControls(); }
-            @Override public void onStopTrackingTouch(SeekBar b) { dragging = false; commitSeek(); }
+            @Override public void onStartTrackingTouch(SeekBar b) {
+                dragging = true;
+                scrubHud.setVisibility(View.VISIBLE);
+                App.main.removeCallbacks(hideScrubHud);
+                showControls();
+            }
+            @Override public void onStopTrackingTouch(SeekBar b) {
+                dragging = false;
+                commitSeek();
+                if (!App.tv) App.main.postDelayed(hideScrubHud, 1800);
+            }
         });
         miniSeek.setOnKeyListener((v, key, event) -> {
             if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
             if (event.getAction() == KeyEvent.ACTION_UP) commitSeek();
             return false;
         });
-        FrameLayout.LayoutParams timelineParams = new FrameLayout.LayoutParams(-1, dp(18), Gravity.BOTTOM);
-        timelineParams.leftMargin = dp(2);
-        timelineParams.rightMargin = dp(2);
-        timelineParams.bottomMargin = dp(0);
-        root.addView(miniSeek, timelineParams);
+        miniSeek.setOnFocusChangeListener((v, focused) -> {
+            if (focused) {
+                scrubHud.setVisibility(View.VISIBLE);
+                App.main.removeCallbacks(hideScrubHud);
+            } else if (!App.tv && !dragging) App.main.postDelayed(hideScrubHud, 1800);
+        });
+        FrameLayout.LayoutParams hudTrack = new FrameLayout.LayoutParams(-1, dp(24), Gravity.CENTER);
+        scrubHud.addView(miniSeek, hudTrack);
+        FrameLayout.LayoutParams hudParams = new FrameLayout.LayoutParams(App.tv ? dp(620) : dp(320), dp(42), Gravity.CENTER);
+        hudParams.leftMargin = dp(24);
+        hudParams.rightMargin = dp(24);
+        overlay.addView(scrubHud, hudParams);
+        scrubHud.setVisibility(App.tv ? View.VISIBLE : View.GONE);
         tip = new TextView(this);
         tip.setTextColor(Color.WHITE);
         tip.setTextSize(14);
