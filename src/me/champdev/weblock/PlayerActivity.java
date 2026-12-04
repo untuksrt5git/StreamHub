@@ -81,7 +81,10 @@ public class PlayerActivity extends Activity {
     View spinner;
     ImageView playPause;
     SeekBar seek, miniSeek;
-    View controls;
+    View controls, scrubHud;
+    TextView scrubLabel;
+    boolean centerScrubbing;
+    long centerScrubStart, centerScrubTarget;
     String base;
     ProxySelector previousProxy;
     boolean dragging;
@@ -629,13 +632,20 @@ public class PlayerActivity extends Activity {
         miniSeek.setThumb(knob);
         miniSeek.setThumbOffset(dp(6));
         // Center-screen seek HUD with a translucent volume/brightness-style capsule.
-        final FrameLayout scrubHud = new FrameLayout(this);
+        scrubHud = new FrameLayout(this);
         GradientDrawable hudBg = new GradientDrawable();
         hudBg.setCornerRadius(dp(24));
         hudBg.setColor(0x990D0D0D);
         hudBg.setStroke(dp(1), 0x30FFFFFF);
         scrubHud.setBackground(hudBg);
         scrubHud.setPadding(dp(18), dp(7), dp(18), dp(7));
+        scrubLabel = new TextView(this);
+        scrubLabel.setTextColor(Color.WHITE);
+        scrubLabel.setTextSize(14);
+        scrubLabel.setGravity(Gravity.CENTER);
+        scrubLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        scrubLabel.setText("00:00 / 00:00");
+        scrubHud.addView(scrubLabel, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         final Runnable hideScrubHud = () -> { if (!dragging && !App.tv) scrubHud.setVisibility(View.GONE); };
         miniSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
@@ -645,6 +655,7 @@ public class PlayerActivity extends Activity {
                         pending = duration * value / 1000L;
                         time.setText(clock(pending));
                         if (seek != null) seek.setProgress((int) pending);
+                        if (scrubLabel != null) scrubLabel.setText(clock(pending) + " / " + clock(duration));
                     }
                 }
             }
@@ -848,13 +859,52 @@ public class PlayerActivity extends Activity {
                 downX = ev.getX();
                 downY = ev.getY();
                 swipeKind = 0;
+                centerScrubbing = false;
                 return false;
             case MotionEvent.ACTION_MOVE: {
+                if (centerScrubbing) {
+                    if (player == null || player.isCurrentMediaItemLive()) return true;
+                    long duration = player.getDuration();
+                    if (duration <= 0 || duration == C.TIME_UNSET) return true;
+                    float dx = ev.getX() - downX;
+                    long delta = Math.round(duration * dx / (v.getWidth() * 1.5f));
+                    centerScrubTarget = Math.max(0, Math.min(duration, centerScrubStart + delta));
+                    pending = centerScrubTarget;
+                    miniSeek.setProgress((int) (pending * 1000L / duration));
+                    if (seek != null) seek.setProgress((int) pending);
+                    time.setText(clock(pending));
+                    scrubLabel.setText((delta >= 0 ? "+" : "−") + clock(Math.abs(delta)) + "   " + clock(pending) + " / " + clock(duration));
+                    scrubLabel.bringToFront();
+                    scrubHud.setVisibility(View.VISIBLE);
+                    return true;
+                }
                 if (swipeKind < 0) return false;
                 float dx = ev.getX() - downX, dy = ev.getY() - downY;
                 if (swipeKind == 0) {
                     float slop = dp(14);
-                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) { swipeKind = -1; return false; }
+                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                        if (!App.tv && player != null && !player.isCurrentMediaItemLive()
+                            && Math.abs(dy) < slop && downX > v.getWidth() * 0.22f && downX < v.getWidth() * 0.78f
+                            && downY > v.getHeight() * 0.22f && downY < v.getHeight() * 0.78f) {
+                            long duration = player.getDuration();
+                            if (duration > 0 && duration != C.TIME_UNSET) {
+                                centerScrubbing = true;
+                                centerScrubStart = player.getCurrentPosition();
+                                centerScrubTarget = centerScrubStart;
+                                dragging = true;
+                                pending = centerScrubStart;
+                                scrubHud.setVisibility(View.VISIBLE);
+                                scrubLabel.setText("±00:00   " + clock(centerScrubStart) + " / " + clock(duration));
+                                scrubLabel.bringToFront();
+                                MotionEvent c = MotionEvent.obtain(ev);
+                                c.setAction(MotionEvent.ACTION_CANCEL);
+                                v.onTouchEvent(c);
+                                c.recycle();
+                                return true;
+                            }
+                        }
+                        swipeKind = -1; return false;
+                    }
                     if (Math.abs(dy) < slop) return false;
                     if (!swipeOn() || downX < dp(28) || downX > v.getWidth() - dp(28)) { swipeKind = -1; return false; }   // off in Settings, or the screen's edge (the system's back swipe)
                     swipeKind = downX < v.getWidth() / 2f ? 1 : 2;
@@ -886,6 +936,14 @@ public class PlayerActivity extends Activity {
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                if (centerScrubbing) {
+                    centerScrubbing = false;
+                    dragging = false;
+                    commitSeek();
+                    miniSeek.bringToFront();
+                    if (!App.tv) App.main.postDelayed(() -> { if (!dragging && scrubHud != null) scrubHud.setVisibility(View.GONE); }, 1800);
+                    return true;
+                }
                 boolean was = swipeKind > 0;
                 swipeKind = 0;
                 if (was) App.main.postDelayed(() -> gesture.setVisibility(View.GONE), 600);
@@ -2512,6 +2570,7 @@ public class PlayerActivity extends Activity {
         player.setPlayWhenReady(playing);
         say(App.t(R.string.player_subs_lang, Subs.language(sub.lang)));
         // Auto-sync: once enough has played, line the file up with the speech (a release with a recap is often minutes off)
+        restoreSubtitleTiming();
         syncCues = null;
         syncTries = 0;
         syncSet = Subs.delayMs;
@@ -2523,6 +2582,25 @@ public class PlayerActivity extends Activity {
         });
         App.main.removeCallbacks(syncCheck);
         App.main.postDelayed(syncCheck, 45000);
+    }
+
+    /** Stable per-title/episode key, so subtitle auto-sync survives quality/server switches and app restarts. */
+    String subtitleTimingKey() {
+        String titleKey = History.cleanTitle(String.valueOf(getIntent().getStringExtra("pageTitle")), String.valueOf(getIntent().getStringExtra("site")));
+        int[] pe = pageEpisode();
+        String episode = pe == null ? "movie" : "s" + pe[0] + "e" + pe[1];
+        String imdb = String.valueOf(getIntent().getStringExtra("imdb"));
+        String raw = (imdb.startsWith("tt") ? imdb : titleKey.toLowerCase(Locale.ROOT)) + ":" + episode;
+        return "subtitleTiming:" + Integer.toHexString(raw.hashCode());
+    }
+
+    void restoreSubtitleTiming() {
+        String key = subtitleTimingKey();
+        if (App.prefs.contains(key)) Subs.delayMs = App.prefs.getLong(key, Subs.delayMs);
+    }
+
+    void saveSubtitleTiming(long delay) {
+        App.prefs.edit().putLong(subtitleTimingKey(), delay).apply();
     }
 
     /** Every 45 s (8 times at most) until the file is lined up with the speech, unless you set the timing yourself. */
@@ -2540,6 +2618,7 @@ public class PlayerActivity extends Activity {
                     if (Math.abs(d - Subs.delayMs) < 250) return;   // already in sync
                     boolean jump = Math.abs(d - Subs.delayMs) > 5000;
                     Subs.delayMs = syncSet = d;
+                    saveSubtitleTiming(d);
                     if (jump) player.seekTo(player.getCurrentPosition());   // the subtitle track picks up its new place
                     say(App.t(R.string.player_subs_synced, Subs.delayLabel()));
                 });
