@@ -3101,7 +3101,8 @@ public class Home extends Activity {
                 boolean dash = lower.matches(".*\\.mpd(?:[?#].*)?$");
                 startActivity(PlayerActivity.open(this, playUrl, dash, headers, new ArrayList<>(), title)
                     .putExtra("mime", mediaMime(playUrl)).putExtra("pageTitle", title)
-                    .putExtra("pageUrl", sourcePage).putExtra("site", playbackHost).putExtra("siteUrl", sourcePage));
+                    .putExtra("pageUrl", sourcePage).putExtra("site", playbackHost).putExtra("siteUrl", sourcePage)
+                    .putExtra("image", poster));
             } else {
                 startActivity(WebActivity.open(this, playbackHost, sourcePage, sourcePage));
             }
@@ -3125,7 +3126,8 @@ public class Home extends Activity {
                             boolean dash = lower.matches(".*\\.mpd(?:[?#].*)?$");
                             startActivity(PlayerActivity.open(this, embedPage, dash, headers, new ArrayList<>(), title)
                                 .putExtra("mime", mediaMime(embedPage)).putExtra("pageTitle", title)
-                                .putExtra("pageUrl", sourcePage).putExtra("site", hostForPlayback).putExtra("siteUrl", sourcePage));
+                                .putExtra("pageUrl", sourcePage).putExtra("site", hostForPlayback).putExtra("siteUrl", sourcePage)
+                                .putExtra("image", poster));
                         } else {
                             Toast.makeText(this, "Belum ada URL media langsung. Buka halaman sumber agar StreamHub mencoba mendeteksi videonya.", Toast.LENGTH_LONG).show();
                             startActivity(WebActivity.open(this, hostForPlayback, sourcePage, sourcePage));
