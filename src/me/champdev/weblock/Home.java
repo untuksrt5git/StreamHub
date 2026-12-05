@@ -3299,7 +3299,6 @@ public class Home extends Activity {
     }
 
     void manageWebsites() {
-        List<Sites.Site> all = new ArrayList<>();
         java.util.LinkedHashMap<String, Sites.Site> unique = new java.util.LinkedHashMap<>();
         for (Sites.Site s : Sites.favorites()) unique.put(s.url, s);
         try {
@@ -3319,38 +3318,105 @@ public class Home extends Activity {
                 unique.put(url, s);
             }
         } catch (Exception ignored) {}
-        all.addAll(WebsiteManager.ordered(new ArrayList<>(unique.values())));
+        List<Sites.Site> all = WebsiteManager.ordered(new ArrayList<>(unique.values()));
         if (all.isEmpty()) {
             new AlertDialog.Builder(this).setTitle("Kelola website")
                 .setMessage("Belum ada website tersimpan. Tambahkan website terlebih dahulu.")
                 .setPositiveButton(android.R.string.ok, null).show();
             return;
         }
-        String[] labels = new String[all.size()];
-        for (int i = 0; i < all.size(); i++) {
-            Sites.Site s = all.get(i);
-            labels[i] = (WebsiteManager.visible(s) ? "●  " : "○  ") + s.name
-                + (WebsiteManager.adult(s) ? "  ·  ADULT" : "")
-                + (WebsiteManager.visible(s) ? "" : "  ·  TERSEMBUNYI");
-        }
-        new AlertDialog.Builder(this).setTitle("Kelola website")
-            .setItems(labels, (dialog, which) -> {
-                Sites.Site s = all.get(which);
-                String visibility = WebsiteManager.visible(s) ? "Sembunyikan website" : "Tampilkan website";
-                String[] actions = {visibility, "Geser ke atas", "Geser ke bawah"};
-                new AlertDialog.Builder(this).setTitle(s.name).setItems(actions, (d, action) -> {
-                    if (action == 0) WebsiteManager.setVisible(s, !WebsiteManager.visible(s));
-                    else WebsiteManager.move(s, action == 1 ? -1 : 1, all);
-                    build();
-                    manageWebsites();
-                }).setNegativeButton(android.R.string.cancel, null).show();
-            })
-            .setNeutralButton(App.prefs.getBoolean("showAdultSites", false) ? "Sembunyikan kategori Adult" : "Tampilkan kategori Adult", (d, w) -> {
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(12), dp(8), dp(12), dp(8));
+        TextView help = text("Tekan dan tahan ikon ☰, lalu seret website ke posisi yang diinginkan. Ketuk baris untuk hide/show.",
+            sp(13, 12), MUTED, false);
+        help.setPadding(dp(4), dp(4), dp(4), dp(10));
+        list.addView(help);
+        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Kelola website")
+            .setView(list)
+            .setNeutralButton(App.prefs.getBoolean("showAdultSites", false) ? "Hide Adult" : "Tampilkan Adult", (d, w) -> {
                 App.prefs.edit().putBoolean("showAdultSites", !App.prefs.getBoolean("showAdultSites", false)).apply();
                 build();
                 manageWebsites();
             })
-            .setPositiveButton(android.R.string.ok, null).show();
+            .setPositiveButton(android.R.string.ok, null).create();
+
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            list.removeAllViews();
+            for (int i = 0; i < all.size(); i++) {
+                final Sites.Site site = all.get(i);
+                final int index = i;
+                LinearLayout item = new LinearLayout(this);
+                item.setGravity(Gravity.CENTER_VERTICAL);
+                item.setPadding(dp(10), dp(8), dp(8), dp(8));
+                item.setBackground(rounded(CARD, dp(10)));
+                LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(-1, -2);
+                itemLp.bottomMargin = dp(6);
+                list.addView(item, itemLp);
+
+                TextView grip = text("☰", sp(22, 20), MUTED, true);
+                grip.setGravity(Gravity.CENTER);
+                grip.setContentDescription("Tekan dan tahan untuk drag");
+                item.addView(grip, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+                LinearLayout labels = new LinearLayout(this);
+                labels.setOrientation(LinearLayout.VERTICAL);
+                labels.setPadding(dp(8), 0, dp(6), 0);
+                labels.setGravity(Gravity.CENTER_VERTICAL);
+                TextView name = text(site.name + (WebsiteManager.adult(site) ? " · ADULT" : ""),
+                    sp(15, 13), TEXT, true);
+                name.setSingleLine();
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                labels.addView(name);
+                TextView state = text(WebsiteManager.visible(site) ? "TAMPIL" : "TERSEMBUNYI",
+                    sp(11, 10), WebsiteManager.visible(site) ? GREEN : MUTED, false);
+                labels.addView(state);
+                item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                grip.setOnLongClickListener(v -> {
+                    android.content.ClipData data = android.content.ClipData.newPlainText("website-url", site.url);
+                    if (android.os.Build.VERSION.SDK_INT >= 24)
+                        v.startDragAndDrop(data, new View.DragShadowBuilder(item), site.url, 0);
+                    else
+                        v.startDrag(data, new View.DragShadowBuilder(item), site.url, 0);
+                    return true;
+                });
+                item.setOnDragListener((v, event) -> {
+                    if (event.getAction() == android.view.DragEvent.ACTION_DRAG_ENTERED) {
+                        item.setBackground(rounded(CARD_HI, dp(10)));
+                    } else if (event.getAction() == android.view.DragEvent.ACTION_DRAG_EXITED) {
+                        item.setBackground(rounded(CARD, dp(10)));
+                    } else if (event.getAction() == android.view.DragEvent.ACTION_DROP) {
+                        Object local = event.getLocalState();
+                        if (local instanceof String) {
+                            int from = -1;
+                            for (int k = 0; k < all.size(); k++) if (((String)local).equals(all.get(k).url)) { from = k; break; }
+                            if (from >= 0 && from != index) {
+                                Sites.Site moving = all.remove(from);
+                                all.add(index, moving);
+                                org.json.JSONArray order = new org.json.JSONArray();
+                                for (Sites.Site s : all) order.put(s.url);
+                                App.prefs.edit().putString("customSiteOrder", order.toString()).apply();
+                                render[0].run();
+                                build();
+                            }
+                        }
+                    } else if (event.getAction() == android.view.DragEvent.ACTION_DRAG_ENDED) {
+                        item.setBackground(rounded(CARD, dp(10)));
+                    }
+                    return true;
+                });
+                item.setOnClickListener(v -> {
+                    WebsiteManager.setVisible(site, !WebsiteManager.visible(site));
+                    render[0].run();
+                    build();
+                });
+            }
+        };
+        render[0].run();
+        dialog.show();
     }
 
     void addSiteDialog() {
