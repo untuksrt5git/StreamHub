@@ -94,6 +94,12 @@ public class SearchWebActivity extends Activity {
                         String html=downloadSearch(address,java.net.Proxy.NO_PROXY);
                         if(!html.isEmpty()) gotPage=true;
                         items=parse(html);
+                        // DDG may require a browser-like form POST after its GET page.
+                        if(items.isEmpty() && address.contains("duckduckgo.com")) {
+                            String posted=downloadDdgPost(address,q);
+                            items=parse(posted);
+                            if(!posted.isEmpty()) gotPage=true;
+                        }
                         if(!items.isEmpty()) break;
                     } catch(Exception e) { lastError=e; }
                 }
@@ -116,14 +122,36 @@ public class SearchWebActivity extends Activity {
     private String downloadSearch(String address, java.net.Proxy proxy) throws Exception {
         java.net.HttpURLConnection c=Warp.connect(address,proxy,12000,18000);
         c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("Accept","text/html,application/xhtml+xml");
+        c.setRequestProperty("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
         c.setRequestProperty("Accept-Language","id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
+        c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36");
+        if(address.contains("duckduckgo.com")) c.setRequestProperty("Referer","https://duckduckgo.com/");
         try {
             int code=c.getResponseCode();
             if(code<200||code>=300) throw new java.io.IOException("HTTP "+code);
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()) {
                 byte[] buf=new byte[8192];int n,total=0;
                 while((n=in.read(buf))>0&&total<900*1024){out.write(buf,0,n);total+=n;}
+                return out.toString("UTF-8");
+            }
+        } finally { c.disconnect(); }
+    }
+
+    /** DDG HTML/Lite form submission fallback. */
+    private String downloadDdgPost(String address,String q) throws Exception {
+        java.net.HttpURLConnection c=Warp.connect(address,java.net.Proxy.NO_PROXY,12000,18000);
+        c.setRequestMethod("POST"); c.setDoOutput(true); c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36");
+        c.setRequestProperty("Accept","text/html,application/xhtml+xml,*/*;q=0.8");
+        c.setRequestProperty("Accept-Language","id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
+        c.setRequestProperty("Referer",address.contains("/lite/")?"https://lite.duckduckgo.com/lite/":"https://html.duckduckgo.com/html/");
+        c.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
+        String body="q="+Uri.encode(q)+"&kl=id-id&b=";
+        try(OutputStream out=c.getOutputStream()){out.write(body.getBytes("UTF-8"));out.flush();}
+        try {
+            int code=c.getResponseCode(); if(code<200||code>=300) throw new java.io.IOException("DDG POST HTTP "+code);
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] buf=new byte[8192];int n,total=0; while((n=in.read(buf))>0&&total<900*1024){out.write(buf,0,n);total+=n;}
                 return out.toString("UTF-8");
             }
         } finally { c.disconnect(); }
