@@ -12,8 +12,21 @@ final class WebsiteManager {
     private WebsiteManager() {}
 
     static boolean adult(Sites.Site s) {
+        // User classification takes precedence over the automatic name/URL heuristic.
+        try {
+            JSONObject map = new JSONObject(App.prefs.getString("customAdultSites", "{}"));
+            if (map.has(s.url)) return map.optBoolean(s.url, false);
+        } catch (Exception ignored) {}
         String v = ((s.name == null ? "" : s.name) + " " + (s.url == null ? "" : s.url)).toLowerCase(java.util.Locale.ROOT);
         return v.matches("(?s).*\\b(adult|xxx|porn|sex|hentai|nsfw|supjav|omg\\.xxx|reelfren)\\b.*");
+    }
+
+    static void setAdult(Sites.Site s, boolean adult) {
+        try {
+            JSONObject map = new JSONObject(App.prefs.getString("customAdultSites", "{}"));
+            map.put(s.url, adult);
+            App.prefs.edit().putString("customAdultSites", map.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     static boolean visible(Sites.Site s) {
