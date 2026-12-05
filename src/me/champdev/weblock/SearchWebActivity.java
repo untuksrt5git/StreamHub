@@ -83,10 +83,12 @@ public class SearchWebActivity extends Activity {
                 String[] addresses={
                     "https://html.duckduckgo.com/html/?q="+encoded,
                     "https://lite.duckduckgo.com/lite/?q="+encoded,
-                    "https://www.bing.com/search?q="+encoded
+                    "https://www.bing.com/search?q="+encoded,
+                    "https://www.google.com/search?udm=14&q="+encoded
                 };
-                // Parse each endpoint before deciding whether to stop: a CAPTCHA/consent page
-                // is non-empty HTML, but it is not a usable search result.
+                // Search requests use direct HTTPS. The native HTTP proxy path can fail
+                // with CONNECT 502 on some WARP helper builds, so do not turn a working
+                // direct search into a false failure by retrying through that proxy.
                 for(String address:addresses) {
                     try {
                         String html=downloadSearch(address,java.net.Proxy.NO_PROXY);
@@ -94,19 +96,6 @@ public class SearchWebActivity extends Activity {
                         items=parse(html);
                         if(!items.isEmpty()) break;
                     } catch(Exception e) { lastError=e; }
-                }
-                // If direct access produced no usable result, retry all providers through WARP.
-                if(items.isEmpty() && Warp.state==Warp.State.ON && Warp.port>0) {
-                    java.net.Proxy proxy=new java.net.Proxy(java.net.Proxy.Type.HTTP,
-                        new java.net.InetSocketAddress("127.0.0.1",Warp.port));
-                    for(String address:addresses) {
-                        try {
-                            String html=downloadSearch(address,proxy);
-                            if(!html.isEmpty()) gotPage=true;
-                            items=parse(html);
-                            if(!items.isEmpty()) break;
-                        } catch(Exception e) { lastError=e; }
-                    }
                 }
                 if(items.isEmpty() && !gotPage && lastError!=null)
                     throw new java.io.IOException("Koneksi mesin pencari gagal: "+lastError.getMessage());
@@ -168,6 +157,17 @@ public class SearchWebActivity extends Activity {
                 if(href.find()) addParsed(out,href.group(2),clean(hm.group(2)));
             }
         }
+        // Generic external-link fallback for Google and search pages whose CSS classes change.
+        if(out.isEmpty()) {
+            Matcher generic=anchors.matcher(html);
+            while(generic.find()&&out.size()<30) {
+                Matcher href=hrefs.matcher(generic.group(1));
+                if(!href.find()) continue;
+                String label=clean(generic.group(2));
+                if(label.length()<3 || label.length()>180) continue;
+                addParsed(out,href.group(2),label);
+            }
+        }
         return new ArrayList<>(out.values());
     }
 
@@ -177,6 +177,11 @@ public class SearchWebActivity extends Activity {
             if(url.startsWith("//")) url="https:"+url;
             if(url.startsWith("/l/?")) {
                 String target=Uri.parse("https://duckduckgo.com"+url).getQueryParameter("uddg");
+                if(target!=null&&!target.isEmpty()) url=target;
+            } else if(url.startsWith("/url?")) {
+                Uri redirect=Uri.parse("https://www.google.com"+url);
+                String target=redirect.getQueryParameter("q");
+                if(target==null) target=redirect.getQueryParameter("url");
                 if(target!=null&&!target.isEmpty()) url=target;
             }
             Uri u=Uri.parse(url);
