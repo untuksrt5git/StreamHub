@@ -478,7 +478,8 @@ public class Home extends Activity {
 
         // Continue Watching now has its own navigation tab; Home stays focused on sites and discovery.
         // StreamHub starts with the websites the viewer chose, not a pre-filled catalog from another app.
-        List<Sites.Site> sites = Sites.favorites();
+        List<Sites.Site> sites = WebsiteManager.ordered(Sites.favorites());
+        sites.removeIf(site -> !WebsiteManager.visible(site));
         col.addView(heading("WEBSITE SAYA"));
         if (sites.isEmpty()) {
             TextView empty = text("Belum ada website. Tekan Tambah Website untuk memasukkan alamat situs streaming pilihan Anda.",
@@ -2049,6 +2050,7 @@ public class Home extends Activity {
 
         section(App.t(R.string.home_sites), R.drawable.ic_language);
         secBox.addView(settingRow(R.drawable.ic_add, App.t(R.string.home_add_site), App.t(R.string.home_add_site_help), null, v -> addSiteDialog()));
+        secBox.addView(settingRow(R.drawable.ic_folder, "Kelola website", "Sembunyikan website, atur urutan, dan kendalikan kategori adult.", null, v -> manageWebsites()));
         TextView catsValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_movie, App.t(R.string.home_loading_screen), App.t(R.string.home_loading_screen_help), catsValue, v -> {
             App.prefs.edit().putBoolean("cats", !App.prefs.getBoolean("cats", false)).apply();
@@ -2791,7 +2793,8 @@ public class Home extends Activity {
                 registered.put(url, site);
             }
         } catch (Exception ignored) { }
-        List<Sites.Site> sites = new ArrayList<>(registered.values());
+        List<Sites.Site> sites = WebsiteManager.ordered(new ArrayList<>(registered.values()));
+        sites.removeIf(site -> !WebsiteManager.visible(site));
         if (sites.isEmpty()) {
             col.addView(note("Belum ada website. Tambahkan website dari tab Beranda."));
             return;
@@ -3293,6 +3296,61 @@ public class Home extends Activity {
             .setPositiveButton(android.R.string.ok, null)
             .setNeutralButton(App.t(R.string.sources_notice_open), (d, w) -> openSources())
             .show();
+    }
+
+    void manageWebsites() {
+        List<Sites.Site> all = new ArrayList<>();
+        java.util.LinkedHashMap<String, Sites.Site> unique = new java.util.LinkedHashMap<>();
+        for (Sites.Site s : Sites.favorites()) unique.put(s.url, s);
+        try {
+            org.json.JSONObject registry = new org.json.JSONObject(Sources.read(new File(getFilesDir(), "custom-sites.json")));
+            org.json.JSONArray entries = registry.optJSONArray("sites");
+            for (int i = 0; entries != null && i < entries.length(); i++) {
+                org.json.JSONObject e = entries.optJSONObject(i);
+                if (e == null) continue;
+                String url = e.optString("url", "");
+                if (!url.matches("(?i)^https?://.+")) continue;
+                Sites.Site s = unique.get(url);
+                if (s == null) s = new Sites.Site();
+                s.url = url;
+                s.name = e.optString("name", Uri.parse(url).getHost());
+                s.currentUrl = e.optString("currentUrl", url);
+                s.indexFile = e.optString("indexFile", WebsiteIndexer.fileName(e.optString("id", CustomSites.id(url))));
+                unique.put(url, s);
+            }
+        } catch (Exception ignored) {}
+        all.addAll(WebsiteManager.ordered(new ArrayList<>(unique.values())));
+        if (all.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Kelola website")
+                .setMessage("Belum ada website tersimpan. Tambahkan website terlebih dahulu.")
+                .setPositiveButton(android.R.string.ok, null).show();
+            return;
+        }
+        String[] labels = new String[all.size()];
+        for (int i = 0; i < all.size(); i++) {
+            Sites.Site s = all.get(i);
+            labels[i] = (WebsiteManager.visible(s) ? "●  " : "○  ") + s.name
+                + (WebsiteManager.adult(s) ? "  ·  ADULT" : "")
+                + (WebsiteManager.visible(s) ? "" : "  ·  TERSEMBUNYI");
+        }
+        new AlertDialog.Builder(this).setTitle("Kelola website")
+            .setItems(labels, (dialog, which) -> {
+                Sites.Site s = all.get(which);
+                String visibility = WebsiteManager.visible(s) ? "Sembunyikan website" : "Tampilkan website";
+                String[] actions = {visibility, "Geser ke atas", "Geser ke bawah"};
+                new AlertDialog.Builder(this).setTitle(s.name).setItems(actions, (d, action) -> {
+                    if (action == 0) WebsiteManager.setVisible(s, !WebsiteManager.visible(s));
+                    else WebsiteManager.move(s, action == 1 ? -1 : 1, all);
+                    build();
+                    manageWebsites();
+                }).setNegativeButton(android.R.string.cancel, null).show();
+            })
+            .setNeutralButton(App.prefs.getBoolean("showAdultSites", false) ? "Sembunyikan kategori Adult" : "Tampilkan kategori Adult", (d, w) -> {
+                App.prefs.edit().putBoolean("showAdultSites", !App.prefs.getBoolean("showAdultSites", false)).apply();
+                build();
+                manageWebsites();
+            })
+            .setPositiveButton(android.R.string.ok, null).show();
     }
 
     void addSiteDialog() {
