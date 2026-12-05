@@ -2698,12 +2698,16 @@ public class PlayerActivity extends Activity {
         long dur = player.getDuration(), pos = player.getCurrentPosition();
         if (pos < 10000 && startedAt > 10000) return;
         if (dur != C.TIME_UNSET && !player.isCurrentMediaItemLive() && pos < dur - 30000) resume.put(base, pos); else resume.remove(base);
-        if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive() && !getIntent().hasExtra("mime")) {
+        if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) {
             Intent in = getIntent();
-            // The page's own capture may not have made its entry yet (the player opened first): make it, or there is nowhere to keep the place
-            if (in.getStringExtra("siteUrl") != null && in.getStringExtra("pageUrl") != null)
-                History.record(in.getStringExtra("site"), in.getStringExtra("siteUrl"), in.getStringExtra("pageUrl"), in.getStringExtra("pageTitle"), in.getStringExtra("image"));
-            History.savePosition(in.getStringExtra("site"), in.getStringExtra("pageTitle"), in.getStringExtra("pageUrl"), pos, dur);
+            // Indexed website videos can carry a MIME extra too; that does not make them live TV.
+            // Record only when the caller supplied the page identity, so IPTV/channel playback stays out.
+            String site = in.getStringExtra("site"), siteUrl = in.getStringExtra("siteUrl");
+            String pageUrl = in.getStringExtra("pageUrl"), pageTitle = in.getStringExtra("pageTitle");
+            if (site != null && siteUrl != null && pageUrl != null && pageTitle != null) {
+                History.recordCatalogPlayback(site, siteUrl, pageUrl, pageTitle, in.getStringExtra("image"));
+                History.savePosition(site, pageTitle, pageUrl, pos, dur);
+            }
         }
     }
 
