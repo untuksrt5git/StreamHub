@@ -1155,8 +1155,12 @@ public class WebActivity extends Activity {
                 toast("Halaman website belum siap.");
                 return;
             }
-            EditText input = field(this, current, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            EditText input = field(this, "Alamat halaman film", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            // Prefill the editable value, not the hint; hint-only URLs are submitted as empty strings.
+            input.setText(current);
             input.setSingleLine(true);
+            input.setSelectAllOnFocus(true);
+            input.requestFocus();
             new AlertDialog.Builder(this)
                 .setTitle("Tambah halaman ke website")
                 .setMessage("Simpan halaman film yang sedang dibuka sebagai sumber katalog website? StreamHub akan mencoba mengambil judul, poster, dan tautan video.")
