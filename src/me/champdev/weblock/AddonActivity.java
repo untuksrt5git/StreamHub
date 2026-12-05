@@ -135,19 +135,37 @@ public final class AddonActivity extends Activity {
         }
     }
     void openTitle(Addons.Entry e,String type,String id,String name,JSONObject preview){
+        loading("Mengambil detail: "+name);
+        App.io.execute(()->{
+            JSONObject meta=null; String error=null;
+            try{meta=Addons.meta(e,type,id);}catch(Exception x){error=x.getMessage();}
+            final JSONObject detail=meta;final String err=error;
+            runOnUiThread(()->{
+                if(err!=null)toast("Detail gagal: "+err);
+                list.removeAllViews();header(name);action("← KEMBALI",this::load);
+                JSONArray videos=detail==null?null:detail.optJSONArray("videos");
+                if(videos!=null&&videos.length()>0){
+                    list.addView(text("PILIH EPISODE",14,MUTED,true));
+                    for(int i=0;i<videos.length();i++){
+                        JSONObject ep=videos.optJSONObject(i);if(ep==null)continue;
+                        String epId=ep.optString("id","");String epName=ep.optString("title",ep.optString("name","Episode "+(i+1)));
+                        String epType=ep.optString("type",type);
+                        action(epName,()->fetchStreams(e,epType,epId,epName));
+                    }
+                }else fetchStreams(e,type,id,name);
+            });
+        });
+    }
+    void fetchStreams(Addons.Entry e,String type,String id,String name){
         loading("Mengambil sumber: "+name);
         App.io.execute(()->{
             List<JSONObject> streams=new ArrayList<>();String error=null;
-            try{JSONObject meta=Addons.meta(e,type,id);JSONArray videos=meta.optJSONArray("videos");
-                if(videos!=null&&videos.length()>0){
-                    for(int i=0;i<videos.length();i++){JSONObject v=videos.optJSONObject(i);if(v!=null)streams.add(v);}
-                } else {JSONArray a=Addons.streams(e,type,id);for(int i=0;i<a.length();i++){JSONObject v=a.optJSONObject(i);if(v!=null)streams.add(v);}}
-                if(streams.isEmpty()){JSONArray a=Addons.streams(e,type,id);for(int i=0;i<a.length();i++){JSONObject v=a.optJSONObject(i);if(v!=null)streams.add(v);}}
-            }catch(Exception x){error=x.getMessage();}
+            try{JSONArray a=Addons.streams(e,type,id);for(int i=0;i<a.length();i++){JSONObject v=a.optJSONObject(i);if(v!=null)streams.add(v);}}
+            catch(Exception x){error=x.getMessage();}
             final String err=error;runOnUiThread(()->{
                 if(err!=null)toast("Gagal mengambil stream: "+err);
-                list.removeAllViews();header(name);action("← KEMBALI",this::load);
-                if(streams.isEmpty())list.addView(text("Add-on tidak mengembalikan stream untuk judul ini.",14,MUTED,false));
+                list.removeAllViews();header(name);action("← KEMBALI",()->openTitle(e,type,id,name,new JSONObject()));
+                if(streams.isEmpty())list.addView(text("Add-on tidak mengembalikan stream untuk judul/episode ini.",14,MUTED,false));
                 for(JSONObject st:streams){
                     String url=st.optString("url","");String external=st.optString("externalUrl","");
                     String label=st.optString("name",st.optString("title","Sumber streaming"));
@@ -156,7 +174,6 @@ public final class AddonActivity extends Activity {
                     action(label,()->{
                         android.content.Intent in=new android.content.Intent(this,PlayerActivity.class);
                         in.putExtra("url",url);in.putExtra("title",name);
-                        String mime=st.optString("behaviorHints", "");
                         if(url.toLowerCase().contains(".m3u8"))in.putExtra("mime","application/x-mpegURL");
                         startActivity(in);
                     });
