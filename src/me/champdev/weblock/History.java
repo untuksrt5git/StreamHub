@@ -100,7 +100,18 @@ final class History {
 
     /** Records a page if it looks like a movie/episode/stream page; the same title on the same site (another server, a year added) updates in place. */
     static void record(String site, String siteUrl, String url, String rawTitle, String image) {
-        if (!isContent(url) || rawTitle == null) return;
+        recordInternal(site, siteUrl, url, rawTitle, image, false);
+    }
+
+    /** A title selected from the user's indexed catalog is already known to be a video page,
+     * even when its site's URL uses an unusual path (for example, a slug without /watch/).
+     */
+    static void recordCatalogPlayback(String site, String siteUrl, String url, String rawTitle, String image) {
+        recordInternal(site, siteUrl, url, rawTitle, image, true);
+    }
+
+    static void recordInternal(String site, String siteUrl, String url, String rawTitle, String image, boolean knownVideo) {
+        if ((!knownVideo && !isContent(url)) || rawTitle == null || site == null || siteUrl == null || url == null) return;
         String title = titleOf(rawTitle, site);
         String episode = episode(url, rawTitle);
         if (title.isEmpty()) return;
