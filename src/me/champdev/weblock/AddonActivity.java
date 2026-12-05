@@ -174,7 +174,13 @@ public final class AddonActivity extends Activity {
                     action(label,()->{
                         android.content.Intent in=new android.content.Intent(this,PlayerActivity.class);
                         in.putExtra("url",url);in.putExtra("title",name);
-                        if(url.toLowerCase().contains(".m3u8"))in.putExtra("mime","application/x-mpegURL");
+                        if(url.toLowerCase().contains(".mpd"))in.putExtra("mime","application/dash+xml");
+                        else if(url.toLowerCase().contains(".mp4"))in.putExtra("mime","video/mp4");
+                        else if(url.toLowerCase().contains(".m3u8"))in.putExtra("mime","application/x-mpegURL");
+                        JSONObject hints=st.optJSONObject("behaviorHints");
+                        JSONObject proxy=hints==null?null:hints.optJSONObject("proxyHeaders");
+                        JSONObject request=proxy==null?null:proxy.optJSONObject("request");
+                        if(request!=null)in.putExtra("headers",request.toString());
                         startActivity(in);
                     });
                 }
