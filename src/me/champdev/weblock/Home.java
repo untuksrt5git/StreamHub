@@ -2636,7 +2636,8 @@ public class Home extends Activity {
         TextView letter = text(e.title.isEmpty() ? "?" : e.title.substring(0, 1).toUpperCase(), sp(44, 32), 0x55FFFFFF, true);
         letter.setGravity(Gravity.CENTER);
         card.addView(letter, new FrameLayout.LayoutParams(-1, -1));
-        if (!e.image.isEmpty()) loadImage(img, e.image, letter, dp(196));
+        // Many streaming sites reject poster hotlinks unless the detail page is sent as Referer.
+        if (!e.image.isEmpty()) loadImage(img, e.image, letter, dp(196), e.url);
 
         View shade = new View(this);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x00000000, 0xE0000000}));
@@ -3104,7 +3105,8 @@ public class Home extends Activity {
                     .putExtra("pageUrl", sourcePage).putExtra("site", playbackHost).putExtra("siteUrl", sourcePage)
                     .putExtra("image", poster));
             } else {
-                startActivity(WebActivity.open(this, playbackHost, sourcePage, sourcePage));
+                startActivity(WebActivity.open(this, playbackHost, sourcePage, sourcePage)
+                    .putExtra("name", title).putExtra("poster", poster));
             }
         });
         // Keep manual alternatives available without interrupting normal one-tap playback.
@@ -3117,8 +3119,10 @@ public class Home extends Activity {
             new AlertDialog.Builder(this).setTitle(title)
                 .setItems(new String[]{"Putar otomatis di StreamHub", "Buka embed/player sumber", "Coba player native"},
                     (dialog, choice) -> {
-                        if (choice == 0) startActivity(WebActivity.open(this, hostForPlayback, sourcePage, sourcePage));
-                        else if (choice == 1) startActivity(WebActivity.open(this, hostForPlayback, sourcePage, embedPage));
+                        if (choice == 0) startActivity(WebActivity.open(this, hostForPlayback, sourcePage, sourcePage)
+                            .putExtra("name", title).putExtra("poster", poster));
+                        else if (choice == 1) startActivity(WebActivity.open(this, hostForPlayback, sourcePage, embedPage)
+                            .putExtra("name", title).putExtra("poster", poster));
                         else if (isDirectMediaUrl(embedPage)) {
                             Map<String, String> headers = new HashMap<>();
                             headers.put("Referer", sourcePage);
