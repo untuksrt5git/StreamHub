@@ -475,88 +475,28 @@ public class Home extends Activity {
 
     /** Isolated Stremio add-on area. Existing catalog, sites and player remain unchanged. */
     void buildAddonHub() {
-        col.addView(heading("NUVIO / STREMIO ADD-ONS"));
-        col.addView(note("Tambahkan manifest add-on berprotokol Stremio. Add-on Stremio yang kompatibel dapat digunakan juga oleh Nuvio. Pengelolaan ini terpisah dari website, katalog, dan player StreamHub."));
-        TextView add = text("+  TAMBAH ADD-ON (MANIFEST URL)", sp(14, 12), Color.WHITE, true);
-        add.setGravity(Gravity.CENTER);
-        add.setPadding(dp(16), dp(13), dp(16), dp(13));
-        add.setBackground(rounded(ACCENT, dp(14)));
-        focusable(add, dp(14));
-        add.setOnClickListener(v -> {
-            EditText input = new EditText(this);
-            input.setSingleLine(true);
-            input.setTextColor(TEXT);
-            input.setHintTextColor(MUTED);
-            input.setHint("https://contoh.com/manifest.json");
-            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-            input.setPadding(dp(14), dp(12), dp(14), dp(12));
-            input.setBackground(rounded(CARD_HI, dp(12)));
-            new AlertDialog.Builder(this).setTitle("Tambah Nuvio / Stremio Add-on")
-                .setMessage("Masukkan URL manifest add-on berprotokol Stremio yang Anda percaya. Add-on JavaScript native khusus Nuvio belum didukung dan tidak akan dieksekusi oleh StreamHub.")
-                .setView(input)
-                .setNegativeButton("Batal", null)
-                .setPositiveButton("Periksa & Tambahkan", (d, w) -> {
-                    String url = input.getText().toString().trim();
-                    if (url.isEmpty()) { toast("URL manifest belum diisi"); return; }
-                    toast("Memeriksa manifest...");
-                    App.io.execute(() -> {
-                        String error = Addons.add(this, url);
-                        runOnUiThread(() -> {
-                            if (isFinishing()) return;
-                            toast(error == null ? "Add-on berhasil ditambahkan" : error);
-                            if (error == null && tab == 8) build();
-                        });
-                    });
-                }).show();
-        });
-        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-1, -2);
-        addLp.bottomMargin = dp(14);
-        col.addView(add, addLp);
-
+        col.addView(heading("STREMIO ADD-ONS"));
+        col.addView(note("Add-on yang kompatibel dapat menyediakan katalog, pencarian, detail judul, episode, dan sumber video. StreamHub akan memanggil protokol Stremio dan menggunakan player internal."));
+        TextView open = text("BUKA KATALOG & STREAM ADD-ONS", sp(15, 13), Color.WHITE, true);
+        open.setGravity(Gravity.CENTER);
+        open.setPadding(dp(16), dp(15), dp(16), dp(15));
+        open.setBackground(rounded(ACCENT, dp(14)));
+        focusable(open, dp(14));
+        open.setOnClickListener(v -> startActivity(new Intent(this, AddonActivity.class)));
+        col.addView(open, new LinearLayout.LayoutParams(-1, -2));
+        TextView manage = text("+ TAMBAH / KELOLA MANIFEST", sp(13, 12), TEXT, true);
+        manage.setPadding(dp(12), dp(14), dp(12), dp(14));
+        manage.setOnClickListener(v -> startActivity(new Intent(this, AddonActivity.class)));
+        focusable(manage, dp(10));
+        col.addView(manage);
         List<Addons.Entry> entries = Addons.list(this);
-        col.addView(heading("ADD-ON TERPASANG  ·  " + entries.size()));
-        if (entries.isEmpty()) {
-            col.addView(note("Belum ada add-on. Tambahkan manifest Stremio untuk mulai mengelola sumber tambahan."));
+        col.addView(heading("ADD-ON TERPASANG · " + entries.size()));
+        for (Addons.Entry e : entries) {
+            TextView item = text((e.enabled ? "●  " : "○  ") + e.name + "  ·  " + e.url, sp(12, 11), e.enabled ? GREEN : MUTED, false);
+            item.setMaxLines(2);
+            col.addView(item);
         }
-        for (Addons.Entry entry : entries) {
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(14), dp(12), dp(14), dp(12));
-            card.setBackground(rounded(CARD, dp(14)));
-            TextView name = text(entry.name, sp(16, 14), TEXT, true);
-            TextView detail = text(entry.description.isEmpty() ? entry.url : entry.description, sp(12, 11), MUTED, false);
-            detail.setMaxLines(2);
-            detail.setEllipsize(TextUtils.TruncateAt.END);
-            card.addView(name);
-            LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
-            detailLp.topMargin = dp(4);
-            card.addView(detail, detailLp);
-            LinearLayout actions = new LinearLayout(this);
-            actions.setGravity(Gravity.CENTER_VERTICAL);
-            android.widget.CheckBox enabled = new android.widget.CheckBox(this);
-            enabled.setText("Aktif");
-            enabled.setTextColor(TEXT);
-            enabled.setButtonTintList(new android.content.res.ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{ACCENT, MUTED}));
-            enabled.setChecked(entry.enabled);
-            enabled.setOnCheckedChangeListener((button, checked) -> Addons.setEnabled(this, entry.url, checked));
-            actions.addView(enabled, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView remove = text("HAPUS", sp(12, 11), 0xFFFF9A9A, true);
-            remove.setPadding(dp(12), dp(9), dp(12), dp(9));
-            focusable(remove, dp(8));
-            remove.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Hapus add-on " + entry.name + "?")
-                .setNegativeButton("Batal", null).setPositiveButton("Hapus", (dialog, which) -> {
-                    Addons.remove(this, entry.url);
-                    if (tab == 8) build();
-                }).show());
-            actions.addView(remove);
-            card.addView(actions);
-            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
-            cardLp.bottomMargin = dp(9);
-            col.addView(card, cardLp);
-        }
-        col.addView(note("Kompatibilitas saat ini: pendaftaran dan validasi manifest Stremio (format yang dipakai Nuvio). Ini belum berarti katalog/stream add-on sudah tampil atau dapat diputar di StreamHub. Plugin JavaScript native Nuvio tidak dijalankan. Hanya tambahkan manifest dari penyedia yang Anda percaya."));
+        col.addView(note("Catatan: plugin JavaScript khusus Nuvio bukan add-on Stremio dan tidak dieksekusi. Add-on Stremio dengan katalog dan stream standar didukung; add-on yang memerlukan login, konfigurasi khusus, atau format nonstandar mungkin tidak kompatibel."));
     }
 
 
