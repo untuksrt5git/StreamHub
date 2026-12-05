@@ -68,9 +68,9 @@ public class PlayerActivity extends Activity {
     // A server/quality switch happens on the page and starts a new stream: keep the position across it
     static long carryMs, carryAt;
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
-    static final int REQ_CAST = 7;
+    static final int REQ_CAST = 7, REQ_SUBTITLE = 8;
     String casting;                  // the TV this video was sent to, while the phone is its remote
-    static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+    static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f};
     static final int GESTURE_BAR_DP = 140;
 
     ExoPlayer player;
@@ -80,8 +80,12 @@ public class PlayerActivity extends Activity {
     TextView subtitle, title, time, timeTotal, notice;
     View spinner;
     ImageView playPause;
-    SeekBar seek;
+    SeekBar seek, miniSeek;
     View controls;
+    FrameLayout scrubHud;
+    TextView scrubLabel;
+    boolean centerScrubbing;
+    long centerScrubStart, centerScrubTarget;
     String base;
     ProxySelector previousProxy;
     boolean dragging;
@@ -530,8 +534,11 @@ public class PlayerActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         seek = new SeekBar(this);
-        seek.setFocusable(false);
-        seek.setPadding(dp(14), dp(14), dp(14), dp(14));   // a finger-sized strip to grab
+        // A proper scrubbable timeline: finger-sized on phones and reachable with a TV remote.
+        seek.setFocusable(App.tv);
+        seek.setFocusableInTouchMode(false);
+        seek.setMinimumHeight(dp(42));
+        seek.setPadding(dp(10), dp(10), dp(10), dp(10));
         seek.setProgressTintList(android.content.res.ColorStateList.valueOf(Home.ACCENT));
         seek.setThumbTintList(android.content.res.ColorStateList.valueOf(Home.ACCENT));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -543,12 +550,18 @@ public class PlayerActivity extends Activity {
 
             @Override public void onStopTrackingTouch(SeekBar s) { dragging = false; commitSeek(); }
         });
+        seek.setOnKeyListener((v, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP) commitSeek();
+            return false;
+        });
         time = new TextView(this);
         time.setTextColor(Color.WHITE);
         time.setTextSize(14);
         time.setPadding(0, 0, dp(10), 0);
         row.addView(time);
-        row.addView(seek, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams seekParams = new LinearLayout.LayoutParams(0, dp(46), 1);
+        row.addView(seek, seekParams);
         timeTotal = new TextView(this);
         timeTotal.setTextColor(Color.WHITE);
         timeTotal.setTextSize(14);
@@ -583,6 +596,94 @@ public class PlayerActivity extends Activity {
         overlay.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         controls = overlay;
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+
+        // Persistent edge timeline: like the system brightness/volume slider, it stays
+        // visible when the full player controls fade away.
+        miniSeek = new SeekBar(this);
+        miniSeek.setMax(1000);
+        miniSeek.setProgress(0);
+        miniSeek.setFocusable(App.tv);
+        miniSeek.setFocusableInTouchMode(false);
+        miniSeek.setPadding(dp(8), 0, dp(8), 0);
+        miniSeek.setMinimumHeight(dp(20));
+        // A slim rounded track and a compact circular thumb, close to Android's
+        // brightness/volume control rather than the large default media SeekBar.
+        GradientDrawable timelineTrack = new GradientDrawable();
+        timelineTrack.setShape(GradientDrawable.RECTANGLE);
+        timelineTrack.setCornerRadius(dp(2));
+        timelineTrack.setColor(0x80FFFFFF);
+        timelineTrack.setSize(-1, dp(3));
+        GradientDrawable filled = new GradientDrawable();
+        filled.setShape(GradientDrawable.RECTANGLE);
+        filled.setCornerRadius(dp(2));
+        filled.setColor(Home.ACCENT);
+        filled.setSize(-1, dp(3));
+        android.graphics.drawable.ClipDrawable clipped = new android.graphics.drawable.ClipDrawable(
+            filled, Gravity.LEFT, android.view.Gravity.HORIZONTAL_GRAVITY_MASK);
+        android.graphics.drawable.LayerDrawable timeline = new android.graphics.drawable.LayerDrawable(
+            new android.graphics.drawable.Drawable[]{timelineTrack, clipped});
+        timeline.setId(0, android.R.id.background);
+        timeline.setId(1, android.R.id.progress);
+        miniSeek.setProgressDrawable(timeline);
+        GradientDrawable knob = new GradientDrawable();
+        knob.setShape(GradientDrawable.OVAL);
+        knob.setColor(Color.WHITE);
+        knob.setStroke(dp(2), Home.ACCENT);
+        knob.setSize(dp(12), dp(12));
+        miniSeek.setThumb(knob);
+        miniSeek.setThumbOffset(dp(6));
+        // Minimal seek indicator: no center capsule or text over the video.
+        // Keep the interactive slider close to the lower edge, on a transparent track.
+        scrubHud = new FrameLayout(this);
+        scrubHud.setBackgroundColor(Color.TRANSPARENT);
+        scrubHud.setPadding(0, 0, 0, 0);
+        scrubLabel = new TextView(this);
+        scrubLabel.setVisibility(View.GONE);
+        scrubHud.addView(scrubLabel, new FrameLayout.LayoutParams(0, 0));
+        final Runnable hideScrubHud = () -> { if (!dragging && !App.tv) scrubHud.setVisibility(View.GONE); };
+        miniSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
+                if (fromUser && player != null) {
+                    long duration = player.getDuration();
+                    if (duration > 0 && duration != C.TIME_UNSET) {
+                        pending = duration * value / 1000L;
+                        time.setText(clock(pending));
+                        if (seek != null) seek.setProgress((int) pending);
+                        if (scrubLabel != null) scrubLabel.setText(clock(pending) + " / " + clock(duration));
+                    }
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {
+                dragging = true;
+                scrubHud.setVisibility(View.VISIBLE);
+                App.main.removeCallbacks(hideScrubHud);
+                // Avoid popping the full control panel up while using this slim slider.
+            }
+            @Override public void onStopTrackingTouch(SeekBar b) {
+                dragging = false;
+                commitSeek();
+                if (!App.tv) App.main.postDelayed(hideScrubHud, 1800);
+            }
+        });
+        miniSeek.setOnKeyListener((v, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP) commitSeek();
+            return false;
+        });
+        miniSeek.setOnFocusChangeListener((v, focused) -> {
+            if (focused) {
+                scrubHud.setVisibility(View.VISIBLE);
+                App.main.removeCallbacks(hideScrubHud);
+            } else if (!App.tv && !dragging) App.main.postDelayed(hideScrubHud, 1800);
+        });
+        FrameLayout.LayoutParams hudTrack = new FrameLayout.LayoutParams(-1, dp(18), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        scrubHud.addView(miniSeek, hudTrack);
+        FrameLayout.LayoutParams hudParams = new FrameLayout.LayoutParams(-1, dp(22), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        hudParams.leftMargin = dp(12);
+        hudParams.rightMargin = dp(12);
+        hudParams.bottomMargin = dp(8);
+        overlay.addView(scrubHud, hudParams);
+        scrubHud.setVisibility(App.tv ? View.VISIBLE : View.GONE);
         tip = new TextView(this);
         tip.setTextColor(Color.WHITE);
         tip.setTextSize(14);
@@ -753,13 +854,52 @@ public class PlayerActivity extends Activity {
                 downX = ev.getX();
                 downY = ev.getY();
                 swipeKind = 0;
+                centerScrubbing = false;
                 return false;
             case MotionEvent.ACTION_MOVE: {
+                if (centerScrubbing) {
+                    if (player == null || player.isCurrentMediaItemLive()) return true;
+                    long duration = player.getDuration();
+                    if (duration <= 0 || duration == C.TIME_UNSET) return true;
+                    float dx = ev.getX() - downX;
+                    long delta = Math.round(duration * dx / (v.getWidth() * 1.5f));
+                    centerScrubTarget = Math.max(0, Math.min(duration, centerScrubStart + delta));
+                    pending = centerScrubTarget;
+                    miniSeek.setProgress((int) (pending * 1000L / duration));
+                    if (seek != null) seek.setProgress((int) pending);
+                    time.setText(clock(pending));
+                    scrubLabel.setText((delta >= 0 ? "+" : "−") + clock(Math.abs(delta)) + "   " + clock(pending) + " / " + clock(duration));
+                    scrubLabel.bringToFront();
+                    scrubHud.setVisibility(View.VISIBLE);
+                    return true;
+                }
                 if (swipeKind < 0) return false;
                 float dx = ev.getX() - downX, dy = ev.getY() - downY;
                 if (swipeKind == 0) {
                     float slop = dp(14);
-                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) { swipeKind = -1; return false; }
+                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                        if (!App.tv && player != null && !player.isCurrentMediaItemLive()
+                            && Math.abs(dy) < slop && downX > v.getWidth() * 0.22f && downX < v.getWidth() * 0.78f
+                            && downY > v.getHeight() * 0.22f && downY < v.getHeight() * 0.78f) {
+                            long duration = player.getDuration();
+                            if (duration > 0 && duration != C.TIME_UNSET) {
+                                centerScrubbing = true;
+                                centerScrubStart = player.getCurrentPosition();
+                                centerScrubTarget = centerScrubStart;
+                                dragging = true;
+                                pending = centerScrubStart;
+                                scrubHud.setVisibility(View.VISIBLE);
+                                scrubLabel.setText("±00:00   " + clock(centerScrubStart) + " / " + clock(duration));
+                                scrubLabel.bringToFront();
+                                MotionEvent c = MotionEvent.obtain(ev);
+                                c.setAction(MotionEvent.ACTION_CANCEL);
+                                v.onTouchEvent(c);
+                                c.recycle();
+                                return true;
+                            }
+                        }
+                        swipeKind = -1; return false;
+                    }
                     if (Math.abs(dy) < slop) return false;
                     if (!swipeOn() || downX < dp(28) || downX > v.getWidth() - dp(28)) { swipeKind = -1; return false; }   // off in Settings, or the screen's edge (the system's back swipe)
                     swipeKind = downX < v.getWidth() / 2f ? 1 : 2;
@@ -791,6 +931,14 @@ public class PlayerActivity extends Activity {
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
+                if (centerScrubbing) {
+                    centerScrubbing = false;
+                    dragging = false;
+                    commitSeek();
+                    miniSeek.bringToFront();
+                    if (!App.tv) App.main.postDelayed(() -> { if (!dragging && scrubHud != null) scrubHud.setVisibility(View.GONE); }, 1800);
+                    return true;
+                }
                 boolean was = swipeKind > 0;
                 swipeKind = 0;
                 if (was) App.main.postDelayed(() -> gesture.setVisibility(View.GONE), 600);
@@ -1124,16 +1272,19 @@ public class PlayerActivity extends Activity {
 
         // IPTV passes its own media type ("" = let ExoPlayer read it off the URL); pages hand over HLS, DASH or a live FLV
         String mime = getIntent().hasExtra("mime") ? getIntent().getStringExtra("mime") : getIntent().getBooleanExtra("dash", false) ? MimeTypes.APPLICATION_MPD
-            : Sniffer.path(url).endsWith(".flv") ? MimeTypes.VIDEO_FLV : MimeTypes.APPLICATION_M3U8;
+            : Sniffer.path(url).endsWith(".flv") ? MimeTypes.VIDEO_FLV : Sniffer.path(url).endsWith(".mp4") ? MimeTypes.VIDEO_MP4 : MimeTypes.APPLICATION_M3U8;
         MediaItem.Builder item = mediaItem = new MediaItem.Builder().setUri(url);
         if (!mime.isEmpty()) item.setMimeType(mime);
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
         List<String> found = getIntent().getStringArrayListExtra("subs");
+        JSONObject pageSubLabels;
+        try { pageSubLabels = new JSONObject(String.valueOf(getIntent().getStringExtra("subLabels"))); }
+        catch (org.json.JSONException e) { pageSubLabels = new JSONObject(); }
         for (int i = 0; found != null && i < found.size(); i++) {
-            String s = found.get(i);
+            String s = found.get(i), pageLabel = pageSubLabels.optString(s);
             subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
                 .setMimeType(Sniffer.path(s).endsWith(".srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_VTT)
-                .setLabel(App.t(R.string.player_subs_file, i + 1, fileName(s))).build());
+                .setLabel(pageLabel.isEmpty() ? App.t(R.string.player_subs_file, i + 1, fileName(s)) : pageLabel).build());
         }
         item.setSubtitleConfigurations(subs);
 
@@ -1454,8 +1605,13 @@ public class PlayerActivity extends Activity {
         long dur = player.getDuration(), pos = pending >= 0 ? pending : player.getCurrentPosition();
         boolean live = dur == C.TIME_UNSET || player.isCurrentMediaItemLive();
         seek.setVisibility(live ? View.INVISIBLE : View.VISIBLE);
+        miniSeek.setVisibility(live ? View.GONE : View.VISIBLE);
         rew.setVisibility(live ? View.GONE : View.VISIBLE);
         fwd.setVisibility(live ? View.GONE : View.VISIBLE);
+        if (!live && dur > 0) {
+            miniSeek.setMax(1000);
+            if (!dragging) miniSeek.setProgress((int) Math.min(1000L, pos * 1000L / dur));
+        }
         if (!live && !dragging) {
             seek.setMax((int) dur);
             seek.setProgress((int) pos);
@@ -1499,6 +1655,21 @@ public class PlayerActivity extends Activity {
             if (down && r == 0) playChannel(channelStep(step));
             return true;
         }
+        if (seek != null && seek.hasFocus()) {
+            // On Android TV the timeline itself is a slider: left/right scrub it, up returns to the action buttons.
+            if (down) showControls();
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT
+                || k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) return super.dispatchKeyEvent(e);
+                if (down && r == 0) { dragging = true; commitSeek(); }
+                return true;
+            }
+            if ((k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) && down) {
+                if (k == KeyEvent.KEYCODE_DPAD_UP) rowFocus(true);
+                else { seek.clearFocus(); }
+                return true;
+            }
+        }
         if (inRow()) {
             // On the action row the normal focus keys work: Left/Right move, OK presses (it clicks on key up, so pass both)
             if (down) showControls();
@@ -1508,7 +1679,8 @@ public class PlayerActivity extends Activity {
             if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (down) {
                     View at = getCurrentFocus(), n = at == null ? null : at.focusSearch(k == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN);
-                    if (n != null && chips.contains(n)) n.requestFocus();
+                    if (n == seek) seek.requestFocus();
+                    else if (n != null && chips.contains(n)) n.requestFocus();
                     else if (k == KeyEvent.KEYCODE_DPAD_UP) rowFocus(false);
                     else if (chipEpisodes.getVisibility() == View.VISIBLE && r == 0) chipEpisodes.performClick();   // Down again: the strip of channels / more to watch
                 }
@@ -1535,6 +1707,7 @@ public class PlayerActivity extends Activity {
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
                 showControls();
+                if (App.tv && seek.getVisibility() == View.VISIBLE) seek.requestFocus();
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_MENU:
                 if (r == 0) rowFocus(true);
@@ -1661,13 +1834,17 @@ public class PlayerActivity extends Activity {
                 nums.add(n);
             }
         }
+        boolean upload = type == C.TRACK_TYPE_TEXT;
+        int uploadAt = upload ? labels.size() : -1;
+        if (upload) labels.add("Pilih file subtitle dari perangkat");
         boolean search = type == C.TRACK_TYPE_TEXT && canSearchSubs();
-        if (!search && (labels.isEmpty() || (canOff && labels.size() == 1))) { say(App.t(type == C.TRACK_TYPE_TEXT ? R.string.player_no_subs : R.string.player_no_audio)); return; }
+        if (labels.isEmpty() || (canOff && labels.size() == 1 && !upload)) { say(App.t(type == C.TRACK_TYPE_TEXT ? R.string.player_no_subs : R.string.player_no_audio)); return; }
         int searchAt = search ? labels.size() : -1;
         if (search) labels.add(App.t(R.string.player_search_subs));
         int positionAt = type == C.TRACK_TYPE_TEXT ? labels.size() : -1;
         if (positionAt >= 0) labels.add(App.t(R.string.home_tab_settings));   // size, position, color, background, timing
         sheet(name, labels.toArray(new String[0]), (d, i) -> {
+            if (i == uploadAt) { subtitleRequest++; chooseSubtitleFile(); return; }
             if (i == searchAt) { searchSubs(); return; }
             if (i == positionAt) { subtitleStyle(); return; }
             // Off keeps a file or track picked before from coming back; a track of the stream replaces a file; either way the next resume does the same
@@ -2388,6 +2565,7 @@ public class PlayerActivity extends Activity {
         player.setPlayWhenReady(playing);
         say(App.t(R.string.player_subs_lang, Subs.language(sub.lang)));
         // Auto-sync: once enough has played, line the file up with the speech (a release with a recap is often minutes off)
+        restoreSubtitleTiming();
         syncCues = null;
         syncTries = 0;
         syncSet = Subs.delayMs;
@@ -2399,6 +2577,25 @@ public class PlayerActivity extends Activity {
         });
         App.main.removeCallbacks(syncCheck);
         App.main.postDelayed(syncCheck, 45000);
+    }
+
+    /** Stable per-title/episode key, so subtitle auto-sync survives quality/server switches and app restarts. */
+    String subtitleTimingKey() {
+        String titleKey = History.cleanTitle(String.valueOf(getIntent().getStringExtra("pageTitle")), String.valueOf(getIntent().getStringExtra("site")));
+        int[] pe = pageEpisode();
+        String episode = pe == null ? "movie" : "s" + pe[0] + "e" + pe[1];
+        String imdb = String.valueOf(getIntent().getStringExtra("imdb"));
+        String raw = (imdb.startsWith("tt") ? imdb : titleKey.toLowerCase(Locale.ROOT)) + ":" + episode;
+        return "subtitleTiming:" + Integer.toHexString(raw.hashCode());
+    }
+
+    void restoreSubtitleTiming() {
+        String key = subtitleTimingKey();
+        if (App.prefs.contains(key)) Subs.delayMs = App.prefs.getLong(key, Subs.delayMs);
+    }
+
+    void saveSubtitleTiming(long delay) {
+        App.prefs.edit().putLong(subtitleTimingKey(), delay).apply();
     }
 
     /** Every 45 s (8 times at most) until the file is lined up with the speech, unless you set the timing yourself. */
@@ -2416,6 +2613,7 @@ public class PlayerActivity extends Activity {
                     if (Math.abs(d - Subs.delayMs) < 250) return;   // already in sync
                     boolean jump = Math.abs(d - Subs.delayMs) > 5000;
                     Subs.delayMs = syncSet = d;
+                    saveSubtitleTiming(d);
                     if (jump) player.seekTo(player.getCurrentPosition());   // the subtitle track picks up its new place
                     say(App.t(R.string.player_subs_synced, Subs.delayLabel()));
                 });
@@ -2500,12 +2698,16 @@ public class PlayerActivity extends Activity {
         long dur = player.getDuration(), pos = player.getCurrentPosition();
         if (pos < 10000 && startedAt > 10000) return;
         if (dur != C.TIME_UNSET && !player.isCurrentMediaItemLive() && pos < dur - 30000) resume.put(base, pos); else resume.remove(base);
-        if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive() && !getIntent().hasExtra("mime")) {
+        if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) {
             Intent in = getIntent();
-            // The page's own capture may not have made its entry yet (the player opened first): make it, or there is nowhere to keep the place
-            if (in.getStringExtra("siteUrl") != null && in.getStringExtra("pageUrl") != null)
-                History.record(in.getStringExtra("site"), in.getStringExtra("siteUrl"), in.getStringExtra("pageUrl"), in.getStringExtra("pageTitle"), in.getStringExtra("image"));
-            History.savePosition(in.getStringExtra("site"), in.getStringExtra("pageTitle"), in.getStringExtra("pageUrl"), pos, dur);
+            // Indexed website videos can carry a MIME extra too; that does not make them live TV.
+            // Record only when the caller supplied the page identity, so IPTV/channel playback stays out.
+            String site = in.getStringExtra("site"), siteUrl = in.getStringExtra("siteUrl");
+            String pageUrl = in.getStringExtra("pageUrl"), pageTitle = in.getStringExtra("pageTitle");
+            if (site != null && siteUrl != null && pageUrl != null && pageTitle != null) {
+                History.recordCatalogPlayback(site, siteUrl, pageUrl, pageTitle, in.getStringExtra("image"));
+                History.savePosition(site, pageTitle, pageUrl, pos, dur);
+            }
         }
     }
 
@@ -2582,8 +2784,79 @@ public class PlayerActivity extends Activity {
             .putExtra("title", title.getText().toString()), REQ_CAST);
     }
 
+    void chooseSubtitleFile() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");
+        pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/x-subrip", "text/vtt", "application/x-ssa", "text/plain", "application/octet-stream"});
+        pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(pick, REQ_SUBTITLE); }
+        catch (Exception e) { say("Pemilih file tidak tersedia pada perangkat ini"); }
+    }
+
+    private void installLocalSubtitle(Uri uri) {
+        if (uri == null || player == null) return;
+        App.io.execute(() -> {
+            java.io.File copied = null;
+            String display = "subtitle";
+            try {
+                android.database.Cursor c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+                if (c != null) {
+                    try { if (c.moveToFirst()) { String n = c.getString(0); if (n != null && !n.trim().isEmpty()) display = n; } }
+                    finally { c.close(); }
+                }
+                String lower = display.toLowerCase(Locale.ROOT);
+                String ext = lower.matches("(?s).*\\.(srt|vtt|ass|ssa)$") ? lower.substring(lower.lastIndexOf('.') + 1) : "";
+                if (ext.isEmpty()) throw new IOException("Format subtitle tidak didukung");
+                java.io.File dir = new java.io.File(getCacheDir(), "external-subs");
+                if (!dir.exists() && !dir.mkdirs()) throw new IOException("Folder cache tidak dapat dibuat");
+                copied = new java.io.File(dir, "subtitle_" + System.currentTimeMillis() + "." + ext);
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(copied)) {
+                    if (in == null) throw new IOException("File tidak dapat dibaca");
+                    byte[] buf = new byte[16384]; int n; long total = 0;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > 30L * 1024L * 1024L) throw new IOException("Ukuran subtitle melebihi 30 MB");
+                        out.write(buf, 0, n);
+                    }
+                }
+                final java.io.File ready = copied;
+                final String label = display;
+                runOnUiThread(() -> {
+                    if (player == null || isFinishing() || isDestroyed()) return;
+                    String mime = ext.equals("vtt") ? MimeTypes.TEXT_VTT
+                        : ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
+                    subList.removeIf(sc -> "local-upload".equals(sc.id) || "opensubtitles".equals(sc.id));
+                    subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(ready))
+                        .setId("local-upload").setMimeType(mime).setLanguage(Locale.getDefault().getISO3Language())
+                        .setLabel(label).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build());
+                    mediaItem.setSubtitleConfigurations(subList);
+                    long pos = player.getCurrentPosition();
+                    boolean playing = player.getPlayWhenReady();
+                    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+                    player.setMediaItem(mediaItem.build(), pos);
+                    player.prepare();
+                    player.setPlayWhenReady(playing);
+                    syncCues = null;
+                    App.main.removeCallbacks(syncCheck);
+                    say("Subtitle dimuat: " + label);
+                });
+            } catch (Exception e) {
+                if (copied != null) copied.delete();
+                String message = e.getMessage() == null ? "File subtitle gagal dibaca" : e.getMessage();
+                runOnUiThread(() -> { if (player != null && !isFinishing()) say(message); });
+            }
+        });
+    }
+
     @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_SUBTITLE) {
+            if (res == RESULT_OK && data != null && data.getData() != null) installLocalSubtitle(data.getData());
+            return;
+        }
         if (req != REQ_CAST || player == null) return;
         if (data != null && data.hasExtra("at")) {
             // Stopped casting (or the TV closed the video): carry on here from where the TV was
