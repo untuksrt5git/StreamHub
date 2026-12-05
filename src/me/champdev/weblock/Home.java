@@ -419,12 +419,13 @@ public class Home extends Activity {
         styleTabs();
         switch (tab) {
             case 0: buildHome(); sourcesNotice(); break;
-            case 1: catalogTab("movie", Cats.MOVIES, ""); break;
-            case 2: catalogTab("series", Cats.TV, ""); break;
-            case 3: sportsTab(); break;
-            case 4: catalogTab("series", Cats.ANIME, Catalog.POPULAR_ANIME); break;
-            case 5: iptvTab(); break;
-            case 6: indexedCatalogTab(); break;
+            case 1: buildContinueWatching(); break;
+            case 2: catalogTab("movie", Cats.MOVIES, ""); break;
+            case 3: catalogTab("series", Cats.TV, ""); break;
+            case 4: sportsTab(); break;
+            case 5: catalogTab("series", Cats.ANIME, Catalog.POPULAR_ANIME); break;
+            case 6: iptvTab(); break;
+            case 7: indexedCatalogTab(); break;
             default: settingsTab();
         }
         View first = firstCard;
@@ -475,13 +476,7 @@ public class Home extends Activity {
         col.addView(homeIdentity(), new LinearLayout.LayoutParams(-1, -2));
         if (!Update.available().isEmpty()) col.addView(updateLine(Update.available()));
 
-        List<History.Entry> history = History.list();
-        if (!history.isEmpty()) {
-            col.addView(heading(App.t(R.string.home_continue_watching)));
-            LinearLayout row = row();
-            for (History.Entry e : history) row.addView(historyCard(e));
-        }
-
+        // Continue Watching now has its own navigation tab; Home stays focused on sites and discovery.
         // StreamHub starts with the websites the viewer chose, not a pre-filled catalog from another app.
         List<Sites.Site> sites = Sites.favorites();
         col.addView(heading("WEBSITE SAYA"));
@@ -500,6 +495,21 @@ public class Home extends Activity {
             col.addView(heading(App.t(R.string.home_my_list)));
             posterRow(row(), App.t(R.string.home_my_list), mine);
         }
+    }
+
+    /** Dedicated Continue Watching screen, reachable from the phone bottom bar and Android TV rail. */
+    void buildContinueWatching() {
+        col.addView(heading(App.t(R.string.home_continue_watching)));
+        List<History.Entry> history = History.list();
+        if (history.isEmpty()) {
+            TextView empty = text("Belum ada film atau episode yang dilanjutkan. Putar video dan StreamHub akan menyimpan posisi terakhirnya di sini.",
+                sp(15, 13), MUTED, false);
+            empty.setPadding(dp(4), dp(12), dp(4), dp(12));
+            col.addView(empty);
+            return;
+        }
+        LinearLayout continueRow = row();
+        for (History.Entry e : history) continueRow.addView(historyCard(e));
     }
 
     void lowerHome(String movies, String shows, String anime) {
@@ -811,11 +821,11 @@ public class Home extends Activity {
 
     // ---- tabs ----
 
-    static final int[] TABS = {R.string.home_tab_home, R.string.home_tab_movies, R.string.home_tab_tv, R.string.home_tab_sports, R.string.home_tab_anime,
-        R.string.home_tab_iptv, R.string.home_tab_iptv, R.string.home_tab_settings};
-    static final int SETTINGS = 7;
+    static final int[] TABS = {R.string.home_tab_home, R.string.home_continue_watching, R.string.home_tab_movies, R.string.home_tab_tv, R.string.home_tab_sports, R.string.home_tab_anime,
+        R.string.home_tab_iptv, R.string.home_tab_iptv};
+    static final int SETTINGS = 8;
     final List<TextView> tabViews = new ArrayList<>();
-    static final int[] TAB_ICONS = {R.drawable.ic_home, R.drawable.ic_movie, R.drawable.ic_tv, R.drawable.ic_trophy, R.drawable.ic_sparkle, R.drawable.ic_live, R.drawable.ic_movie, R.drawable.ic_settings};
+    static final int[] TAB_ICONS = {R.drawable.ic_home, R.drawable.ic_pb_play, R.drawable.ic_movie, R.drawable.ic_tv, R.drawable.ic_trophy, R.drawable.ic_sparkle, R.drawable.ic_live, R.drawable.ic_movie};
     static int tab;
     static final Map<Integer, String> genres = new HashMap<>();
     static String focusGenre;
@@ -837,7 +847,7 @@ public class Home extends Activity {
         else bar.setBackgroundColor(NAV);
         for (int i = 0; i < SETTINGS; i++) {   // Settings is the gear (top bar on a phone, foot of the rail on a TV)
             final int n = i;
-            TextView t = text(i == 6 ? "Katalog" : App.t(TABS[i]), 11, MUTED, true);
+            TextView t = text(i == 7 ? "Katalog" : App.t(TABS[i]), 11, MUTED, true);
             t.setContentDescription(t.getText());
             tabViews.add(t);
             t.setGravity(Gravity.CENTER);
