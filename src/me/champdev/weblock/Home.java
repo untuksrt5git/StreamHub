@@ -427,7 +427,6 @@ public class Home extends Activity {
             case 6: iptvTab(); break;
             case 7: indexedCatalogTab(); break;
             case 8: buildAddonHub(); break;
-            case 9: buildMovieProvidersHub(); break;
             default: settingsTab();
         }
         View first = firstCard;
@@ -560,250 +559,6 @@ public class Home extends Activity {
         col.addView(note("Kompatibilitas saat ini: pendaftaran dan validasi manifest Stremio (format yang dipakai Nuvio). Ini belum berarti katalog/stream add-on sudah tampil atau dapat diputar di StreamHub. Plugin JavaScript native Nuvio tidak dijalankan. Hanya tambahkan manifest dari penyedia yang Anda percaya."));
     }
 
-
-    /** Dedicated MovieBox / LokLok area. It never writes to the user website catalog. */
-    void buildMovieProvidersHub() {
-        col.addView(heading("MOVIEBOX  ·  LOKLOK"));
-        col.addView(note("Sumber film terpisah dari katalog website StreamHub. MovieBox memakai API CUTAD dengan API key milik Anda. Key disimpan lokal di perangkat dan dikirim melalui header HTTPS."));
-        TextView key = text("⚙  ATUR API KEY MOVIEBOX", sp(13, 12), TEXT, true);
-        key.setGravity(Gravity.CENTER);
-        key.setPadding(dp(14), dp(12), dp(14), dp(12));
-        key.setBackground(rounded(CARD_HI, dp(12)));
-        focusable(key, dp(12));
-        key.setOnClickListener(v -> movieBoxKeyDialog());
-        col.addView(key, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView popular = text("★  FILM POPULER MOVIEBOX", sp(14, 13), TEXT, true);
-        popular.setGravity(Gravity.CENTER);
-        popular.setPadding(dp(14), dp(12), dp(14), dp(12));
-        popular.setBackground(rounded(ACCENT, dp(12)));
-        focusable(popular, dp(12));
-        popular.setOnClickListener(v -> movieBoxLoad("rank", ""));
-        LinearLayout.LayoutParams popLp = new LinearLayout.LayoutParams(-1, -2);
-        popLp.topMargin = dp(8);
-        col.addView(popular, popLp);
-
-        TextView search = text("⌕  CARI FILM / SERIES MOVIEBOX", sp(14, 13), TEXT, true);
-        search.setGravity(Gravity.CENTER);
-        search.setPadding(dp(14), dp(12), dp(14), dp(12));
-        search.setBackground(rounded(PURPLE, dp(12)));
-        focusable(search, dp(12));
-        search.setOnClickListener(v -> {
-            EditText q = new EditText(this);
-            q.setSingleLine(true);
-            q.setTextColor(TEXT);
-            q.setHintTextColor(MUTED);
-            q.setHint("Judul film atau series");
-            q.setPadding(dp(14), dp(12), dp(14), dp(12));
-            q.setBackground(rounded(CARD_HI, dp(10)));
-            new AlertDialog.Builder(this).setTitle("Cari di MovieBox").setView(q)
-                .setNegativeButton("Batal", null)
-                .setPositiveButton("Cari", (d, w) -> {
-                    String term = q.getText().toString().trim();
-                    if (!term.isEmpty()) movieBoxLoad("search", term);
-                }).show();
-        });
-        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, -2);
-        searchLp.topMargin = dp(8);
-        col.addView(search, searchLp);
-
-        col.addView(heading("LOKLOK"));
-        col.addView(note("Belum ditemukan API LokLok pihak ketiga yang memiliki dokumentasi endpoint publik dan status layanan yang dapat diverifikasi. Saya tidak menghubungkan endpoint reverse-engineered yang belum jelas autentikasi dan kestabilannya, agar tidak membuat tab gagal atau mengganggu player."));
-        TextView loklok = text("BUKA SITUS RESMI LOKLOK", sp(13, 12), TEXT, true);
-        loklok.setGravity(Gravity.CENTER);
-        loklok.setPadding(dp(14), dp(12), dp(14), dp(12));
-        loklok.setBackground(rounded(CARD_HI, dp(12)));
-        focusable(loklok, dp(12));
-        loklok.setOnClickListener(v -> {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://loklok.com/"))); }
-            catch (Exception e) { toast("Tidak dapat membuka LokLok."); }
-        });
-        col.addView(loklok, new LinearLayout.LayoutParams(-1, -2));
-        if (App.prefs.getString(MovieProviders.PREF_KEY, "").isEmpty())
-            col.addView(note("MovieBox belum dikonfigurasi. Masukkan API key CUTAD terlebih dahulu. Periksa ketersediaan provider MovieBox pada layanan sebelum membeli paket."));
-    }
-
-    void movieBoxKeyDialog() {
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setTextColor(TEXT);
-        input.setHintTextColor(MUTED);
-        input.setHint("cutad_...");
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setText(App.prefs.getString(MovieProviders.PREF_KEY, ""));
-        input.setPadding(dp(14), dp(12), dp(14), dp(12));
-        input.setBackground(rounded(CARD_HI, dp(10)));
-        new AlertDialog.Builder(this).setTitle("API key CUTAD MovieBox")
-            .setMessage("Masukkan key yang Anda dapatkan dari penyedia API. Key disimpan di preferensi lokal StreamHub, bukan di repository.")
-            .setView(input).setNegativeButton("Batal", null)
-            .setNeutralButton("Dokumentasi", (d, w) -> {
-                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.cutad.web.id/docs"))); } catch (Exception ignored) { }
-            })
-            .setPositiveButton("Simpan", (d, w) -> {
-                String value = input.getText().toString().trim();
-                App.prefs.edit().putString(MovieProviders.PREF_KEY, value).apply();
-                toast(value.isEmpty() ? "API key dihapus" : "API key disimpan di perangkat");
-                if (tab == 9) build();
-            }).show();
-    }
-
-    void movieBoxLoad(String action, String query) {
-        if (App.prefs.getString(MovieProviders.PREF_KEY, "").isEmpty()) {
-            toast("Masukkan API key MovieBox terlebih dahulu");
-            movieBoxKeyDialog();
-            return;
-        }
-        toast("Menghubungi API MovieBox...");
-        final int screen = built;
-        App.io.execute(() -> {
-            try {
-                org.json.JSONObject result = MovieProviders.request(action, null, query);
-                org.json.JSONArray items = MovieProviders.array(result);
-                runOnUiThread(() -> {
-                    if (isFinishing() || tab != 9 || screen != built) return;
-                    col.removeAllViews();
-                    col.addView(heading(action.equals("search") ? "HASIL PENCARIAN" : "MOVIEBOX POPULER"));
-                    if (items.length() == 0) col.addView(note("Belum ada judul dari API."));
-                    for (int i = 0; i < items.length(); i++) {
-                        org.json.JSONObject item = items.optJSONObject(i);
-                        if (item != null) movieBoxCard(item);
-                    }
-                    TextView back = text("←  KEMBALI KE MOVIEBOX / LOKLOK", sp(12, 11), MUTED, true);
-                    back.setPadding(0, dp(12), 0, dp(12));
-                    focusable(back, dp(8));
-                    back.setOnClickListener(v -> build());
-                    col.addView(back);
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    if (isFinishing() || tab != 9 || screen != built) return;
-                    col.removeAllViews();
-                    col.addView(heading("MOVIEBOX"));
-                    col.addView(note("Gagal memuat MovieBox: " + e.getMessage()));
-                    TextView retry = text("COBA LAGI", sp(13, 12), TEXT, true);
-                    retry.setPadding(dp(14), dp(12), dp(14), dp(12));
-                    retry.setBackground(rounded(CARD_HI, dp(10)));
-                    focusable(retry, dp(10));
-                    retry.setOnClickListener(v -> movieBoxLoad(action, query));
-                    col.addView(retry);
-                });
-            }
-        });
-    }
-
-    void movieBoxCard(org.json.JSONObject item) {
-        String id = MovieProviders.text(item, "id", "subjectId", "videoId");
-        String name = MovieProviders.text(item, "title", "name", "subjectName");
-        String poster = MovieProviders.text(item, "poster", "cover", "coverUrl", "image");
-        String year = MovieProviders.text(item, "year", "releaseDate", "releaseYear");
-        LinearLayout card = new LinearLayout(this);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(8), dp(8), dp(10), dp(8));
-        card.setBackground(rounded(CARD, dp(12)));
-        FrameLayout art = new FrameLayout(this);
-        art.setBackground(rounded(CARD_HI, dp(8)));
-        ImageView image = new ImageView(this);
-        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        art.addView(image, new FrameLayout.LayoutParams(-1, -1));
-        if (!poster.isEmpty()) loadImage(image, poster, null);
-        card.addView(art, new LinearLayout.LayoutParams(dp(App.tv ? 82 : 70), dp(App.tv ? 122 : 104)));
-        LinearLayout info = new LinearLayout(this);
-        info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(dp(12), 0, 0, 0);
-        TextView title = text(name.isEmpty() ? "Tanpa judul" : name, sp(15, 13), TEXT, true);
-        title.setMaxLines(3);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        info.addView(title);
-        info.addView(text(year, sp(12, 11), MUTED, false));
-        info.addView(text("BUKA DETAIL  ›", sp(11, 10), ACCENT, true));
-        card.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
-        focusable(card, dp(12));
-        card.setTag("mb" + id);
-        if (firstCard == null) firstCard = card;
-        card.setOnClickListener(v -> {
-            if (id.isEmpty()) { toast("ID judul tidak tersedia dari API."); return; }
-            movieBoxOpen(id, name);
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(8);
-        col.addView(card, lp);
-    }
-
-    void movieBoxOpen(String id, String title) {
-        toast("Memuat detail dan episode...");
-        App.io.execute(() -> {
-            try {
-                org.json.JSONObject detailResult = MovieProviders.request("detail", id, "");
-                org.json.JSONObject detail = detailResult.optJSONObject("data");
-                if (detail == null) detail = detailResult;
-                org.json.JSONObject finalDetail = detail;
-                org.json.JSONObject episodeResult = MovieProviders.request("episodes", id, "");
-                org.json.JSONArray episodes = MovieProviders.array(episodeResult);
-                runOnUiThread(() -> {
-                    if (isFinishing()) return;
-                    if (episodes.length() == 0) movieBoxPlay(id, title, finalDetail);
-                    else {
-                        String[] labels = new String[episodes.length()];
-                        String[] ids = new String[episodes.length()];
-                        for (int i = 0; i < episodes.length(); i++) {
-                            org.json.JSONObject ep = episodes.optJSONObject(i);
-                            if (ep == null) ep = new org.json.JSONObject();
-                            labels[i] = MovieProviders.text(ep, "title", "name", "episodeName");
-                            if (labels[i].isEmpty()) labels[i] = "Episode " + ep.optString("episode", String.valueOf(i + 1));
-                            ids[i] = MovieProviders.text(ep, "videoFakeId", "id", "episodeId");
-                        }
-                        new AlertDialog.Builder(this).setTitle(title).setItems(labels, (d, which) -> {
-                            if (ids[which].isEmpty()) toast("ID episode tidak tersedia.");
-                            else movieBoxPlay(ids[which], title + " · " + labels[which], finalDetail);
-                        }).setNegativeButton("Tutup", null).show();
-                    }
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> toast("Detail MovieBox gagal: " + e.getMessage()));
-            }
-        });
-    }
-
-    void movieBoxPlay(String id, String title, org.json.JSONObject detail) {
-        toast("Mencari sumber video...");
-        App.io.execute(() -> {
-            try {
-                org.json.JSONObject result = MovieProviders.request("stream", id, "");
-                org.json.JSONObject data = result.optJSONObject("data");
-                if (data == null) throw new Exception("Respons stream kosong.");
-                org.json.JSONArray streams = data.optJSONArray("streams");
-                if (streams == null || streams.length() == 0) throw new Exception("Sumber video tidak tersedia.");
-                List<String> urls = new ArrayList<>();
-                List<String> labels = new ArrayList<>();
-                for (int i = 0; i < streams.length(); i++) {
-                    org.json.JSONObject s = streams.optJSONObject(i);
-                    if (s == null) continue;
-                    String url = MovieProviders.text(s, "url", "src");
-                    if (url.isEmpty()) continue;
-                    urls.add(url);
-                    labels.add(MovieProviders.text(s, "quality", "label", "name").isEmpty() ? "Sumber " + (i + 1) : MovieProviders.text(s, "quality", "label", "name"));
-                }
-                org.json.JSONObject h = data.optJSONObject("headers");
-                java.util.HashMap<String, String> headers = new java.util.HashMap<>();
-                if (h != null) {
-                    java.util.Iterator<String> it = h.keys();
-                    while (it.hasNext()) { String k = it.next(); headers.put(k, h.optString(k, "")); }
-                }
-                List<String> subs = MovieProviders.subtitles(data);
-                runOnUiThread(() -> {
-                    if (isFinishing()) return;
-                    if (urls.isEmpty()) { toast("URL video tidak tersedia."); return; }
-                    int pick = 0;
-                    if (urls.size() == 1) startActivity(PlayerActivity.open(this, urls.get(0), false, headers, subs, title));
-                    else new AlertDialog.Builder(this).setTitle("Pilih kualitas / sumber").setItems(labels.toArray(new String[0]),
-                        (d, which) -> startActivity(PlayerActivity.open(this, urls.get(which), false, headers, subs, title)))
-                        .setNegativeButton("Batal", null).show();
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> toast("Gagal menyiapkan video: " + e.getMessage()));
-            }
-        });
-    }
 
     void buildHome() {
         col.addView(homeIdentity(), new LinearLayout.LayoutParams(-1, -2));
@@ -1158,10 +913,10 @@ public class Home extends Activity {
     // ---- tabs ----
 
     static final int[] TABS = {R.string.home_tab_home, R.string.home_continue_watching, R.string.home_tab_movies, R.string.home_tab_tv, R.string.home_tab_sports, R.string.home_tab_anime,
-        R.string.home_tab_iptv, R.string.home_tab_iptv, R.string.home_tab_iptv, R.string.home_tab_iptv};
-    static final int SETTINGS = 10;
+        R.string.home_tab_iptv, R.string.home_tab_iptv, R.string.home_tab_iptv};
+    static final int SETTINGS = 9;
     final List<TextView> tabViews = new ArrayList<>();
-    static final int[] TAB_ICONS = {R.drawable.ic_home, R.drawable.ic_pb_play, R.drawable.ic_movie, R.drawable.ic_tv, R.drawable.ic_trophy, R.drawable.ic_sparkle, R.drawable.ic_live, R.drawable.ic_movie, R.drawable.ic_sparkle, R.drawable.ic_movie};
+    static final int[] TAB_ICONS = {R.drawable.ic_home, R.drawable.ic_pb_play, R.drawable.ic_movie, R.drawable.ic_tv, R.drawable.ic_trophy, R.drawable.ic_sparkle, R.drawable.ic_live, R.drawable.ic_movie, R.drawable.ic_sparkle};
     static int tab;
     static final Map<Integer, String> genres = new HashMap<>();
     static String focusGenre;
@@ -1183,7 +938,7 @@ public class Home extends Activity {
         else bar.setBackgroundColor(NAV);
         for (int i = 0; i < SETTINGS; i++) {   // Settings is the gear (top bar on a phone, foot of the rail on a TV)
             final int n = i;
-            TextView t = text(i == 7 ? "Katalog" : i == 8 ? "Add-ons" : i == 9 ? "MovieBox" : App.t(TABS[i]), 11, MUTED, true);
+            TextView t = text(i == 7 ? "Katalog" : i == 8 ? "Add-ons" : App.t(TABS[i]), 11, MUTED, true);
             t.setContentDescription(t.getText());
             tabViews.add(t);
             t.setGravity(Gravity.CENTER);
