@@ -508,9 +508,10 @@ public class Home extends Activity {
             col.addView(empty);
             return;
         }
+        // row() creates and attaches its HorizontalScrollView to col itself.
+        // Add the history cards to the returned inner row; do not attach that row a second time.
         LinearLayout continueRow = row();
         for (History.Entry e : history) continueRow.addView(historyCard(e));
-        col.addView(continueRow, new LinearLayout.LayoutParams(-1, -2));
     }
 
     void lowerHome(String movies, String shows, String anime) {
