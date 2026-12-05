@@ -510,6 +510,7 @@ public class Home extends Activity {
         }
         LinearLayout continueRow = row();
         for (History.Entry e : history) continueRow.addView(historyCard(e));
+        col.addView(continueRow, new LinearLayout.LayoutParams(-1, -2));
     }
 
     void lowerHome(String movies, String shows, String anime) {

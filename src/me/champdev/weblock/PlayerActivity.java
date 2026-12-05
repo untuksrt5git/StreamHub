@@ -632,21 +632,14 @@ public class PlayerActivity extends Activity {
         knob.setSize(dp(12), dp(12));
         miniSeek.setThumb(knob);
         miniSeek.setThumbOffset(dp(6));
-        // Center-screen seek HUD with a translucent volume/brightness-style capsule.
+        // Minimal seek indicator: no center capsule or text over the video.
+        // Keep the interactive slider close to the lower edge, on a transparent track.
         scrubHud = new FrameLayout(this);
-        GradientDrawable hudBg = new GradientDrawable();
-        hudBg.setCornerRadius(dp(24));
-        hudBg.setColor(0x990D0D0D);
-        hudBg.setStroke(dp(1), 0x30FFFFFF);
-        scrubHud.setBackground(hudBg);
-        scrubHud.setPadding(dp(18), dp(7), dp(18), dp(7));
+        scrubHud.setBackgroundColor(Color.TRANSPARENT);
+        scrubHud.setPadding(0, 0, 0, 0);
         scrubLabel = new TextView(this);
-        scrubLabel.setTextColor(Color.WHITE);
-        scrubLabel.setTextSize(14);
-        scrubLabel.setGravity(Gravity.CENTER);
-        scrubLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        scrubLabel.setText("00:00 / 00:00");
-        scrubHud.addView(scrubLabel, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        scrubLabel.setVisibility(View.GONE);
+        scrubHud.addView(scrubLabel, new FrameLayout.LayoutParams(0, 0));
         final Runnable hideScrubHud = () -> { if (!dragging && !App.tv) scrubHud.setVisibility(View.GONE); };
         miniSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
@@ -664,7 +657,7 @@ public class PlayerActivity extends Activity {
                 dragging = true;
                 scrubHud.setVisibility(View.VISIBLE);
                 App.main.removeCallbacks(hideScrubHud);
-                showControls();
+                // Avoid popping the full control panel up while using this slim slider.
             }
             @Override public void onStopTrackingTouch(SeekBar b) {
                 dragging = false;
@@ -683,11 +676,12 @@ public class PlayerActivity extends Activity {
                 App.main.removeCallbacks(hideScrubHud);
             } else if (!App.tv && !dragging) App.main.postDelayed(hideScrubHud, 1800);
         });
-        FrameLayout.LayoutParams hudTrack = new FrameLayout.LayoutParams(-1, dp(24), Gravity.CENTER);
+        FrameLayout.LayoutParams hudTrack = new FrameLayout.LayoutParams(-1, dp(18), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         scrubHud.addView(miniSeek, hudTrack);
-        FrameLayout.LayoutParams hudParams = new FrameLayout.LayoutParams(App.tv ? dp(620) : dp(320), dp(42), Gravity.CENTER);
-        hudParams.leftMargin = dp(24);
-        hudParams.rightMargin = dp(24);
+        FrameLayout.LayoutParams hudParams = new FrameLayout.LayoutParams(-1, dp(22), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        hudParams.leftMargin = dp(12);
+        hudParams.rightMargin = dp(12);
+        hudParams.bottomMargin = dp(8);
         overlay.addView(scrubHud, hudParams);
         scrubHud.setVisibility(App.tv ? View.VISIBLE : View.GONE);
         tip = new TextView(this);
