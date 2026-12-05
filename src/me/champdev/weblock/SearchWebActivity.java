@@ -75,7 +75,9 @@ public class SearchWebActivity extends Activity {
         if(q.length()<2){query.setError("Masukkan minimal 2 karakter");return;}
         status.setText("Mencari di DuckDuckGo…"); results.removeAllViews(); found.clear();
         App.io.execute(()->{
-            String html="";
+            List<JSONObject> items=new ArrayList<>();
+            Exception lastError=null;
+            boolean gotPage=false;
             try {
                 String encoded=Uri.encode(q);
                 String[] addresses={
@@ -83,33 +85,40 @@ public class SearchWebActivity extends Activity {
                     "https://lite.duckduckgo.com/lite/?q="+encoded,
                     "https://www.bing.com/search?q="+encoded
                 };
-                Exception lastError=null;
-                // Try both DDG HTML frontends directly first. A failed direct attempt must not
-                // prevent trying WARP: earlier CONNECT 502 exceptions skipped the fallback.
+                // Parse each endpoint before deciding whether to stop: a CAPTCHA/consent page
+                // is non-empty HTML, but it is not a usable search result.
                 for(String address:addresses) {
-                    try { html=downloadSearch(address,java.net.Proxy.NO_PROXY); if(!html.isEmpty()) break; }
-                    catch(Exception e) { lastError=e; }
+                    try {
+                        String html=downloadSearch(address,java.net.Proxy.NO_PROXY);
+                        if(!html.isEmpty()) gotPage=true;
+                        items=parse(html);
+                        if(!items.isEmpty()) break;
+                    } catch(Exception e) { lastError=e; }
                 }
-                if(html.isEmpty() && Warp.state==Warp.State.ON && Warp.port>0) {
+                // If direct access produced no usable result, retry all providers through WARP.
+                if(items.isEmpty() && Warp.state==Warp.State.ON && Warp.port>0) {
                     java.net.Proxy proxy=new java.net.Proxy(java.net.Proxy.Type.HTTP,
                         new java.net.InetSocketAddress("127.0.0.1",Warp.port));
                     for(String address:addresses) {
-                        try { html=downloadSearch(address,proxy); if(!html.isEmpty()) break; }
-                        catch(Exception e) { lastError=e; }
+                        try {
+                            String html=downloadSearch(address,proxy);
+                            if(!html.isEmpty()) gotPage=true;
+                            items=parse(html);
+                            if(!items.isEmpty()) break;
+                        } catch(Exception e) { lastError=e; }
                     }
                 }
-                if(html.isEmpty()) throw new java.io.IOException(lastError==null
-                    ? "DuckDuckGo tidak mengirim halaman hasil (HTTP/halaman kosong)."
-                    : "Koneksi DuckDuckGo gagal: "+lastError.getMessage());
+                if(items.isEmpty() && !gotPage && lastError!=null)
+                    throw new java.io.IOException("Koneksi mesin pencari gagal: "+lastError.getMessage());
             } catch(Exception e) {
                 final String msg=e.getMessage()==null?"koneksi gagal":e.getMessage();
                 runOnUiThread(()->status.setText("Pencarian gagal: "+msg+" (coba matikan WARP sementara atau ganti jaringan).")); return;
             }
-            List<JSONObject> items=parse(html);
+            final List<JSONObject> foundItems=items;
             runOnUiThread(()->{
-                if(items.isEmpty()){status.setText("Tidak ada hasil yang bisa dibaca. Coba kata kunci lain atau tambah alamat website secara manual.");return;}
-                status.setText(items.size()+" hasil ditemukan. Pilih Tambah ke Website Saya pada hasil yang ingin disimpan.");
-                for(JSONObject item:items) addResult(item);
+                if(foundItems.isEmpty()){status.setText("Mesin pencari merespons, tetapi hasil tidak terbaca. Coba kata kunci lain atau ganti jaringan.");return;}
+                status.setText(foundItems.size()+" hasil ditemukan. Pilih Tambah ke Website Saya pada hasil yang ingin disimpan.");
+                for(JSONObject item:foundItems) addResult(item);
             });
         });
     }
