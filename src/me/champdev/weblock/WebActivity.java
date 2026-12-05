@@ -391,6 +391,7 @@ public class WebActivity extends Activity {
         if (!App.tv) {
             addHomeButton(root);   // top right, where the player has it too
             addCatalogScanButton(root);   // scan the currently open website page into its local catalog
+            addCurrentPageButton(root);   // add the directly opened movie page as a website source
         }
         setContentView(root);
         // 90/120 Hz phones would repaint an animated page twice as often for no visible gain: ask for 60 (less heat)
@@ -1133,6 +1134,44 @@ public class WebActivity extends Activity {
         lp.setMargins(0, Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height), Home.dp(this, 62), 0);
         root.addView(b, lp);
         FloatingButtonDrag.attach(b, root, "catalog_scan");
+    }
+
+    void addCurrentPageButton(FrameLayout root) {
+        int size = Home.dp(this, 40);
+        TextView b = new TextView(this);
+        b.setText("+");
+        b.setTextColor(Home.ACCENT);
+        b.setTextSize(30);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(0x99000000);
+        b.setBackground(bg);
+        b.setContentDescription("Tambah halaman film ke katalog website");
+        b.setOnClickListener(v -> {
+            String current = web == null ? null : web.getUrl();
+            if (current == null || !current.matches("(?i)^https?://.+")) {
+                toast("Halaman website belum siap.");
+                return;
+            }
+            EditText input = field(this, current, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            input.setSingleLine(true);
+            new AlertDialog.Builder(this)
+                .setTitle("Tambah halaman ke website")
+                .setMessage("Simpan halaman film yang sedang dibuka sebagai sumber katalog website? StreamHub akan mencoba mengambil judul, poster, dan tautan video.")
+                .setView(box(this, input))
+                .setPositiveButton("Tambah", (d, w) -> {
+                    String address = input.getText().toString().trim();
+                    CustomSites.add(this, address, message -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
+        lp.setMargins(0, Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height), Home.dp(this, 108), 0);
+        root.addView(b, lp);
+        FloatingButtonDrag.attach(b, root, "add_page");
     }
 
     void addHomeButton(FrameLayout root) {
