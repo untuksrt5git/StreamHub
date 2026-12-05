@@ -80,7 +80,8 @@ public class SearchWebActivity extends Activity {
                 String encoded=Uri.encode(q);
                 String[] addresses={
                     "https://html.duckduckgo.com/html/?q="+encoded,
-                    "https://lite.duckduckgo.com/lite/?q="+encoded
+                    "https://lite.duckduckgo.com/lite/?q="+encoded,
+                    "https://www.bing.com/search?q="+encoded
                 };
                 Exception lastError=null;
                 // Try both DDG HTML frontends directly first. A failed direct attempt must not
@@ -132,27 +133,53 @@ public class SearchWebActivity extends Activity {
 
     private List<JSONObject> parse(String html) {
         LinkedHashMap<String,JSONObject> out=new LinkedHashMap<>();
-        Pattern p=Pattern.compile("(?is)<a[^>]+class=[\"'][^\"']*(?:result__a|result-link)[^\"']*[\"'][^>]+href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>");
-        Matcher m=p.matcher(html==null?"":html);
-        while(m.find()&&out.size()<30){
-            String url=decodeEntities(m.group(1)), title=clean(m.group(2));
-            try {
-                Uri u=Uri.parse(url);
-                if(url.startsWith("//"))url="https:"+url;
-                if(url.startsWith("/l/?")) {
-                    String target=Uri.parse("https://duckduckgo.com"+url).getQueryParameter("uddg");
-                    if(target!=null)url=target;
-                }
-                u=Uri.parse(url);
-                String scheme=u.getScheme()==null?"":u.getScheme().toLowerCase(Locale.ROOT);
-                if(!("http".equals(scheme)||"https".equals(scheme))||u.getHost()==null||u.getHost().contains("duckduckgo.com"))continue;
-                url=u.buildUpon().fragment(null).build().toString();
-                if(title.length()<2||out.containsKey(url))continue;
-                JSONObject o=new JSONObject().put("title",title).put("url",url);
-                out.put(url,o);
-            }catch(Exception ignored){}
+        if(html==null||html.isEmpty()) return new ArrayList<>();
+        // DDG changes attribute order between HTML and Lite results. Parse each anchor's
+        // attributes independently instead of assuming class always precedes href.
+        Pattern anchors=Pattern.compile("(?is)<a\\b([^>]*)>(.*?)</a>");
+        Pattern classes=Pattern.compile("(?is)\\bclass\\s*=\\s*(['\\\"])(.*?)\\1");
+        Pattern hrefs=Pattern.compile("(?is)\\bhref\\s*=\\s*(['\\\"])(.*?)\\1");
+        Matcher a=anchors.matcher(html);
+        while(a.find()&&out.size()<30) {
+            Matcher cm=classes.matcher(a.group(1)), hm=hrefs.matcher(a.group(1));
+            if(!cm.find()||!hm.find()) continue;
+            String cls=cm.group(2).toLowerCase(Locale.ROOT);
+            if(!cls.contains("result__a")&&!cls.contains("result-link")) continue;
+            addParsed(out,hm.group(2),clean(a.group(2)));
+        }
+        // If DDG is blocked or changes markup, Bing is the last-resort public web index.
+        if(out.isEmpty()) {
+            Pattern blocks=Pattern.compile("(?is)<li\\b[^>]*class=['\\\"][^'\\\"]*b_algo[^'\\\"]*['\\\"][^>]*>(.*?)</li>");
+            Pattern heading=Pattern.compile("(?is)<h2\\b[^>]*>.*?<a\\b([^>]*)>(.*?)</a>.*?</h2>");
+            Matcher b=blocks.matcher(html);
+            while(b.find()&&out.size()<30) {
+                Matcher hm=heading.matcher(b.group(1));
+                if(!hm.find()) continue;
+                Matcher href=hrefs.matcher(hm.group(1));
+                if(href.find()) addParsed(out,href.group(2),clean(hm.group(2)));
+            }
         }
         return new ArrayList<>(out.values());
+    }
+
+    private void addParsed(LinkedHashMap<String,JSONObject> out,String rawUrl,String rawTitle) {
+        try {
+            String url=decodeEntities(rawUrl==null?"":rawUrl.trim());
+            if(url.startsWith("//")) url="https:"+url;
+            if(url.startsWith("/l/?")) {
+                String target=Uri.parse("https://duckduckgo.com"+url).getQueryParameter("uddg");
+                if(target!=null&&!target.isEmpty()) url=target;
+            }
+            Uri u=Uri.parse(url);
+            String scheme=u.getScheme()==null?"":u.getScheme().toLowerCase(Locale.ROOT);
+            if(!("http".equals(scheme)||"https".equals(scheme))||u.getHost()==null) return;
+            String host=u.getHost().toLowerCase(Locale.ROOT);
+            if(host.equals("duckduckgo.com")||host.endsWith(".duckduckgo.com")||host.equals("bing.com")||host.endsWith(".bing.com")) return;
+            url=u.buildUpon().fragment(null).build().toString();
+            String title=rawTitle==null?"":rawTitle.trim();
+            if(title.length()<2||out.containsKey(url)) return;
+            out.put(url,new JSONObject().put("title",title).put("url",url));
+        } catch(Exception ignored) { }
     }
 
     private String clean(String s){return decodeEntities(s.replaceAll("(?is)<[^>]+>"," ").replaceAll("\\s+"," ").trim());}
