@@ -427,6 +427,7 @@ public class Home extends Activity {
             case 6: iptvTab(); break;
             case 7: indexedCatalogTab(); break;
             case 8: buildAddonHub(); break;
+            case 9: buildMovieProvidersHub(); break;
             default: settingsTab();
         }
         View first = firstCard;
@@ -1157,8 +1158,8 @@ public class Home extends Activity {
     // ---- tabs ----
 
     static final int[] TABS = {R.string.home_tab_home, R.string.home_continue_watching, R.string.home_tab_movies, R.string.home_tab_tv, R.string.home_tab_sports, R.string.home_tab_anime,
-        R.string.home_tab_iptv, R.string.home_tab_iptv, R.string.home_tab_iptv};
-    static final int SETTINGS = 9;
+        R.string.home_tab_iptv, R.string.home_tab_iptv, R.string.home_tab_iptv, R.string.home_tab_iptv};
+    static final int SETTINGS = 10;
     final List<TextView> tabViews = new ArrayList<>();
     static final int[] TAB_ICONS = {R.drawable.ic_home, R.drawable.ic_pb_play, R.drawable.ic_movie, R.drawable.ic_tv, R.drawable.ic_trophy, R.drawable.ic_sparkle, R.drawable.ic_live, R.drawable.ic_movie, R.drawable.ic_sparkle, R.drawable.ic_movie};
     static int tab;
