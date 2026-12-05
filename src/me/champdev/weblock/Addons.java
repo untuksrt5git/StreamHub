@@ -14,7 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Storage and manifest validation for the separate Stremio add-ons tab.
+ * Storage and manifest validation for the separate Nuvio / Stremio-compatible add-ons tab.
  * Add-ons are opt-in and never modify StreamHub's built-in sites/catalog.
  */
 final class Addons {
