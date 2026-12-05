@@ -426,6 +426,7 @@ public class Home extends Activity {
             case 5: catalogTab("series", Cats.ANIME, Catalog.POPULAR_ANIME); break;
             case 6: iptvTab(); break;
             case 7: indexedCatalogTab(); break;
+            case 8: buildAddonHub(); break;
             default: settingsTab();
         }
         View first = firstCard;
@@ -470,6 +471,92 @@ public class Home extends Activity {
         searchLp.topMargin = dp(8);
         panel.addView(search, searchLp);
         return panel;
+    }
+
+    /** Isolated Stremio add-on area. Existing catalog, sites and player remain unchanged. */
+    void buildAddonHub() {
+        col.addView(heading("STREMIO ADD-ONS"));
+        col.addView(note("Kelola sumber tambahan di tab ini. Add-on tidak mengubah daftar website atau katalog StreamHub yang sudah ada."));
+        TextView add = text("+  TAMBAH ADD-ON (MANIFEST URL)", sp(14, 12), Color.WHITE, true);
+        add.setGravity(Gravity.CENTER);
+        add.setPadding(dp(16), dp(13), dp(16), dp(13));
+        add.setBackground(rounded(ACCENT, dp(14)));
+        focusable(add, dp(14));
+        add.setOnClickListener(v -> {
+            EditText input = new EditText(this);
+            input.setSingleLine(true);
+            input.setTextColor(TEXT);
+            input.setHintTextColor(MUTED);
+            input.setHint("https://contoh.com/manifest.json");
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+            input.setPadding(dp(14), dp(12), dp(14), dp(12));
+            input.setBackground(rounded(CARD_HI, dp(12)));
+            new AlertDialog.Builder(this).setTitle("Tambah Stremio Add-on")
+                .setMessage("Masukkan URL manifest add-on Stremio yang Anda percaya.")
+                .setView(input)
+                .setNegativeButton("Batal", null)
+                .setPositiveButton("Periksa & Tambahkan", (d, w) -> {
+                    String url = input.getText().toString().trim();
+                    if (url.isEmpty()) { toast("URL manifest belum diisi"); return; }
+                    toast("Memeriksa manifest...");
+                    App.io.execute(() -> {
+                        String error = Addons.add(this, url);
+                        runOnUiThread(() -> {
+                            if (isFinishing()) return;
+                            toast(error == null ? "Add-on berhasil ditambahkan" : error);
+                            if (error == null && tab == 8) build();
+                        });
+                    });
+                }).show();
+        });
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(-1, -2);
+        addLp.bottomMargin = dp(14);
+        col.addView(add, addLp);
+
+        List<Addons.Entry> entries = Addons.list(this);
+        col.addView(heading("ADD-ON TERPASANG  ·  " + entries.size()));
+        if (entries.isEmpty()) {
+            col.addView(note("Belum ada add-on. Tambahkan manifest Stremio untuk mulai mengelola sumber tambahan."));
+        }
+        for (Addons.Entry entry : entries) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            card.setBackground(rounded(CARD, dp(14)));
+            TextView name = text(entry.name, sp(16, 14), TEXT, true);
+            TextView detail = text(entry.description.isEmpty() ? entry.url : entry.description, sp(12, 11), MUTED, false);
+            detail.setMaxLines(2);
+            detail.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(name);
+            LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-1, -2);
+            detailLp.topMargin = dp(4);
+            card.addView(detail, detailLp);
+            LinearLayout actions = new LinearLayout(this);
+            actions.setGravity(Gravity.CENTER_VERTICAL);
+            android.widget.CheckBox enabled = new android.widget.CheckBox(this);
+            enabled.setText("Aktif");
+            enabled.setTextColor(TEXT);
+            enabled.setButtonTintList(new android.content.res.ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{ACCENT, MUTED}));
+            enabled.setChecked(entry.enabled);
+            enabled.setOnCheckedChangeListener((button, checked) -> Addons.setEnabled(this, entry.url, checked));
+            actions.addView(enabled, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView remove = text("HAPUS", sp(12, 11), 0xFFFF9A9A, true);
+            remove.setPadding(dp(12), dp(9), dp(12), dp(9));
+            focusable(remove, dp(8));
+            remove.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Hapus add-on " + entry.name + "?")
+                .setNegativeButton("Batal", null).setPositiveButton("Hapus", (dialog, which) -> {
+                    Addons.remove(this, entry.url);
+                    if (tab == 8) build();
+                }).show());
+            actions.addView(remove);
+            card.addView(actions);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+            cardLp.bottomMargin = dp(9);
+            col.addView(card, cardLp);
+        }
+        col.addView(note("Catatan: hanya manifest add-on yang Anda pilih sendiri yang ditambahkan. StreamHub tidak mengakses endpoint privat atau melewati proteksi layanan."));
     }
 
     void buildHome() {
@@ -825,10 +912,10 @@ public class Home extends Activity {
     // ---- tabs ----
 
     static final int[] TABS = {R.string.home_tab_home, R.string.home_continue_watching, R.string.home_tab_movies, R.string.home_tab_tv, R.string.home_tab_sports, R.string.home_tab_anime,
-        R.string.home_tab_iptv, R.string.home_tab_iptv};
-    static final int SETTINGS = 8;
+        R.string.home_tab_iptv, R.string.home_tab_iptv, R.string.home_tab_iptv};
+    static final int SETTINGS = 9;
     final List<TextView> tabViews = new ArrayList<>();
-    static final int[] TAB_ICONS = {R.drawable.ic_home, R.drawable.ic_pb_play, R.drawable.ic_movie, R.drawable.ic_tv, R.drawable.ic_trophy, R.drawable.ic_sparkle, R.drawable.ic_live, R.drawable.ic_movie};
+    static final int[] TAB_ICONS = {R.drawable.ic_home, R.drawable.ic_pb_play, R.drawable.ic_movie, R.drawable.ic_tv, R.drawable.ic_trophy, R.drawable.ic_sparkle, R.drawable.ic_live, R.drawable.ic_movie, R.drawable.ic_sparkle};
     static int tab;
     static final Map<Integer, String> genres = new HashMap<>();
     static String focusGenre;
@@ -850,7 +937,7 @@ public class Home extends Activity {
         else bar.setBackgroundColor(NAV);
         for (int i = 0; i < SETTINGS; i++) {   // Settings is the gear (top bar on a phone, foot of the rail on a TV)
             final int n = i;
-            TextView t = text(i == 7 ? "Katalog" : App.t(TABS[i]), 11, MUTED, true);
+            TextView t = text(i == 7 ? "Katalog" : i == 8 ? "Add-ons" : App.t(TABS[i]), 11, MUTED, true);
             t.setContentDescription(t.getText());
             tabViews.add(t);
             t.setGravity(Gravity.CENTER);
