@@ -17,11 +17,17 @@ final class WebsiteManager {
     }
 
     static boolean visible(Sites.Site s) {
+        // The global Adult switch is a master filter: an old per-site "shown" override
+        // must never make an adult source reappear while the whole Adult category is off.
+        boolean isAdult = adult(s);
+        if (isAdult && !App.prefs.getBoolean("showAdultSites", false)) return false;
+
+        // Per-site visibility remains available after the global category is enabled.
         try {
             JSONObject map = new JSONObject(App.prefs.getString("customSiteVisibility", "{}"));
             if (map.has(s.url)) return !map.optBoolean(s.url, false);
         } catch (Exception ignored) {}
-        return !adult(s) || App.prefs.getBoolean("showAdultSites", false);
+        return true;
     }
 
     static void setVisible(Sites.Site s, boolean visible) {
