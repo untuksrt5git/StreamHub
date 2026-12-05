@@ -157,17 +157,9 @@ public class SearchWebActivity extends Activity {
                 if(href.find()) addParsed(out,href.group(2),clean(hm.group(2)));
             }
         }
-        // Generic external-link fallback for Google and search pages whose CSS classes change.
-        if(out.isEmpty()) {
-            Matcher generic=anchors.matcher(html);
-            while(generic.find()&&out.size()<30) {
-                Matcher href=hrefs.matcher(generic.group(1));
-                if(!href.find()) continue;
-                String label=clean(generic.group(2));
-                if(label.length()<3 || label.length()>180) continue;
-                addParsed(out,href.group(2),label);
-            }
-        }
+        // Deliberately do not collect arbitrary page anchors here. Search pages contain
+        // footer/navigation links (Privacy, Terms, Learn more) that are not results.
+        // Only provider-specific result containers above are allowed into the catalog.
         return new ArrayList<>(out.values());
     }
 
