@@ -44,6 +44,7 @@
             android:windowSoftInputMode="adjustResize"/>
         <activity android:name="me.champdev.weblock.DownloadsActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
+        <activity android:name="me.champdev.weblock.AddonActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize"/>
         <activity android:name="me.champdev.weblock.TitleActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
         <activity android:name="me.champdev.weblock.SiteScanActivity" android:exported="false"
