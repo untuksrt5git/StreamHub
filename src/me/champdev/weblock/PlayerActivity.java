@@ -81,7 +81,8 @@ public class PlayerActivity extends Activity {
     View spinner;
     ImageView playPause;
     SeekBar seek, miniSeek;
-    View controls, scrubHud;
+    View controls;
+    FrameLayout scrubHud;
     TextView scrubLabel;
     boolean centerScrubbing;
     long centerScrubStart, centerScrubTarget;
