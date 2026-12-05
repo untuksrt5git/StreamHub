@@ -70,7 +70,7 @@ public class PlayerActivity extends Activity {
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
     static final int REQ_CAST = 7;
     String casting;                  // the TV this video was sent to, while the phone is its remote
-    static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+    static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f};
     static final int GESTURE_BAR_DP = 140;
 
     ExoPlayer player;
@@ -707,7 +707,7 @@ public class PlayerActivity extends Activity {
         App.main.removeCallbacks(hideNotice);
         if (forward) {
             heldSpeed = player.getPlaybackParameters().speed;
-            player.setPlaybackSpeed(2f);
+            player.setPlaybackSpeed(3f);
         } else {
             backTo = player.getCurrentPosition();
             App.main.post(backStep);
