@@ -475,8 +475,8 @@ public class Home extends Activity {
 
     /** Isolated Stremio add-on area. Existing catalog, sites and player remain unchanged. */
     void buildAddonHub() {
-        col.addView(heading("STREMIO ADD-ONS"));
-        col.addView(note("Kelola sumber tambahan di tab ini. Add-on tidak mengubah daftar website atau katalog StreamHub yang sudah ada."));
+        col.addView(heading("NUVIO / STREMIO ADD-ONS"));
+        col.addView(note("Tambahkan manifest add-on berprotokol Stremio. Add-on Stremio yang kompatibel dapat digunakan juga oleh Nuvio. Pengelolaan ini terpisah dari website, katalog, dan player StreamHub."));
         TextView add = text("+  TAMBAH ADD-ON (MANIFEST URL)", sp(14, 12), Color.WHITE, true);
         add.setGravity(Gravity.CENTER);
         add.setPadding(dp(16), dp(13), dp(16), dp(13));
@@ -491,8 +491,8 @@ public class Home extends Activity {
             input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
             input.setPadding(dp(14), dp(12), dp(14), dp(12));
             input.setBackground(rounded(CARD_HI, dp(12)));
-            new AlertDialog.Builder(this).setTitle("Tambah Stremio Add-on")
-                .setMessage("Masukkan URL manifest add-on Stremio yang Anda percaya.")
+            new AlertDialog.Builder(this).setTitle("Tambah Nuvio / Stremio Add-on")
+                .setMessage("Masukkan URL manifest add-on berprotokol Stremio yang Anda percaya. Add-on JavaScript native khusus Nuvio belum didukung dan tidak akan dieksekusi oleh StreamHub.")
                 .setView(input)
                 .setNegativeButton("Batal", null)
                 .setPositiveButton("Periksa & Tambahkan", (d, w) -> {
@@ -556,7 +556,7 @@ public class Home extends Activity {
             cardLp.bottomMargin = dp(9);
             col.addView(card, cardLp);
         }
-        col.addView(note("Catatan: hanya manifest add-on yang Anda pilih sendiri yang ditambahkan. StreamHub tidak mengakses endpoint privat atau melewati proteksi layanan."));
+        col.addView(note("Kompatibilitas saat ini: pendaftaran dan validasi manifest Stremio (format yang dipakai Nuvio). Ini belum berarti katalog/stream add-on sudah tampil atau dapat diputar di StreamHub. Plugin JavaScript native Nuvio tidak dijalankan. Hanya tambahkan manifest dari penyedia yang Anda percaya."));
     }
 
     void buildHome() {
