@@ -2716,7 +2716,25 @@ public class Home extends Activity {
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setPadding(u(10, 8), 0, 0, 0);
-        top.addView(name);
+        if (!markFavorite) {
+            name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView grip = text("⠿", sp(19, 17), MUTED, true);
+            grip.setGravity(Gravity.CENTER);
+            grip.setContentDescription("Tekan dan tahan untuk mengatur urutan website");
+            grip.setPadding(dp(5), 0, 0, 0);
+            top.addView(name);
+            top.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(30)));
+            grip.setOnLongClickListener(v -> {
+                android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
+                if (android.os.Build.VERSION.SDK_INT >= 24)
+                    v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
+                else
+                    v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
+                return true;
+            });
+        } else {
+            top.addView(name);
+        }
         card.addView(top);
         String siteHint = !s.indexFile.isEmpty() ? "Indeks lokal siap · " + host : (s.tags.isEmpty() ? host : s.tags);
         TextView tags = text(siteHint, sp(12, 11), MUTED, false);
@@ -2732,6 +2750,37 @@ public class Home extends Activity {
         focusable(card, dp(14));
         card.setTag("s" + s.url);
         card.setOnClickListener(v -> openSite(s));
+        if (!markFavorite) {
+            card.setOnDragListener((v, event) -> {
+                if (event.getAction() == android.view.DragEvent.ACTION_DRAG_ENTERED) {
+                    card.setBackground(rounded(CARD_HI, dp(14)));
+                } else if (event.getAction() == android.view.DragEvent.ACTION_DRAG_EXITED
+                        || event.getAction() == android.view.DragEvent.ACTION_DRAG_ENDED) {
+                    GradientDrawable normal = rounded(picked(s) ? CARD_HI : CARD, dp(14));
+                    if (picked(s)) normal.setStroke(dp(2), ACCENT);
+                    card.setBackground(normal);
+                } else if (event.getAction() == android.view.DragEvent.ACTION_DROP) {
+                    Object local = event.getLocalState();
+                    if (local instanceof String) {
+                        List<Sites.Site> ordered = WebsiteManager.ordered(Sites.favorites());
+                        int from = -1, to = -1;
+                        for (int i = 0; i < ordered.size(); i++) {
+                            if (((String) local).equals(ordered.get(i).url)) from = i;
+                            if (s.url.equals(ordered.get(i).url)) to = i;
+                        }
+                        if (from >= 0 && to >= 0 && from != to) {
+                            Sites.Site moving = ordered.remove(from);
+                            ordered.add(to, moving);
+                            org.json.JSONArray saved = new org.json.JSONArray();
+                            for (Sites.Site site : ordered) saved.put(site.url);
+                            App.prefs.edit().putString("customSiteOrder", saved.toString()).apply();
+                            build();
+                        }
+                    }
+                }
+                return true;
+            });
+        }
         // Hold OK (or press Menu) for: favorite, mirrors, remove
         card.setOnLongClickListener(v -> {
             List<String> items = new ArrayList<>();
