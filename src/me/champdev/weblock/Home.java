@@ -3424,6 +3424,18 @@ public class Home extends Activity {
                 labels.addView(state);
                 item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
 
+                TextView adultToggle = text(WebsiteManager.adult(site) ? "ADULT ✓" : "+ ADULT",
+                    sp(11, 10), WebsiteManager.adult(site) ? AMBER : MUTED, true);
+                adultToggle.setGravity(Gravity.CENTER);
+                adultToggle.setPadding(dp(8), dp(8), dp(8), dp(8));
+                adultToggle.setBackground(rounded(CARD_HI, dp(8)));
+                adultToggle.setOnClickListener(v -> {
+                    WebsiteManager.setAdult(site, !WebsiteManager.adult(site));
+                    render[0].run();
+                    build();
+                });
+                item.addView(adultToggle, new LinearLayout.LayoutParams(-2, dp(42)));
+
                 grip.setOnLongClickListener(v -> {
                     android.content.ClipData data = android.content.ClipData.newPlainText("website-url", site.url);
                     if (android.os.Build.VERSION.SDK_INT >= 24)
