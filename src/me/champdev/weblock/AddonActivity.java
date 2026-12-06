@@ -269,6 +269,18 @@ public final class AddonActivity extends Activity {
             return true;
         }catch(Exception ignored){return false;}
     }
+    boolean addonDeclaresResource(Addons.Entry addon,String resourceName){
+        try{
+            JSONArray resources=Addons.manifest(addon.url).optJSONArray("resources");
+            if(resources==null)return false;
+            for(int i=0;i<resources.length();i++){
+                Object item=resources.opt(i);
+                if(item instanceof String&&resourceName.equalsIgnoreCase((String)item))return true;
+                if(item instanceof JSONObject&&resourceName.equalsIgnoreCase(((JSONObject)item).optString("name","")))return true;
+            }
+        }catch(Exception ignored){}
+        return false;
+    }
     boolean addonSupportsStream(Addons.Entry addon,String type,String id){
         return addonSupportsResource(addon,type,id,"stream");
     }
@@ -288,7 +300,8 @@ public final class AddonActivity extends Activity {
                 if(!provider.enabled)continue;
                 try{
                     if(!addonSupportsStream(provider,type,id)){
-                        skippedProviders.add(provider.name+" tidak menyatakan dukungan stream untuk "+type+"/"+id);
+                        if(addonDeclaresResource(provider,"stream"))
+                            skippedProviders.add(provider.name+" tidak mendukung tipe/ID "+type+"/"+id);
                         continue;
                     }
                     checked++;
@@ -357,8 +370,11 @@ public final class AddonActivity extends Activity {
                 if(results.isEmpty())list.addView(text("Belum ada hasil stream dari add-on aktif. Pastikan Torrentio aktif, koneksi dapat mengakses add-on, dan ID judul didukung.",14,MUTED,false));
                 for(JSONObject st:results){
                     String url=st.optString("url","").trim(), ext=st.optString("externalUrl","").trim(), hash=st.optString("infoHash","").trim(), yt=st.optString("ytId","").trim();
-                    String label=st.optString("name",st.optString("description",st.optString("title","Sumber streaming")));
-                    String provider=st.optString("_streamHubProvider","");if(!provider.isEmpty())label=provider+" · "+label;
+                    String label=st.optString("description",st.optString("title",st.optString("name","Sumber streaming"))).trim();
+                    String provider=st.optString("_streamHubProvider","").trim();
+                    if(label.isEmpty())label="Sumber streaming";
+                    if(!provider.isEmpty()&&!label.equalsIgnoreCase(provider)&&!label.toLowerCase(java.util.Locale.ROOT).contains(provider.toLowerCase(java.util.Locale.ROOT)))
+                        label=provider+" · "+label;
                     if(!url.isEmpty()&&!url.startsWith("magnet:")){
                         final String playUrl=url,playLabel=label;final JSONObject selected=st;
                         action("▶ "+playLabel,()->{
@@ -376,32 +392,44 @@ public final class AddonActivity extends Activity {
                             JSONObject hints=selected.optJSONObject("behaviorHints"),proxy=hints==null?null:hints.optJSONObject("proxyHeaders"),request=proxy==null?null:proxy.optJSONObject("request");
                             if(request!=null)in.putExtra("headers",request.toString());
                             ArrayList<String> subtitleUrls=new ArrayList<>();
-                            JSONObject subtitleLabels=new JSONObject();
+                            JSONObject subtitleLabels=new JSONObject(), subtitleFormats=new JSONObject(), subtitleLanguages=new JSONObject();
                             JSONArray inlineSubs=selected.optJSONArray("subtitles");
                             if(inlineSubs!=null){
                                 for(int i=0;i<inlineSubs.length();i++){
                                     JSONObject sub=inlineSubs.optJSONObject(i);
                                     if(sub==null)continue;
                                     String subUrl=sub.optString("url","").trim();
-                                    if(subUrl.isEmpty()||subtitleUrls.contains(subUrl))continue;
+                                    if(!subUrl.startsWith("http://")&&!subUrl.startsWith("https://"))continue;
+                                    if(subtitleUrls.contains(subUrl))continue;
                                     subtitleUrls.add(subUrl);
                                     String subLabel=sub.optString("label",sub.optString("lang",""));
+                                    String subLang=sub.optString("lang","");
                                     if(!subLabel.isEmpty())try{subtitleLabels.put(subUrl,subLabel);}catch(Exception ignored){}
+                                    if(!subLang.isEmpty())try{subtitleLanguages.put(subUrl,subLang);}catch(Exception ignored){}
+                                    String subFormat=sub.optString("format",sub.optString("mimeType",sub.optString("contentType","")));
+                                    if(!subFormat.isEmpty())try{subtitleFormats.put(subUrl,subFormat);}catch(Exception ignored){}
                                 }
                             }
                             for(JSONObject sub:subtitleResults){
                                 String subUrl=sub.optString("url","").trim();
-                                if(subUrl.isEmpty()||subtitleUrls.contains(subUrl))continue;
+                                if(!subUrl.startsWith("http://")&&!subUrl.startsWith("https://"))continue;
+                                if(subtitleUrls.contains(subUrl))continue;
                                 subtitleUrls.add(subUrl);
                                 String subLabel=sub.optString("label",sub.optString("lang",""));
+                                String subLang=sub.optString("lang","");
                                 String subProvider=sub.optString("_streamHubProvider","");
                                 if(!subLabel.isEmpty()&&!subProvider.isEmpty())subLabel+=" · "+subProvider;
                                 else if(subLabel.isEmpty())subLabel=subProvider;
                                 if(!subLabel.isEmpty())try{subtitleLabels.put(subUrl,subLabel);}catch(Exception ignored){}
+                                if(!subLang.isEmpty())try{subtitleLanguages.put(subUrl,subLang);}catch(Exception ignored){}
+                                String subFormat=sub.optString("format",sub.optString("mimeType",sub.optString("contentType","")));
+                                if(!subFormat.isEmpty())try{subtitleFormats.put(subUrl,subFormat);}catch(Exception ignored){}
                             }
                             if(!subtitleUrls.isEmpty()){
                                 in.putStringArrayListExtra("subs",subtitleUrls);
                                 in.putExtra("subLabels",subtitleLabels.toString());
+                                in.putExtra("subFormats",subtitleFormats.toString());
+                                in.putExtra("subLanguages",subtitleLanguages.toString());
                             }
                             startActivity(in);
                         });
@@ -409,7 +437,10 @@ public final class AddonActivity extends Activity {
                         String fileIndex=st.has("fileIdx")?st.optString("fileIdx","-1"):"-1";
                         final String torrentHash=hash, torrentIndex=fileIndex, torrentTitle=name;
                         final JSONArray torrentSources=st.optJSONArray("sources");
-                        action("▶ TORRENT P2P · "+label,()->playTorrent(torrentHash,torrentIndex,torrentTitle,torrentSources));
+                        String torrentLabel=label;
+                        if(torrentLabel.equalsIgnoreCase(provider)||torrentLabel.equalsIgnoreCase("Sumber streaming"))
+                            torrentLabel=(provider.isEmpty()?"Torrent":provider)+" · "+hash.substring(0,Math.min(7,hash.length()));
+                        action("▶ TORRENT P2P · "+torrentLabel,()->playTorrent(torrentHash,torrentIndex,torrentTitle,torrentSources));
                     }else if(!ext.isEmpty()){final String target=ext;action("BUKA TAUTAN · "+label,()->openExternal(target));}
                     else if(!yt.isEmpty()){final String target="https://www.youtube.com/watch?v="+yt;action("YOUTUBE · "+label,()->openExternal(target));}
                 }
