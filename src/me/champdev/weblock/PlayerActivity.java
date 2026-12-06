@@ -1250,6 +1250,11 @@ public class PlayerActivity extends Activity {
         previousProxy = ProxySelector.getDefault();
         ProxySelector.setDefault(new ProxySelector() {
             @Override public List<Proxy> select(URI uri) {
+                String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+                // LuluStream's tnmr.org CDN rejects the WARP egress with HTTP 403 in some cases,
+                // although its embed is playable in WebView. Request these media hosts directly.
+                if (host.equals("tnmr.org") || host.endsWith(".tnmr.org"))
+                    return Collections.singletonList(Proxy.NO_PROXY);
                 return Collections.singletonList(Warp.proxyFor(uri.getHost()));
             }
 
