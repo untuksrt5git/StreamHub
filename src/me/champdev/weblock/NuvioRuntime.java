@@ -223,8 +223,9 @@ final class NuvioRuntime {
         "C.prototype.next=function(){return new C(this.nodes.map(function(n){return n.nextElementSibling;}).filter(Boolean));};C.prototype.prev=function(){return new C(this.nodes.map(function(n){return n.previousElementSibling;}).filter(Boolean));};" +
         "C.prototype.filter=function(fn){return new C(this.nodes.filter(function(n,i){return fn.call(n,i,n);}));};" +
         "C.prototype.map=function(fn){var a=this.nodes.map(function(n,i){return fn.call(n,i,n);});return {get:function(){return a;},toArray:function(){return a;}};};" +
-        "function $(s){if(s instanceof C)return s;if(s&&s.nodeType)return new C([s]);if(typeof s!=='string')return new C([]);" +
-        "var m=s.match(/^(.*?)\\s*:contains\\((['\"])(.*?)\\2\\)\\s*$/);var q=m?m[1]:s;var a=Array.from(doc.querySelectorAll(q||'*'));if(m)a=a.filter(function(n){return (n.textContent||'').indexOf(m[3])>=0;});return new C(a);}" +
+        "function $(s,ctx){if(s instanceof C)return s;if(s&&s.nodeType)return new C([s]);if(typeof s!=='string')return new C([]);" +
+        "var root=ctx instanceof C?(ctx.nodes[0]||doc):(ctx&&ctx.nodeType?ctx:doc);" +
+        "var m=s.match(/^(.*?)\\s*:contains\\((['\"])(.*?)\\2\\)\\s*$/);var q=m?m[1]:s;var a=Array.from(root.querySelectorAll(q||'*'));if(m)a=a.filter(function(n){return (n.textContent||'').indexOf(m[3])>=0;});return new C(a);}" +
         "$.html=function(n){return n?n.outerHTML:doc.documentElement.outerHTML;};return $;}};";
     }
 
