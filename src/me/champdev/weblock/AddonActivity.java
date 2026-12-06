@@ -236,7 +236,9 @@ public final class AddonActivity extends Activity {
         list.addView(text("Pilih tab kategori agar daftar add-on lebih rapi dan mudah dijelajahi.",12,MUTED,false));
         list.addView(query,new LinearLayout.LayoutParams(-1,-2));
         action("CARI FILM / SERIAL",()->searchAll(query.getText().toString().trim()));
-        action("⬇ EKSPOR ADD-ON (JSON)",()->exportAddonBackup());\n        action("⬆ IMPOR ADD-ON (JSON)",()->importAddonBackup());\n        action("+ TAMBAH ADD-ON MANIFEST",()->{
+        action("⬇ EKSPOR ADD-ON (JSON)",()->exportAddonBackup());
+        action("⬆ IMPOR ADD-ON (JSON)",()->importAddonBackup());
+        action("+ TAMBAH ADD-ON MANIFEST",()->{
             EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(TEXT);
             input.setHint("https://server/manifest.json");
             new AlertDialog.Builder(this).setTitle("Tambah Add-on").setView(input)
