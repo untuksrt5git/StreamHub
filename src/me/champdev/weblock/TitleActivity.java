@@ -345,7 +345,13 @@ public class TitleActivity extends Home {
                     copyHeaders(headers, item.optJSONObject("headers"));
                     copyHeaders(headers, requestHeaders);
                     String mime = nuvioMime(item, url);
-                    startActivity(PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title));
+                    String resolverProvider = provider.toLowerCase(java.util.Locale.ROOT);
+                    String resolverUrl = url.toLowerCase(java.util.Locale.ROOT);
+                    if (resolverProvider.contains("lulu") || resolverUrl.contains("lulustream")) {
+                        startActivity(NuvioResolverActivity.open(this, url, mime, headers, t.name + " · " + title));
+                    } else {
+                        startActivity(PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title));
+                    }
                 } catch (Exception e) { toast("Link Nuvio tidak dapat dibuka: " + e.getMessage()); }
             });
             nuvioResults.addView(row);
