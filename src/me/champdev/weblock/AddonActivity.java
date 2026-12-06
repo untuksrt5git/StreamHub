@@ -203,9 +203,7 @@ public final class AddonActivity extends Activity {
                         if("stream".equalsIgnoreCase((String)item)){streamDeclared=true;break;}
                     }else if(item instanceof JSONObject){
                         JSONObject resource=(JSONObject)item;
-                        if("stream".equalsIgnoreCase(resource.optString("name",""))){
-                            streamDeclared=true;streamResource=resource;break;
-                        }
+                        if("stream".equalsIgnoreCase(resource.optString("name",""))){streamDeclared=true;streamResource=resource;break;}
                     }
                 }
                 if(!streamDeclared)return false;
@@ -221,61 +219,82 @@ public final class AddonActivity extends Activity {
             if(prefixes==null)prefixes=manifest.optJSONArray("idPrefixes");
             if(prefixes!=null&&prefixes.length()>0){
                 boolean match=false;
-                for(int i=0;i<prefixes.length();i++){
-                    String prefix=prefixes.optString(i,"");
-                    if(!prefix.isEmpty()&&id.startsWith(prefix)){match=true;break;}
-                }
+                for(int i=0;i<prefixes.length();i++){String prefix=prefixes.optString(i,"");if(!prefix.isEmpty()&&id.startsWith(prefix)){match=true;break;}}
                 if(!match)return false;
             }
             return true;
         }catch(Exception ignored){return false;}
     }
-    void fetchStreams(Addons.Entry e,String type,String id,String name){
-        loading("Mencari sumber dari semua add-on aktif: "+name);
+
+    void fetchStreams(Addons.Entry selectedAddon,String type,String id,String name){
+        loading("Mencari sumber streaming: "+name);
         App.io.execute(()->{
-            List<JSONObject> streams=new ArrayList<>();
-            List<String> providers=new ArrayList<>();
+            List<JSONObject> results=new ArrayList<>();
+            List<String> failures=new ArrayList<>();
+            int checked=0;
             for(Addons.Entry provider:Addons.list(this)){
-                if(!provider.enabled||!addonSupportsStream(provider,type,id))continue;
+                if(!provider.enabled)continue;
                 try{
-                    JSONArray a=Addons.streams(provider,type,id);
-                    for(int i=0;i<a.length();i++){
-                        JSONObject value=a.optJSONObject(i);
-                        if(value!=null){
-                            JSONObject item=new JSONObject(value.toString());
-                            item.put("_streamHubProvider",provider.name);
-                            streams.add(item);
-                            if(!providers.contains(provider.name))providers.add(provider.name);
-                        }
+                    if(!addonSupportsStream(provider,type,id))continue;
+                    checked++;
+                    JSONArray response=Addons.streams(provider,type,id);
+                    for(int i=0;i<response.length();i++){
+                        JSONObject raw=response.optJSONObject(i);
+                        if(raw==null)continue;
+                        JSONObject item=new JSONObject(raw.toString());
+                        item.put("_streamHubProvider",provider.name);
+                        results.add(item);
                     }
-                }catch(Exception ignored){}
+                }catch(Exception error){failures.add(provider.name+": "+(error.getMessage()==null?error.getClass().getSimpleName():error.getMessage()));}
             }
+            final int providersChecked=checked;
             runOnUiThread(()->{
                 if(isFinishing())return;
                 list.removeAllViews();header(name);
-                action("← KEMBALI",()->openTitle(e,type,id,name,new JSONObject()));
-                if(streams.isEmpty())list.addView(text("Tidak ada sumber streaming yang cocok. Pastikan Torrentio aktif dan ID film didukung. Add-on katalog seperti Cinemeta biasanya tidak menyediakan stream.",14,MUTED,false));
-                for(JSONObject st:streams){
-                    String url=st.optString("url","");String external=st.optString("externalUrl","");
-                    String label=st.optString("name",st.optString("title","Sumber streaming"));
-                    String provider=st.optString("_streamHubProvider","");
-                    if(!provider.isEmpty())label=provider+" · "+label;
-                    if(url.isEmpty()&&!external.isEmpty()){final String target=external;final String title=label;action(title+" (buka tautan)",()->openExternal(target));continue;}
-                    if(url.isEmpty())continue;
-                    final String playUrl=url;final String playLabel=label;final JSONObject selected=st;
-                    action(playLabel,()->{
-                        android.content.Intent in=new android.content.Intent(this,PlayerActivity.class);
-                        in.putExtra("url",playUrl);in.putExtra("title",name);
-                        if(playUrl.toLowerCase().contains(".mpd"))in.putExtra("mime","application/dash+xml");
-                        else if(playUrl.toLowerCase().contains(".mp4"))in.putExtra("mime","video/mp4");
-                        else if(playUrl.toLowerCase().contains(".m3u8"))in.putExtra("mime","application/x-mpegURL");
-                        JSONObject hints=selected.optJSONObject("behaviorHints");
-                        JSONObject proxy=hints==null?null:hints.optJSONObject("proxyHeaders");
-                        JSONObject request=proxy==null?null:proxy.optJSONObject("request");
-                        if(request!=null)in.putExtra("headers",request.toString());
-                        startActivity(in);
-                    });
+                action("← KEMBALI",()->openTitle(selectedAddon,type,id,name,new JSONObject()));
+                int direct=0,p2p=0,external=0;
+                for(JSONObject st:results){
+                    String url=st.optString("url","").trim(), ext=st.optString("externalUrl","").trim(), hash=st.optString("infoHash","").trim();
+                    if(!url.isEmpty()&&!url.startsWith("magnet:"))direct++;
+                    else if(!hash.isEmpty())p2p++;
+                    else if(!ext.isEmpty())external++;
                 }
+                list.addView(text("HASIL: "+results.size()+" · URL langsung: "+direct+" · Torrent P2P: "+p2p+" · Tautan eksternal: "+external,12,ACCENT,true));
+                list.addView(text("Provider diperiksa: "+providersChecked+" · Tipe: "+type+" · ID: "+id,11,MUTED,false));
+                if(results.isEmpty())list.addView(text("Belum ada hasil stream dari add-on aktif. Pastikan Torrentio aktif, koneksi dapat mengakses add-on, dan ID judul didukung.",14,MUTED,false));
+                for(JSONObject st:results){
+                    String url=st.optString("url","").trim(), ext=st.optString("externalUrl","").trim(), hash=st.optString("infoHash","").trim(), yt=st.optString("ytId","").trim();
+                    String label=st.optString("name",st.optString("description",st.optString("title","Sumber streaming")));
+                    String provider=st.optString("_streamHubProvider","");if(!provider.isEmpty())label=provider+" · "+label;
+                    if(!url.isEmpty()&&!url.startsWith("magnet:")){
+                        final String playUrl=url,playLabel=label;final JSONObject selected=st;
+                        action("▶ "+playLabel,()->{
+                            android.content.Intent in=new android.content.Intent(this,PlayerActivity.class);
+                            in.putExtra("url",playUrl);in.putExtra("title",name);
+                            String path=playUrl.toLowerCase(java.util.Locale.ROOT).split("\\?",2)[0];
+                            if(path.endsWith(".mpd"))in.putExtra("mime","application/dash+xml");
+                            else if(path.endsWith(".m3u8"))in.putExtra("mime","application/x-mpegURL");
+                            else if(path.endsWith(".mp4"))in.putExtra("mime","video/mp4");
+                            else if(path.endsWith(".flv"))in.putExtra("mime","video/x-flv");
+                            JSONObject hints=selected.optJSONObject("behaviorHints"),proxy=hints==null?null:hints.optJSONObject("proxyHeaders"),request=proxy==null?null:proxy.optJSONObject("request");
+                            if(request!=null)in.putExtra("headers",request.toString());
+                            JSONArray subs=selected.optJSONArray("subtitles");
+                            if(subs!=null){ArrayList<String> subtitleUrls=new ArrayList<>();for(int i=0;i<subs.length();i++){JSONObject sub=subs.optJSONObject(i);if(sub!=null&&!sub.optString("url","").isEmpty())subtitleUrls.add(sub.optString("url"));}if(!subtitleUrls.isEmpty())in.putStringArrayListExtra("subs",subtitleUrls);}
+                            startActivity(in);
+                        });
+                    }else if(!hash.isEmpty()){
+                        String details=label+"\ninfoHash: "+hash+"\nfileIdx: "+(st.has("fileIdx")?st.optString("fileIdx"):"otomatis");
+                        action("TORRENT P2P · "+label,()->new AlertDialog.Builder(this).setTitle("Sumber torrent ditemukan")
+                            .setMessage(details+"\n\nIni bukan URL video HTTP. StreamHub Player belum memiliki mesin torrent lokal atau akun debrid untuk mengubah hash ini menjadi URL video. Sumber ini tidak bisa dibuka sebagai URL biasa.")
+                            .setPositiveButton("Mengerti",null).show());
+                    }else if(!ext.isEmpty()){final String target=ext;action("BUKA TAUTAN · "+label,()->openExternal(target));}
+                    else if(!yt.isEmpty()){final String target="https://www.youtube.com/watch?v="+yt;action("YOUTUBE · "+label,()->openExternal(target));}
+                }
+                if(!failures.isEmpty()){
+                    list.addView(text("PROVIDER YANG GAGAL DIAKSES",13,0xFFFFC078,true));
+                    for(String failure:failures)list.addView(text(failure,11,MUTED,false));
+                }
+                if(direct==0&&p2p>0)list.addView(text("Torrentio berhasil menemukan sumber, tetapi hasilnya berupa torrent P2P. Untuk memutarnya langsung di StreamHub Player, diperlukan mesin torrent atau layanan debrid yang menghasilkan URL HTTP.",13,0xFFFFC078,false));
             });
         });
     }
