@@ -11,6 +11,8 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -32,6 +34,8 @@ public final class AddonActivity extends Activity {
     ScrollView scroll;
     EditText query;
     boolean busy;
+    String activeAddonTab="FILM";
+    TextView scrollTopButton;
     // Keep detached view trees so Back restores the exact previous screen without refetching.
     final ArrayList<ArrayList<View>> pageStack = new ArrayList<>();
     final ArrayList<Integer> pageScrollStack = new ArrayList<>();
@@ -43,7 +47,17 @@ public final class AddonActivity extends Activity {
         getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
         scroll=new ScrollView(this); scroll.setBackgroundColor(BG);
         list=new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
-        int pad=dp(14); list.setPadding(pad,pad,pad,pad); scroll.addView(list); setContentView(scroll);
+        int pad=dp(14); list.setPadding(pad,pad,pad,pad); scroll.addView(list);
+        FrameLayout root=new FrameLayout(this);root.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        scrollTopButton=text("↑",22,Color.WHITE,true);scrollTopButton.setGravity(Gravity.CENTER);
+        scrollTopButton.setBackgroundColor(0xFF17618C);scrollTopButton.setVisibility(View.GONE);
+        FrameLayout.LayoutParams topParams=new FrameLayout.LayoutParams(dp(52),dp(52),Gravity.BOTTOM|Gravity.RIGHT);
+        topParams.setMargins(0,0,dp(18),dp(22));root.addView(scrollTopButton,topParams);
+        scrollTopButton.setOnClickListener(v->scroll.smoothScrollTo(0,0));
+        scroll.getViewTreeObserver().addOnScrollChangedListener(()->{
+            if(scrollTopButton!=null)scrollTopButton.setVisibility(scroll.getScrollY()>dp(260)?View.VISIBLE:View.GONE);
+        });
+        setContentView(root);
         header("STREMIO ADD-ONS");
         query=new EditText(this); query.setSingleLine(true); query.setTextColor(TEXT); query.setHintTextColor(MUTED);
         query.setHint("Cari film / serial di add-on aktif"); query.setPadding(pad,pad,pad,pad);
@@ -148,81 +162,95 @@ public final class AddonActivity extends Activity {
             }catch(Exception ignored){}
             runOnUiThread(()->{
                 if(isFinishing())return;
-                list.removeAllViews();header("ADD-ON CENTER");
-                list.addView(text("Semua sumber Stremio/Nuvio dikelola dalam satu tab. Aktifkan hanya kategori/provider yang ingin digunakan.",12,MUTED,false));
-                list.addView(query,new LinearLayout.LayoutParams(-1,-2));
-                action("CARI FILM / SERIAL",()->searchAll(query.getText().toString().trim()));
-                action("+ TAMBAH ADD-ON MANIFEST",()->{
-                    EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(TEXT);
-                    input.setHint("https://server/manifest.json");
-                    new AlertDialog.Builder(this).setTitle("Tambah Add-on").setView(input)
-                        .setNegativeButton("Batal",null).setPositiveButton("Tambah",(d,w)->{
-                            String u=input.getText().toString().trim();if(u.isEmpty())return;
-                            loading("Memeriksa manifest...");
-                            App.io.execute(()->{String err=Addons.add(this,u);runOnUiThread(()->{
-                                if(isFinishing())return;if(err!=null)toast(err);else toast("Add-on berhasil ditambahkan");load();
-                            });});
-                        }).show();
-                });
-
-                sectionTitle("FILM & SERIAL");
-                int catalogCount=0;
-                for(Addons.Entry e:entries)if(e.enabled){
-                    JSONObject m=manifests.get(e.url);JSONArray cats=catalogsByAddon.get(e.url);
-                    if(cats==null)continue;
-                    for(int i=0;i<cats.length();i++){
-                        JSONObject c=cats.optJSONObject(i);if(c==null)continue;
-                        String type=c.optString("type","movie"),id=c.optString("id","");
-                        if("channel".equalsIgnoreCase(type))continue;
-                        catalogCount++;
-                        action(e.name+" · "+c.optString("name",id),()->loadCatalog(e,type,id,""));
-                    }
-                }
-                if(catalogCount==0)list.addView(text("Belum ada katalog aktif. Tambahkan Cinemeta atau add-on katalog lain.",12,MUTED,false));
-
-                sectionTitle("STREAMING LANGSUNG (HTTP / HLS / DASH)");
-                int streamCount=0;
-                for(Addons.Entry e:entries)if(e.enabled){
-                    JSONObject m=manifests.get(e.url);if(m==null||!hasResource(m,"stream")||torrentAddon(e)||supportsChannel(m))continue;
-                    streamCount++;action("▶ "+e.name+" · Provider stream",()->toast("Provider ini akan dipanggil otomatis saat membuka judul yang kompatibel."));
-                }
-                if(streamCount==0)list.addView(text("Belum ada provider stream langsung aktif.",12,MUTED,false));
-
-                sectionTitle("SUBTITLE");
-                int subtitleCount=0;
-                for(Addons.Entry e:entries)if(e.enabled){
-                    JSONObject m=manifests.get(e.url);if(m==null||!hasResource(m,"subtitles"))continue;
-                    subtitleCount++;action("CC  "+e.name+" · Provider subtitle",()->toast("Subtitle provider dipanggil otomatis saat sumber video ditemukan."));
-                }
-                if(subtitleCount==0)list.addView(text("Belum ada provider subtitle aktif. Add-on subtitle yang kompatibel akan muncul di sini.",12,MUTED,false));
-
-                sectionTitle("TORRENT & DEBRID (OPSIONAL)");
-                int torrentCount=0;
-                for(Addons.Entry e:entries)if(e.enabled&&torrentAddon(e)){
-                    torrentCount++;action("P2P  "+e.name+" · Opsional",()->toast("Torrent/P2P tetap opsional; URL HTTP langsung selalu diprioritaskan."));
-                }
-                if(torrentCount==0)list.addView(text("Tidak ada provider torrent/debrid aktif. Kategori ini tidak wajib untuk streaming langsung.",12,MUTED,false));
-
-                sectionTitle("LIVE TV & IPTV");
-                int liveCount=0;
-                for(Addons.Entry e:entries)if(e.enabled){
-                    JSONObject m=manifests.get(e.url);if(m==null||!supportsChannel(m))continue;
-                    liveCount++;action("TV  "+e.name+" · Live TV/IPTV",()->toast("Provider channel terdeteksi. Dukungan pemutaran bergantung format stream yang dikembalikan."));
-                }
-                if(liveCount==0)list.addView(text("Belum ada add-on Live TV/IPTV aktif.",12,MUTED,false));
-
-                sectionTitle("KELOLA ADD-ON");
-                for(Addons.Entry e:entries){
-                    TextView toggle=text((e.enabled?"● AKTIF · ":"○ NONAKTIF · ")+e.name+" — ketuk untuk "+(e.enabled?"menonaktifkan":"mengaktifkan"),12,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
-                    toggle.setFocusable(true);toggle.setOnClickListener(v->{Addons.setEnabled(this,e.url,!e.enabled);toast(e.name+(e.enabled?" dinonaktifkan":" diaktifkan"));load();});
-                    list.addView(toggle);
-                    TextView remove=text("Hapus "+e.name,12,0xFFFF9A9A,false);
-                    remove.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Hapus add-on "+e.name+"?")
-                        .setNegativeButton("Batal",null).setPositiveButton("Hapus",(d,w)->{Addons.remove(this,e.url);load();}).show());
-                    list.addView(remove);
-                }
+                renderAddonCenter(entries,manifests,catalogsByAddon,activeAddonTab);
             });
         });
+    }
+    void renderAddonCenter(List<Addons.Entry> entries,
+            java.util.Map<String,JSONObject> manifests,
+            java.util.Map<String,JSONArray> catalogsByAddon,String selectedTab){
+        activeAddonTab=selectedTab;
+        list.removeAllViews();header("ADD-ON CENTER");
+        list.addView(text("Pilih tab kategori agar daftar add-on lebih rapi dan mudah dijelajahi.",12,MUTED,false));
+        list.addView(query,new LinearLayout.LayoutParams(-1,-2));
+        action("CARI FILM / SERIAL",()->searchAll(query.getText().toString().trim()));
+        action("+ TAMBAH ADD-ON MANIFEST",()->{
+            EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(TEXT);
+            input.setHint("https://server/manifest.json");
+            new AlertDialog.Builder(this).setTitle("Tambah Add-on").setView(input)
+                .setNegativeButton("Batal",null).setPositiveButton("Tambah",(d,w)->{
+                    String u=input.getText().toString().trim();if(u.isEmpty())return;
+                    loading("Memeriksa manifest...");
+                    App.io.execute(()->{String err=Addons.add(this,u);runOnUiThread(()->{
+                        if(isFinishing())return;if(err!=null)toast(err);else toast("Add-on berhasil ditambahkan");load();
+                    });});
+                }).show();
+        });
+        HorizontalScrollView tabsScroll=new HorizontalScrollView(this);
+        tabsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabs=new LinearLayout(this);tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabsScroll.addView(tabs);list.addView(tabsScroll);
+        String[][] tabDefs={{"FILM","Film & Serial"},{"STREAM","Streaming"},{"SUB","Subtitle"},{"P2P","Torrent / Debrid"},{"LIVE","Live TV / IPTV"},{"MANAGE","Kelola Add-on"}};
+        for(String[] def:tabDefs){
+            TextView chip=text(def[1],12,selectedTab.equals(def[0])?Color.WHITE:MUTED,true);
+            chip.setGravity(Gravity.CENTER);chip.setBackgroundColor(selectedTab.equals(def[0])?0xFF17618C:0xFF142338);
+            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);cp.rightMargin=dp(6);tabs.addView(chip,cp);
+            chip.setFocusable(true);chip.setOnClickListener(v->{
+                scroll.scrollTo(0,0);
+                renderAddonCenter(entries,manifests,catalogsByAddon,def[0]);
+            });
+        }
+        if("FILM".equals(selectedTab)){
+            sectionTitle("KATALOG FILM & SERIAL");int count=0;
+            for(Addons.Entry e:entries)if(e.enabled){
+                JSONArray cats=catalogsByAddon.get(e.url);if(cats==null)continue;
+                for(int i=0;i<cats.length();i++){
+                    JSONObject c=cats.optJSONObject(i);if(c==null)continue;
+                    String type=c.optString("type","movie"),id=c.optString("id","");
+                    if("channel".equalsIgnoreCase(type))continue;
+                    count++;action(e.name+" · "+c.optString("name",id),()->loadCatalog(e,type,id,""));
+                }
+            }
+            if(count==0)list.addView(text("Belum ada katalog aktif. Tambahkan Cinemeta atau add-on katalog lain.",12,MUTED,false));
+        }else if("STREAM".equals(selectedTab)){
+            sectionTitle("PROVIDER STREAM LANGSUNG (HTTP / HLS / DASH)");int count=0;
+            for(Addons.Entry e:entries)if(e.enabled){JSONObject m=manifests.get(e.url);
+                if(m==null||!hasResource(m,"stream")||torrentAddon(e)||supportsChannel(m))continue;
+                count++;action("▶ "+e.name+" · Provider stream",()->toast("Provider dipanggil otomatis saat membuka judul yang kompatibel."));
+            }
+            if(count==0)list.addView(text("Belum ada provider stream langsung aktif.",12,MUTED,false));
+        }else if("SUB".equals(selectedTab)){
+            sectionTitle("PROVIDER SUBTITLE");int count=0;
+            for(Addons.Entry e:entries)if(e.enabled){JSONObject m=manifests.get(e.url);
+                if(m==null||!hasResource(m,"subtitles"))continue;
+                count++;action("CC  "+e.name+" · Provider subtitle",()->toast("Subtitle provider dipanggil otomatis saat sumber video ditemukan."));
+            }
+            if(count==0)list.addView(text("Belum ada add-on subtitle aktif.",12,MUTED,false));
+        }else if("P2P".equals(selectedTab)){
+            sectionTitle("TORRENT & DEBRID (OPSIONAL)");int count=0;
+            for(Addons.Entry e:entries)if(e.enabled&&torrentAddon(e)){
+                count++;action("P2P  "+e.name+" · Opsional",()->toast("Torrent/P2P tetap opsional; URL HTTP langsung diprioritaskan."));
+            }
+            if(count==0)list.addView(text("Tidak ada provider torrent/debrid aktif. Kategori ini tidak wajib untuk streaming langsung.",12,MUTED,false));
+        }else if("LIVE".equals(selectedTab)){
+            sectionTitle("LIVE TV & IPTV");int count=0;
+            for(Addons.Entry e:entries)if(e.enabled){JSONObject m=manifests.get(e.url);if(m==null||!supportsChannel(m))continue;
+                count++;action("TV  "+e.name+" · Live TV/IPTV",()->toast("Dukungan pemutaran bergantung format stream yang dikembalikan."));
+            }
+            if(count==0)list.addView(text("Belum ada add-on Live TV/IPTV aktif.",12,MUTED,false));
+        }else if("MANAGE".equals(selectedTab)){
+            sectionTitle("KELOLA ADD-ON");
+            for(Addons.Entry e:entries){
+                TextView toggle=text((e.enabled?"● AKTIF · ":"○ NONAKTIF · ")+e.name+" — ketuk untuk "+(e.enabled?"menonaktifkan":"mengaktifkan"),12,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
+                toggle.setFocusable(true);toggle.setOnClickListener(v->{Addons.setEnabled(this,e.url,!e.enabled);toast(e.name+(e.enabled?" dinonaktifkan":" diaktifkan"));load();});
+                list.addView(toggle);
+                TextView remove=text("Hapus "+e.name,12,0xFFFF9A9A,false);
+                remove.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Hapus add-on "+e.name+"?")
+                    .setNegativeButton("Batal",null).setPositiveButton("Hapus",(d,w)->{Addons.remove(this,e.url);load();}).show());
+                list.addView(remove);
+            }
+            if(entries.isEmpty())list.addView(text("Belum ada add-on yang ditambahkan.",12,MUTED,false));
+        }
     }
     void searchAll(String q){
         if(q.isEmpty()){toast("Masukkan judul yang dicari");return;}
