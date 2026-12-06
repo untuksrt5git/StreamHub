@@ -246,14 +246,20 @@ public class TitleActivity extends Home {
     }
 
     void searchNuvio() {
+        int first = 0;
+        if (t.series()) for (Catalog.Episode ep : t.episodes) if (ep.season == season) { first = ep.number; break; }
+        searchNuvio(t.series() ? season : 0, first == 0 && t.series() ? 1 : first);
+    }
+
+    void searchNuvio(int requestedSeason, int requestedEpisode) {
         if (nuvioBusy) return;
         if (nuvioResults == null || nuvioStatus == null) return;
         String id = !t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id;
         if (id == null || id.trim().isEmpty()) { toast("TMDB/IMDb ID belum tersedia untuk pencarian Nuvio."); return; }
-        int useSeason = 0, useEpisode = 0;
-        if (t.series()) {
-            useSeason = season;
-            for (Catalog.Episode ep : t.episodes) if (ep.season == season) { useEpisode = ep.number; break; }
+        int useSeason = t.series() ? requestedSeason : 0;
+        int useEpisode = t.series() ? requestedEpisode : 0;
+        if (t.series() && useEpisode <= 0) {
+            for (Catalog.Episode ep : t.episodes) if (ep.season == useSeason) { useEpisode = ep.number; break; }
             if (useEpisode == 0) useEpisode = 1;
         }
         final int seasonArg = useSeason, episodeArg = useEpisode;
@@ -363,6 +369,11 @@ public class TitleActivity extends Home {
                 text.addView(o);
             }
             row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView nuvioEpisode = chip(v -> searchNuvio(e.season, e.number));
+            nuvioEpisode.setText("Nuvio");
+            nuvioEpisode.setTextSize(sp(12, 11));
+            nuvioEpisode.setBackground(rounded(0xFF18553B, dp(14)));
+            row.addView(nuvioEpisode);
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
             rp.bottomMargin = dp(8);
             row.setLayoutParams(rp);
