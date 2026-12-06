@@ -1271,8 +1271,14 @@ public class PlayerActivity extends Activity {
         DataSource.Factory data = new androidx.media3.datasource.DefaultDataSource.Factory(this, web);   // downloaded subtitles are local files
 
         // IPTV passes its own media type ("" = let ExoPlayer read it off the URL); pages hand over HLS, DASH or a live FLV
+        String mediaPath = Sniffer.path(url).toLowerCase(Locale.ROOT);
         String mime = getIntent().hasExtra("mime") ? getIntent().getStringExtra("mime") : getIntent().getBooleanExtra("dash", false) ? MimeTypes.APPLICATION_MPD
-            : Sniffer.path(url).endsWith(".flv") ? MimeTypes.VIDEO_FLV : Sniffer.path(url).endsWith(".mp4") ? MimeTypes.VIDEO_MP4 : MimeTypes.APPLICATION_M3U8;
+            : mediaPath.endsWith(".m3u8") ? MimeTypes.APPLICATION_M3U8
+            : mediaPath.endsWith(".mpd") ? MimeTypes.APPLICATION_MPD
+            : mediaPath.endsWith(".flv") ? MimeTypes.VIDEO_FLV
+            : mediaPath.endsWith(".mp4") || mediaPath.endsWith(".m4v") ? MimeTypes.VIDEO_MP4
+            : mediaPath.endsWith(".mkv") || mediaPath.endsWith(".webm") ? MimeTypes.VIDEO_WEBM
+            : mediaPath.endsWith(".ts") ? MimeTypes.VIDEO_MP2T : "";
         MediaItem.Builder item = mediaItem = new MediaItem.Builder().setUri(url);
         if (!mime.isEmpty()) item.setMimeType(mime);
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
