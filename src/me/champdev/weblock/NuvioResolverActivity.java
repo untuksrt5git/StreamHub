@@ -40,7 +40,7 @@ public final class NuvioResolverActivity extends Activity {
     private String initialUrl = "";
     private String initialMime = "";
     private final Map<String,String> initialHeaders = new HashMap<>();
-    private String pageReferer = "";
+    private String pageReferer = "";\n    private String resolverUserAgent = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36";
 
     public static android.content.Intent open(android.content.Context context, String url, String mime,
                                                 Map<String,String> headers, String title) {
@@ -171,7 +171,7 @@ public final class NuvioResolverActivity extends Activity {
             String cookie = CookieManager.getInstance().getCookie(mediaUrl);
             if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
         } catch (Exception ignored) { }
-        if (!headers.containsKey("User-Agent")) headers.put("User-Agent", web.getSettings().getUserAgentString());
+        if (!headers.containsKey("User-Agent") && !headers.containsKey("user-agent")) headers.put("User-Agent", resolverUserAgent);
         final String mime = mimeFor(mediaUrl);
         runOnUiThread(() -> {
             if (handedOff || isFinishing()) return;
