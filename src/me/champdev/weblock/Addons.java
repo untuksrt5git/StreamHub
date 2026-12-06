@@ -120,25 +120,13 @@ final class Addons {
                 return "URL manifest harus menggunakan HTTP atau HTTPS.";
             if (url.getHost() == null || url.getHost().isEmpty())
                 return "Alamat manifest tidak valid.";
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(9000);
-            connection.setReadTimeout(9000);
-            connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("Accept", "application/json");
-            connection.setRequestProperty("User-Agent", "StreamHub/1.0 StremioAddonManager");
-            int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) return "Manifest tidak dapat dibaca (HTTP " + status + ").";
-            InputStream in = connection.getInputStream();
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int total = 0, n;
-            while ((n = in.read(buffer)) != -1) {
-                total += n;
-                if (total > MAX_MANIFEST_BYTES) return "Manifest terlalu besar (maksimum 512 KB).";
-                bytes.write(buffer, 0, n);
+            JSONObject manifest;
+            try {
+                manifest = readJson(address);
+            } catch (Exception networkError) {
+                String message = networkError.getMessage();
+                return "Manifest tidak dapat dibaca: " + (message == null ? networkError.getClass().getSimpleName() : message);
             }
-            in.close();
-            JSONObject manifest = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
             String id = manifest.optString("id", "").trim();
             String name = manifest.optString("name", "").trim();
             if (id.isEmpty() || name.isEmpty())
@@ -258,7 +246,8 @@ final class Addons {
         if (cut >= 0 && cut + "/manifest.json".length() == path.length()) path = path.substring(0, cut);
         else if (path.endsWith("/")) path = path.substring(0, path.length()-1);
         path += route;
-        return new URL(u.getProtocol(), u.getHost(), u.getPort(), path).toString();
+        // Keep query-based add-on configuration/API keys when building resource URLs.
+        return new URL(u.getProtocol(), u.getHost(), u.getPort(), path + (u.getQuery() == null ? "" : "?" + u.getQuery())).toString();
     }
 
     private static String extraPath(String value) throws Exception {
@@ -280,9 +269,29 @@ final class Addons {
     }
 
     private static JSONObject getJson(String address) throws Exception {
-        HttpURLConnection connection = null;
+        return readJson(address);
+    }
+
+    /** Try the normal route first; if the network blocks the add-on, retry through StreamHub's WARP route. */
+    private static JSONObject readJson(String address) throws Exception {
+        Exception directError;
         try {
-            connection = (HttpURLConnection) new URL(address).openConnection();
+            return readJsonConnection((HttpURLConnection) new URL(address).openConnection());
+        } catch (Exception e) {
+            directError = e;
+        }
+        HttpURLConnection viaWarp = null;
+        try {
+            viaWarp = Warp.open(address);
+            return readJsonConnection(viaWarp);
+        } catch (Exception e) {
+            e.addSuppressed(directError);
+            throw e;
+        }
+    }
+
+    private static JSONObject readJsonConnection(HttpURLConnection connection) throws Exception {
+        try {
             connection.setConnectTimeout(10000);
             connection.setReadTimeout(12000);
             connection.setInstanceFollowRedirects(true);
@@ -302,7 +311,7 @@ final class Addons {
             in.close();
             return new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
         } finally {
-            if (connection != null) connection.disconnect();
+            connection.disconnect();
         }
     }
 
