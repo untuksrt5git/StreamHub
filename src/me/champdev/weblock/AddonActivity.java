@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
@@ -25,6 +27,8 @@ public final class AddonActivity extends Activity {
     ScrollView scroll;
     EditText query;
     boolean busy;
+    final Handler torrentProgressHandler = new Handler(Looper.getMainLooper());
+    Runnable torrentProgressRunnable;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -309,7 +313,26 @@ public final class AddonActivity extends Activity {
         try{selected=Integer.parseInt(fileIndex);}catch(Exception ignored){}
         final int index=selected;
         final JSONArray sources=trackers;
-        loading("Menghubungkan peer dan menyiapkan torrent...");
+        loading("Mencari peer torrent dan mengambil metadata...");
+        final String[] stages = new String[]{
+            "Mencari peer melalui tracker dan DHT...",
+            "Mengambil metadata torrent dari peer...",
+            "Memeriksa daftar file dan menyiapkan penyimpanan...",
+            "Menghubungkan torrent ke mesin pemutar...",
+            "Masih menunggu peer. Torrent tanpa peer aktif tidak dapat diputar."
+        };
+        final int[] stage = {0};
+        torrentProgressRunnable = new Runnable() {
+            @Override public void run() {
+                if (isFinishing()) return;
+                if (list != null && list.getChildCount() > 1 && list.getChildAt(1) instanceof TextView) {
+                    ((TextView) list.getChildAt(1)).setText(stages[Math.min(stage[0], stages.length - 1)]);
+                }
+                stage[0]++;
+                torrentProgressHandler.postDelayed(this, 8000L);
+            }
+        };
+        torrentProgressHandler.postDelayed(torrentProgressRunnable, 8000L);
         App.io.execute(()->{
             String error=null, streamUrl=null;
             try{
@@ -319,6 +342,10 @@ public final class AddonActivity extends Activity {
             }
             final String failure=error, target=streamUrl;
             runOnUiThread(()->{
+                if (torrentProgressRunnable != null) {
+                    torrentProgressHandler.removeCallbacks(torrentProgressRunnable);
+                    torrentProgressRunnable = null;
+                }
                 if(isFinishing())return;
                 if(failure!=null){
                     toast("Torrent gagal dimulai: "+failure);
