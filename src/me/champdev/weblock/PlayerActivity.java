@@ -146,8 +146,14 @@ public class PlayerActivity extends Activity {
     };
 
     static android.content.Intent open(android.content.Context c, String url, boolean dash, Map<String, String> headers, List<String> subs, String title) {
-        return new android.content.Intent(c, PlayerActivity.class).putExtra("url", url).putExtra("dash", dash)
+        return open(c, url, dash ? MimeTypes.APPLICATION_MPD : "", headers, subs, title);
+    }
+
+    static android.content.Intent open(android.content.Context c, String url, String contentMime, Map<String, String> headers, List<String> subs, String title) {
+        android.content.Intent intent = new android.content.Intent(c, PlayerActivity.class).putExtra("url", url)
             .putExtra("headers", new JSONObject(headers).toString()).putStringArrayListExtra("subs", new ArrayList<>(subs)).putExtra("title", title);
+        if (contentMime != null && !contentMime.isEmpty()) intent.putExtra("contentMime", contentMime);
+        return intent;
     }
 
     /** The IPTV channel's own address for its records; a Stalker channel plays from a link made for this one play. */
