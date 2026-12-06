@@ -157,9 +157,9 @@ final class Addons {
                 App.prefs.edit().putString(PREF, next.toString()).commit();
             }
             return null;
-        } catch (java.net.SocketTimeoutException e) {
-            return "Waktu pemeriksaan manifest habis. Coba lagi atau periksa koneksi.";
         } catch (Exception e) {
+            if (e instanceof java.net.SocketTimeoutException)
+                return "Waktu pemeriksaan manifest habis. Coba lagi atau periksa koneksi.";
             return "Gagal memeriksa manifest: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         } finally {
             if (connection != null) connection.disconnect();
