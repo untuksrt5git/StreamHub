@@ -485,17 +485,23 @@ public class Home extends Activity {
         stremio.setOnClickListener(v -> startActivity(new Intent(this, AddonActivity.class)));
         col.addView(stremio, new LinearLayout.LayoutParams(-1, -2));
         col.addView(note("Manifest Stremio · katalog · pencarian · metadata · stream provider. Contoh: Cinemeta + Torrentio."));
-        TextView nuvio = text("NUVIO  ·  LOCAL SCRAPERS", sp(16, 14), Color.WHITE, true);
+        TextView nuvio = text("NUVIO  ·  KATALOG & STREAMING", sp(16, 14), Color.WHITE, true);
         nuvio.setGravity(Gravity.CENTER);
         nuvio.setPadding(dp(16), dp(18), dp(16), dp(18));
         nuvio.setBackground(rounded(0xFF23834D, dp(14)));
         focusable(nuvio, dp(14));
-        nuvio.setOnClickListener(v -> startActivity(new Intent(this, NuvioActivity.class)));
+        nuvio.setOnClickListener(v -> startActivity(new Intent(this, NuvioCatalogActivity.class)));
         LinearLayout.LayoutParams nuvioLp = new LinearLayout.LayoutParams(-1, -2);
         nuvioLp.topMargin = dp(10);
         col.addView(nuvio, nuvioLp);
-        col.addView(note("Repository dan scraper JavaScript Nuvio · aktif/nonaktif · pencarian sumber terhubung ke StreamHub Player."));
-        col.addView(note("Kedua mesin diarahkan ke StreamHub Player. Dukungan plugin Nuvio memerlukan runtime adapter yang kompatibel; status plugin terdaftar belum berarti sumber video sudah dapat dieksekusi."));
+        TextView manageNuvio = text("KELOLA NUVIO REPOSITORY & SCRAPER", sp(13, 12), TEXT, true);
+        manageNuvio.setGravity(Gravity.CENTER);
+        manageNuvio.setPadding(dp(12), dp(12), dp(12), dp(12));
+        manageNuvio.setBackground(rounded(CARD, dp(12)));
+        focusable(manageNuvio, dp(12));
+        manageNuvio.setOnClickListener(v -> startActivity(new Intent(this, NuvioActivity.class)));
+        col.addView(manageNuvio);
+        col.addView(note("Katalog Nuvio terpisah dari StreamHub dan Stremio. Pilih film/serial, cari judul, buka detail, lalu jalankan scraper aktif ke StreamHub Player."));
     }
 
 

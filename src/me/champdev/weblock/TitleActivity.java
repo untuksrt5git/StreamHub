@@ -24,12 +24,14 @@ public class TitleActivity extends Home {
     int season = 1, shownEps = PAGE;
     boolean refocus = true;   // TV: land on Watch when the screen first appears, not after every season click
     boolean nuvioBusy;
+    boolean nuvioOnly;
     LinearLayout nuvioResults;
     TextView nuvioStatus;
 
     @Override boolean tabs() { return false; }
 
     @Override protected void onCreate(Bundle state) {
+        nuvioOnly = getIntent().getBooleanExtra("nuvio_only", false);
         t.id = getIntent().getStringExtra("id");
         t.type = getIntent().getStringExtra("type");
         t.name = getIntent().getStringExtra("name");
@@ -177,7 +179,7 @@ public class TitleActivity extends Home {
         list.setText(bare(App.t(mine ? R.string.title_in_list : R.string.title_add_list)));
         icon(list, mine ? R.drawable.ic_p_check : R.drawable.ic_add);
         list.setOnClickListener(v -> { toast(App.t(Catalog.toggleMine(t) ? R.string.title_added : R.string.title_removed)); rebuild(); });
-        buttons.addView(watch);
+        if (!nuvioOnly) buttons.addView(watch);
         buttons.addView(list);
         if (t.trailer.matches("[\\w-]{6,20}")) {   // the YouTube app when there is one, else YouTube's page in the app
             TextView trailer = chip(v -> {
@@ -223,21 +225,23 @@ public class TitleActivity extends Home {
         nuvioResults.setOrientation(LinearLayout.VERTICAL);
         col.addView(nuvioResults);
 
-        // The sites that carry this kind of title: tap one and its own search box is filled in with the title
-        List<Sites.Site> sites = options();
-        if (sites.isEmpty()) sourcesNote(Sources.SITES);
-        if (!sites.isEmpty()) {
-            // one row that scrolls sideways, so the episodes below are a short move away
-            // Just "Watch on": the old line also spelled out "tap a site to open <title>", which ran long and wrapped
-            col.addView(heading(App.t(R.string.title_watch_heading, "").split("\u00B7")[0].trim()));
-            if (t.series()) {   // a series keeps the sites to one sideways row: its episodes come right after
-                LinearLayout row = row();
-                for (Sites.Site s : sites) row.addView(siteCard(s, true));
-            } else {
-                // A movie: nothing follows the sites, so they are a grid (5 across on a TV, 2 on a phone)
-                Grid grid = new Grid(col);
-                for (Sites.Site s : sites) grid.add(s);
-                cardW = App.tv ? 220 : 156;
+        if (!nuvioOnly) {
+            // The sites that carry this kind of title: tap one and its own search box is filled in with the title
+            List<Sites.Site> sites = options();
+            if (sites.isEmpty()) sourcesNote(Sources.SITES);
+            if (!sites.isEmpty()) {
+                // one row that scrolls sideways, so the episodes below are a short move away
+                // Just "Watch on": the old line also spelled out "tap a site to open <title>", which ran long and wrapped
+                col.addView(heading(App.t(R.string.title_watch_heading, "").split("\u00B7")[0].trim()));
+                if (t.series()) {   // a series keeps the sites to one sideways row: its episodes come right after
+                    LinearLayout row = row();
+                    for (Sites.Site s : sites) row.addView(siteCard(s, true));
+                } else {
+                    // A movie: nothing follows the sites, so they are a grid (5 across on a TV, 2 on a phone)
+                    Grid grid = new Grid(col);
+                    for (Sites.Site s : sites) grid.add(s);
+                    cardW = App.tv ? 220 : 156;
+                }
             }
         }
         if (t.series() && !t.episodes.isEmpty()) episodes();
