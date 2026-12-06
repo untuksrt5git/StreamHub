@@ -114,6 +114,7 @@ public class WebActivity extends Activity {
         + "return JSON.stringify({title:document.title||m('og:title'),image:img||og})})()";
 
     WebView web;
+    TextView nativePlayButton;
     ProgressBar progress;
     TextView status;
     String site, siteUrl;
@@ -337,6 +338,29 @@ public class WebActivity extends Activity {
             wl.topMargin = h;
         }
         root.addView(web, wl);
+        // Native overlay is independent of the website DOM, so it remains available on pages
+        // (such as OMG.xxx) that delay or remove the injected in-page player chip.
+        nativePlayButton = new TextView(this);
+        nativePlayButton.setText("▶  PUTAR DENGAN STREAMHUB PLAYER");
+        nativePlayButton.setTextColor(Color.WHITE);
+        nativePlayButton.setTextSize(App.tv ? 15 : 13);
+        nativePlayButton.setTypeface(null, Typeface.BOLD);
+        nativePlayButton.setGravity(Gravity.CENTER);
+        int playPadH = Home.dp(this, 16), playPadV = Home.dp(this, 12);
+        nativePlayButton.setPadding(playPadH, playPadV, playPadH, playPadV);
+        android.graphics.drawable.GradientDrawable playBg = new android.graphics.drawable.GradientDrawable();
+        playBg.setColor(Color.rgb(11, 23, 40));
+        playBg.setCornerRadius(Home.dp(this, 24));
+        playBg.setStroke(Home.dp(this, 2), Color.rgb(255, 59, 92));
+        nativePlayButton.setBackground(playBg);
+        nativePlayButton.setElevation(Home.dp(this, 10));
+        nativePlayButton.setVisibility(View.GONE);
+        nativePlayButton.setOnClickListener(v -> playNative());
+        FrameLayout.LayoutParams playLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        playLp.bottomMargin = Home.dp(this, App.tv ? 28 : 22);
+        root.addView(nativePlayButton, playLp);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(ColorStateList.valueOf(Home.ACCENT));
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-1, Home.dp(this, 4), Gravity.TOP);
@@ -460,7 +484,7 @@ public class WebActivity extends Activity {
                 return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
             }
 
-            @Override public void onPageStarted(WebView v, String url, Bitmap f) { mainNavAt = SystemClock.uptimeMillis(); pageError = false; }
+            @Override public void onPageStarted(WebView v, String url, Bitmap f) { mainNavAt = SystemClock.uptimeMillis(); pageError = false; if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE); }
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 mainNavAt = SystemClock.uptimeMillis();
@@ -553,6 +577,7 @@ public class WebActivity extends Activity {
     // A stream just appeared: look for the page's server list now, while the page is still awake
     void onSeen() {
         if (!resumed || isFinishing()) return;
+        if (nativePlayButton != null && sniffer.best() != null) nativePlayButton.setVisibility(View.VISIBLE);
         // the lists are not emptied here: a site that starts two streams (Bingr) emptied them after the first scan answered, and the
         // second answer came after the player had paused the page. The first answer to this scan replaces them instead (Bridge.servers)
         scanDone = false;
@@ -564,6 +589,7 @@ public class WebActivity extends Activity {
     // Hand the stream over, but let the server scan finish first (it needs the page awake; the player pauses it), at most 3 s (a Servers menu takes a second to open)
     void onStream() {
         if (!resumed || isFinishing()) return;
+        if (nativePlayButton != null && sniffer.best() != null) nativePlayButton.setVisibility(View.VISIBLE);
         if (!App.prefs.getBoolean("native", true)) { hideOpening(); web.evaluateJavascript(CHIP, null); return; }
         if (holdForEpisode) return;   // picking the episode on the page: its stream comes next
         step("done", App.t(R.string.web_step_done), sorry());   // the stream is found: the player is next
@@ -578,6 +604,7 @@ public class WebActivity extends Activity {
     void playNative() {
         Sniffer.Hit h = sniffer.lastSeen();   // also the stream held back by a switch that did not happen
         if (h == null) { toast(App.t(R.string.web_no_video)); return; }
+        if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
         sniffer.handedOff(h);
         if (fullscreen != null) chrome.onHideCustomView();
         // The CDN trusts the page that embedded the player, so replay what the WebView sent for the stream (Referer, Origin)
