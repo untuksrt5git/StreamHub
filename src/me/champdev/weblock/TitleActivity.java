@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Collections;
 import org.json.JSONObject;
 
 /** One movie or series: poster, details, episodes by season, and Watch on the site you picked (its search box is filled in for you). */
@@ -27,6 +28,10 @@ public class TitleActivity extends Home {
     boolean nuvioOnly;
     LinearLayout nuvioResults;
     TextView nuvioStatus;
+    TextView nuvioContinue;
+    final List<JSONObject> nuvioFound = new ArrayList<>();
+    int nuvioNextOffset, nuvioTotalProviders, nuvioSearchSeason, nuvioSearchEpisode;
+    String nuvioSearchId;
 
     @Override boolean tabs() { return false; }
 
@@ -267,21 +272,46 @@ public class TitleActivity extends Home {
             if (useEpisode == 0) useEpisode = 1;
         }
         final int seasonArg = useSeason, episodeArg = useEpisode;
+        nuvioFound.clear();
+        nuvioNextOffset = 0;
+        nuvioTotalProviders = 0;
+        nuvioSearchId = id;
+        nuvioSearchSeason = seasonArg;
+        nuvioSearchEpisode = episodeArg;
+        runNuvioBatch(0);
+    }
+
+    private void runNuvioBatch(int offset) {
+        if (nuvioBusy || nuvioResults == null || nuvioStatus == null) return;
         nuvioBusy = true;
-        nuvioResults.removeAllViews();
-        nuvioStatus.setText("Menjalankan scraper Nuvio…");
+        nuvioStatus.setText("Menjalankan kelompok scraper " + (offset / 8 + 1) + "…");
         nuvioStatus.setTextColor(ACCENT);
-        NuvioRuntime.search(this, col, id, t.series() ? "tv" : "movie", seasonArg, episodeArg, (items, summary) -> {
+        if (nuvioContinue != null) { nuvioResults.removeView(nuvioContinue); nuvioContinue = null; }
+        NuvioRuntime.search(this, col, nuvioSearchId, t.series() ? "tv" : "movie",
+                nuvioSearchSeason, nuvioSearchEpisode, offset, (items, summary, nextOffset, totalProviders) -> {
             nuvioBusy = false;
             if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
+            for (JSONObject item : items) {
+                String url = item.optString("url", "");
+                boolean duplicate = false;
+                for (JSONObject old : nuvioFound) if (url.equals(old.optString("url", ""))) { duplicate = true; break; }
+                if (!duplicate) nuvioFound.add(item);
+            }
+            nuvioNextOffset = nextOffset;
+            nuvioTotalProviders = totalProviders;
             nuvioStatus.setText(summary);
-            nuvioStatus.setTextColor(items.isEmpty() ? MUTED : ACCENT);
+            nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
             nuvioResults.removeAllViews();
-            if (items.isEmpty()) {
-                nuvioResults.addView(text("Belum ada link langsung yang dapat diputar. Coba scraper lain atau periksa repository dan koneksi.", 12, MUTED, false));
+            if (nuvioFound.isEmpty()) {
+                nuvioResults.addView(text("Belum ada link langsung yang dapat diputar. StreamHub akan melanjutkan kelompok berikutnya jika masih tersedia.", 12, MUTED, false));
+                if (nextOffset < totalProviders) {
+                    runNuvioBatch(nextOffset);
+                    return;
+                }
+                nuvioResults.addView(text("Semua scraper aktif sudah dicoba. Periksa repository, koneksi, atau kompatibilitas scraper.", 12, MUTED, false));
                 return;
             }
-            for (JSONObject item : items) {
+            for (JSONObject item : nuvioFound) {
                 String name = item.optString("name", "Nuvio");
                 String title = item.optString("title", name);
                 String quality = item.optString("quality", "");
@@ -308,6 +338,18 @@ public class TitleActivity extends Home {
                     } catch (Exception e) { toast("Link Nuvio tidak dapat dibuka: " + e.getMessage()); }
                 });
                 nuvioResults.addView(row);
+            }
+            if (nextOffset < totalProviders) {
+                TextView more = text("↓  LANJUTKAN " + (totalProviders - nextOffset) + " SCRAPER BERIKUTNYA", 13, TEXT, true);
+                more.setGravity(Gravity.CENTER);
+                more.setBackground(rounded(0xFF18553B, dp(12)));
+                more.setFocusable(true);
+                more.setPadding(dp(14), dp(14), dp(14), dp(14));
+                LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, -2);
+                mp.topMargin = dp(8);
+                nuvioResults.addView(more, mp);
+                nuvioContinue = more;
+                more.setOnClickListener(v -> runNuvioBatch(nuvioNextOffset));
             }
         });
     }

@@ -29,10 +29,10 @@ import java.util.Map;
  * the only native bridge exposed to it is bounded HTTP fetch and result capture.
  */
 final class NuvioRuntime {
-    interface Callback { void onComplete(List<JSONObject> streams, String summary); }
+    interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final int MAX_PROVIDERS_PER_SEARCH = 8;
+    private static final int MAX_PROVIDERS_PER_BATCH = 8;
     private static final long PLUGIN_TIMEOUT = 15000L;
     private final Activity activity;
     private final Callback callback;
@@ -45,31 +45,36 @@ final class NuvioRuntime {
     private boolean done, waiting;
 
     static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
-                       int season, int episode, Callback callback) {
-        NuvioRuntime runner = new NuvioRuntime(activity, parent, tmdbId, mediaType, season, episode, callback);
+                       int season, int episode, int offset, Callback callback) {
+        NuvioRuntime runner = new NuvioRuntime(activity, parent, tmdbId, mediaType, season, episode, offset, callback);
         runner.start();
     }
 
     private final ViewGroup parent;
     private final String tmdbId, mediaType;
-    private final int season, episode;
+    private final int season, episode, requestedOffset;
+    private int nextOffset, totalProviders;
 
-    private NuvioRuntime(Activity a, ViewGroup p, String id, String type, int s, int e, Callback cb) {
-        activity=a; parent=p; tmdbId=id; mediaType=type; season=s; episode=e; callback=cb;
+    private NuvioRuntime(Activity a, ViewGroup p, String id, String type, int s, int e, int offset, Callback cb) {
+        activity=a; parent=p; tmdbId=id; mediaType=type; season=s; episode=e; requestedOffset=Math.max(0,offset); callback=cb;
     }
 
     private void start() {
         String type = mediaType == null ? "movie" : mediaType.toLowerCase(java.util.Locale.ROOT);
+        List<NuvioRepos.Provider> eligible = new ArrayList<>();
         for (NuvioRepos.Provider p : NuvioRepos.providers()) {
             if (!p.enabled || p.scriptUrl == null || p.scriptUrl.isEmpty()) continue;
             boolean supports = p.types.length == 0;
             for (String t : p.types) if (t.equalsIgnoreCase(type) || (type.equals("tv") && t.equalsIgnoreCase("series"))) supports=true;
-            if (supports) {
-                if (providers.size() < MAX_PROVIDERS_PER_SEARCH) providers.add(p);
-                else skipped++;
-            }
+            if (supports) eligible.add(p);
         }
-        if (providers.isEmpty()) { finish("Tidak ada scraper Nuvio aktif yang mendukung " + type + "."); return; }
+        totalProviders = eligible.size();
+        int from = Math.min(requestedOffset, totalProviders);
+        int to = Math.min(totalProviders, from + MAX_PROVIDERS_PER_BATCH);
+        nextOffset = to;
+        skipped = Math.max(0, totalProviders - to);
+        for (int i=from;i<to;i++) providers.add(eligible.get(i));
+        if (providers.isEmpty()) { finish("Semua scraper yang aktif sudah diperiksa."); return; }
         host = new FrameLayout(activity);
         host.setBackgroundColor(Color.TRANSPARENT);
         web = new WebView(activity);
@@ -99,8 +104,8 @@ final class NuvioRuntime {
 
     private void runNext() {
         if (done || waiting) return;
-        if (index >= providers.size()) { finish("Selesai: " + completed + " scraper, " + streams.size() + " link, " + failed + " gagal." +
-            (skipped > 0 ? " " + skipped + " scraper lain dilewati; nonaktifkan scraper yang tidak dipakai agar prioritas bergeser." : "")); return; }
+        if (index >= providers.size()) { finish("Kelompok selesai: " + (completed + failed) + " scraper diperiksa, " + streams.size() + " link, " + failed + " gagal." +
+            (skipped > 0 ? " Masih ada " + skipped + " scraper aktif. Tekan Lanjutkan untuk mencari sumber lain." : " Semua scraper aktif sudah diperiksa.")); return; }
         NuvioRepos.Provider provider = providers.get(index++);
         waiting = true;
         App.io.execute(() -> {
@@ -238,6 +243,6 @@ final class NuvioRuntime {
         if(done)return;done=true;
         if(web!=null){web.stopLoading();web.removeJavascriptInterface("StreamHubNative");web.destroy();web=null;}
         if(host!=null&&host.getParent() instanceof ViewGroup)((ViewGroup)host.getParent()).removeView(host);
-        if(callback!=null)callback.onComplete(streams,summary);
+        if(callback!=null)callback.onComplete(streams,summary,nextOffset,totalProviders);
     }
 }
