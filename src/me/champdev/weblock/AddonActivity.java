@@ -243,7 +243,7 @@ public final class AddonActivity extends Activity {
                 for(Addons.Entry addon:catalogAddons){
                     final String addonUrl=addon.url;
                     boolean chosen=addonUrl.equals(selectedCatalogAddonUrl);
-                    TextView chip=text(addon.name,13,chosen?Color.WHITE:MUTED,true);
+                    TextView chip=text(shortAddonName(addon.name),13,chosen?Color.WHITE:MUTED,true);
                     chip.setGravity(Gravity.CENTER);
                     chip.setBackgroundColor(chosen?0xFF17618C:0xFF142338);
                     LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.rightMargin=dp(6);
@@ -259,7 +259,7 @@ public final class AddonActivity extends Activity {
                 Addons.Entry selectedAddon=null;
                 for(Addons.Entry e:catalogAddons)if(e.url.equals(selectedCatalogAddonUrl)){selectedAddon=e;break;}
                 JSONArray selectedCatalogs=selectedAddon==null?null:catalogsByAddon.get(selectedAddon.url);
-                sectionTitle(selectedAddon==null?"KATALOG":("KATALOG "+selectedAddon.name.toUpperCase(java.util.Locale.ROOT)));
+                sectionTitle(selectedAddon==null?"KATALOG":("KATALOG "+shortAddonName(selectedAddon.name).toUpperCase(java.util.Locale.ROOT)));
                 List<Object[]> catalogs=new ArrayList<>();
                 if(selectedCatalogs!=null)for(int i=0;i<selectedCatalogs.length();i++){
                     JSONObject c=selectedCatalogs.optJSONObject(i);if(c==null)continue;
@@ -285,14 +285,14 @@ public final class AddonActivity extends Activity {
                         Addons.Entry owner=selectedAddon;
                         chip.setOnClickListener(v->loadCatalog(owner,type,id,""));
                     }
-                    list.addView(text("Pilih kategori katalog di atas untuk memuat daftar film/serial dari "+selectedAddon.name+".",12,MUTED,false));
+                    list.addView(text("Pilih kategori katalog di atas untuk memuat daftar film/serial dari "+shortAddonName(selectedAddon.name)+".",12,MUTED,false));
                 }
             }
         }else if("STREAM".equals(selectedTab)){
             sectionTitle("PROVIDER STREAM LANGSUNG (HTTP / HLS / DASH)");int count=0;
             for(Addons.Entry e:entries)if(e.enabled){JSONObject m=manifests.get(e.url);
                 if(m==null||!hasResource(m,"stream")||torrentAddon(e)||supportsChannel(m))continue;
-                count++;action("▶ "+e.name+" · Provider stream",()->toast("Provider dipanggil otomatis saat membuka judul yang kompatibel."));
+                count++;action("▶ "+shortAddonName(e.name)+" · Provider stream",()->toast("Provider dipanggil otomatis saat membuka judul yang kompatibel."));
             }
             if(count==0)list.addView(text("Belum ada provider stream langsung aktif.",12,MUTED,false));
         }else if("SUB".equals(selectedTab)){
@@ -308,23 +308,23 @@ public final class AddonActivity extends Activity {
         }else if("P2P".equals(selectedTab)){
             sectionTitle("TORRENT & DEBRID (OPSIONAL)");int count=0;
             for(Addons.Entry e:entries)if(e.enabled&&torrentAddon(e)){
-                count++;action("P2P  "+e.name+" · Opsional",()->toast("Torrent/P2P tetap opsional; URL HTTP langsung diprioritaskan."));
+                count++;action("P2P  "+shortAddonName(e.name)+" · Opsional",()->toast("Torrent/P2P tetap opsional; URL HTTP langsung diprioritaskan."));
             }
             if(count==0)list.addView(text("Tidak ada provider torrent/debrid aktif. Kategori ini tidak wajib untuk streaming langsung.",12,MUTED,false));
         }else if("LIVE".equals(selectedTab)){
             sectionTitle("LIVE TV & IPTV");int count=0;
             for(Addons.Entry e:entries)if(e.enabled){JSONObject m=manifests.get(e.url);if(m==null||!supportsChannel(m))continue;
-                count++;action("TV  "+e.name+" · Live TV/IPTV",()->toast("Dukungan pemutaran bergantung format stream yang dikembalikan."));
+                count++;action("TV  "+shortAddonName(e.name)+" · Live TV/IPTV",()->toast("Dukungan pemutaran bergantung format stream yang dikembalikan."));
             }
             if(count==0)list.addView(text("Belum ada add-on Live TV/IPTV aktif.",12,MUTED,false));
         }else if("MANAGE".equals(selectedTab)){
             sectionTitle("KELOLA ADD-ON");
             for(Addons.Entry e:entries){
-                TextView toggle=text((e.enabled?"● AKTIF · ":"○ NONAKTIF · ")+e.name+" — ketuk untuk "+(e.enabled?"menonaktifkan":"mengaktifkan"),12,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
+                TextView toggle=text((e.enabled?"● AKTIF · ":"○ NONAKTIF · ")+shortAddonName(e.name)+" — ketuk untuk "+(e.enabled?"menonaktifkan":"mengaktifkan"),12,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
                 toggle.setFocusable(true);toggle.setOnClickListener(v->{Addons.setEnabled(this,e.url,!e.enabled);toast(e.name+(e.enabled?" dinonaktifkan":" diaktifkan"));load();});
                 list.addView(toggle);
-                TextView remove=text("Hapus "+e.name,12,0xFFFF9A9A,false);
-                remove.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Hapus add-on "+e.name+"?")
+                TextView remove=text("Hapus "+shortAddonName(e.name),12,0xFFFF9A9A,false);
+                remove.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Hapus add-on "+shortAddonName(e.name)+"?")
                     .setNegativeButton("Batal",null).setPositiveButton("Hapus",(d,w)->{Addons.remove(this,e.url);load();}).show());
                 list.addView(remove);
             }
@@ -397,11 +397,11 @@ public final class AddonActivity extends Activity {
         return false;
     }
     void loadCatalog(Addons.Entry e,String type,String id,String extra){
-        loading("Mengambil katalog "+e.name+"...");
+        loading("Mengambil katalog "+shortAddonName(e.name)+"...");
         App.io.execute(()->{List<Object[]> found=new ArrayList<>();String err=null;
             try{JSONArray a=Addons.metas(e,type,id,extra);for(int i=0;i<a.length();i++){JSONObject m=a.optJSONObject(i);if(m!=null)found.add(new Object[]{e,type,m});}}
             catch(Exception x){err=x.getMessage();}
-            final String error=err;runOnUiThread(()->{if(error!=null)toast("Katalog gagal: "+error);renderResults(e.name+" · "+id,found);});
+            final String error=err;runOnUiThread(()->{if(error!=null)toast("Katalog gagal: "+error);renderResults(shortAddonName(e.name)+" · "+id,found);});
         });
     }
     void showResults(String title,List<Object[]> found){runOnUiThread(()->renderResults(title,found));}
@@ -422,7 +422,7 @@ public final class AddonActivity extends Activity {
             card.addView(image,new LinearLayout.LayoutParams(dp(76),dp(112)));
             LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);details.setPadding(dp(12),0,dp(8),0);
             TextView titleView=text(name,15,TEXT,true);titleView.setPadding(0,0,0,dp(4));
-            TextView info=text((year.isEmpty()?"":year+" · ")+e.name,12,MUTED,false);info.setPadding(0,0,0,0);
+            TextView info=text((year.isEmpty()?"":year+" · ")+shortAddonName(e.name),12,MUTED,false);info.setPadding(0,0,0,0);
             details.addView(titleView);details.addView(info);card.addView(details,new LinearLayout.LayoutParams(0,-2,1));
             list.addView(card,cp);
             if(!poster.isEmpty())loadAddonPoster(image,poster);
@@ -604,7 +604,7 @@ public final class AddonActivity extends Activity {
                 list.addView(text("HASIL: "+results.size()+" · URL langsung: "+direct+" · Torrent P2P: "+p2p+" · Tautan eksternal: "+external,12,ACCENT,true));
                 list.addView(text("Provider stream: "+providersChecked+" · Provider subtitle: "+subtitleProviderCount+" · Subtitle ditemukan: "+subtitleResults.size(),11,MUTED,false));
                 for(java.util.Map.Entry<String,Integer> count:providerCounts.entrySet())
-                    list.addView(text("• "+count.getKey()+": "+count.getValue()+" sumber",11,MUTED,false));
+                    list.addView(text("• "+shortAddonName(count.getKey())+": "+count.getValue()+" sumber",11,MUTED,false));
                 list.addView(text("Tipe: "+type+" · ID: "+id,11,MUTED,false));
                 if(inaccessibleCount>0)list.addView(text("Belum terverifikasi: "+inaccessibleCount+" link. Tetap ditampilkan karena server tertentu menolak pemeriksaan otomatis tetapi masih bisa diputar di perangkat.",11,MUTED,false));
                 list.addView(text("Urutan sumber: HTTP/HLS/DASH terlebih dahulu · Torrent hanya pilihan opsional. Add-on lain tetap dapat ditambahkan melalui + TAMBAH ADD-ON.",12,MUTED,false));
@@ -615,7 +615,7 @@ public final class AddonActivity extends Activity {
                     String provider=st.optString("_streamHubProvider","").trim();
                     if(label.isEmpty())label="Sumber streaming";
                     if(!provider.isEmpty()&&!label.equalsIgnoreCase(provider)&&!label.toLowerCase(java.util.Locale.ROOT).contains(provider.toLowerCase(java.util.Locale.ROOT)))
-                        label=provider+" · "+label;
+                        label=shortAddonName(provider)+" · "+label;
                     if(!url.isEmpty()&&!url.startsWith("magnet:")){
                         final String playUrl=url,playLabel=label;final JSONObject selected=st;
                         action("▶ "+playLabel,()->{
@@ -658,7 +658,7 @@ public final class AddonActivity extends Activity {
                                     String subLang=sub.optString("lang","");
                                     String subtitleProvider=selected.optString("_streamHubProvider","");
                                     if(!subtitleProvider.isEmpty()&&!subLabel.toLowerCase(java.util.Locale.ROOT).contains(subtitleProvider.toLowerCase(java.util.Locale.ROOT)))
-                                        subLabel=(subLabel.isEmpty()?"Subtitle":subLabel)+" · "+subtitleProvider;
+                                        subLabel=(subLabel.isEmpty()?"Subtitle":subLabel)+" · "+shortAddonName(subtitleProvider);
                                     if(!subLabel.isEmpty())try{subtitleLabels.put(subUrl,subLabel);}catch(Exception ignored){}
                                     if(!subLang.isEmpty())try{subtitleLanguages.put(subUrl,subLang);}catch(Exception ignored){}
                                     String subFormat=sub.optString("format",sub.optString("mimeType",sub.optString("contentType","")));
@@ -679,8 +679,8 @@ public final class AddonActivity extends Activity {
                                 String subLabel=sub.optString("label",sub.optString("lang",""));
                                 String subLang=sub.optString("lang","");
                                 String subProvider=sub.optString("_streamHubProvider","");
-                                if(!subLabel.isEmpty()&&!subProvider.isEmpty())subLabel+=" · "+subProvider;
-                                else if(subLabel.isEmpty())subLabel=subProvider;
+                                if(!subLabel.isEmpty()&&!subProvider.isEmpty())subLabel+=" · "+shortAddonName(subProvider);
+                                else if(subLabel.isEmpty())subLabel=shortAddonName(subProvider);
                                 if(!subLabel.isEmpty())try{subtitleLabels.put(subUrl,subLabel);}catch(Exception ignored){}
                                 if(!subLang.isEmpty())try{subtitleLanguages.put(subUrl,subLang);}catch(Exception ignored){}
                                 String subFormat=sub.optString("format",sub.optString("mimeType",sub.optString("contentType","")));
