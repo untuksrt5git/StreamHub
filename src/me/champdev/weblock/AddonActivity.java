@@ -335,6 +335,7 @@ public final class AddonActivity extends Activity {
             // Prefer playable HTTP/HLS/DASH URLs; keep P2P results available as an explicit fallback.
             java.util.Collections.sort(results, (a,b) -> Integer.compare(streamPriority(a), streamPriority(b)));
             final int providersChecked=checked;
+            final int subtitleProviderCount=subtitleProvidersChecked;
             runOnUiThread(()->{
                 if(isFinishing())return;
                 list.removeAllViews();header(name);
@@ -347,7 +348,7 @@ public final class AddonActivity extends Activity {
                     else if(!ext.isEmpty())external++;
                 }
                 list.addView(text("HASIL: "+results.size()+" · URL langsung: "+direct+" · Torrent P2P: "+p2p+" · Tautan eksternal: "+external,12,ACCENT,true));
-                list.addView(text("Provider stream: "+providersChecked+" · Provider subtitle: "+subtitleProvidersChecked+" · Subtitle ditemukan: "+subtitleResults.size(),11,MUTED,false));
+                list.addView(text("Provider stream: "+providersChecked+" · Provider subtitle: "+subtitleProviderCount+" · Subtitle ditemukan: "+subtitleResults.size(),11,MUTED,false));
                 for(java.util.Map.Entry<String,Integer> count:providerCounts.entrySet())
                     list.addView(text("• "+count.getKey()+": "+count.getValue()+" sumber",11,MUTED,false));
                 list.addView(text("Tipe: "+type+" · ID: "+id,11,MUTED,false));
