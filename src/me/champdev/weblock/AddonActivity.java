@@ -37,6 +37,8 @@ public final class AddonActivity extends Activity {
     boolean busy;
     String activeAddonTab="FILM";
     String selectedCatalogAddonUrl="";
+    static final String[] COUNTRY_CODES={"AUTO","ID","KR","JP","CN","TH","TW","US","GB","IN","PH","MY","SG"};
+    static final String[] COUNTRY_NAMES={"Otomatis","Indonesia","Korea Selatan","Jepang","China","Thailand","Taiwan","Amerika Serikat","Inggris","India","Filipina","Malaysia","Singapura"};
     TextView scrollTopButton;
     // Keep detached view trees so Back restores the exact previous screen without refetching.
     final ArrayList<ArrayList<View>> pageStack = new ArrayList<>();
@@ -238,6 +240,7 @@ public final class AddonActivity extends Activity {
         action("CARI FILM / SERIAL",()->searchAll(query.getText().toString().trim()));
         action("⬇ EKSPOR ADD-ON (JSON)",()->exportAddonBackup());
         action("⬆ IMPOR ADD-ON (JSON)",()->importAddonBackup());
+        action("🌐 ATUR NEGARA KATALOG PER ADD-ON",()->chooseCountryForAnyAddon(entries));
         action("+ TAMBAH ADD-ON MANIFEST",()->{
             EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(TEXT);
             input.setHint("https://server/manifest.json");
@@ -315,6 +318,12 @@ public final class AddonActivity extends Activity {
                 for(Addons.Entry e:catalogAddons)if(e.url.equals(selectedCatalogAddonUrl)){selectedAddon=e;break;}
                 JSONArray selectedCatalogs=selectedAddon==null?null:catalogsByAddon.get(selectedAddon.url);
                 sectionTitle(selectedAddon==null?"KATALOG":("KATALOG "+shortAddonName(selectedAddon.name).toUpperCase(java.util.Locale.ROOT)));
+                if(selectedAddon!=null){
+                    final Addons.Entry countryAddon=selectedAddon;
+                    String countryLabel=countryName(countryAddon.countryCode);
+                    action("🌐 NEGARA KATALOG: "+countryLabel+" · UBAH",()->chooseAddonCountry(countryAddon,()->load()));
+                    list.addView(text("Negara dikirim sebagai countryCode pada permintaan katalog. Pengaruhnya bergantung dukungan server add-on; jika tidak didukung, hasilnya dapat tetap sama.",11,MUTED,false));
+                }
                 List<Object[]> catalogs=new ArrayList<>();
                 if(selectedCatalogs!=null)for(int i=0;i<selectedCatalogs.length();i++){
                     JSONObject c=selectedCatalogs.optJSONObject(i);if(c==null)continue;
@@ -386,6 +395,10 @@ public final class AddonActivity extends Activity {
                 TextView name=text(shortAddonName(e.name),14,TEXT,true);
                 name.setPadding(dp(4),dp(5),dp(4),dp(2));
                 TextView state=text(e.enabled?"AKTIF":"NONAKTIF",11,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
+                TextView country=text("Negara katalog: "+countryName(e.countryCode)+" · UBAH",11,ACCENT,true);
+                country.setPadding(dp(4),dp(2),dp(4),dp(5));
+                country.setOnClickListener(v->chooseAddonCountry(e,()->load()));
+                info.addView(country);
                 state.setPadding(dp(4),0,dp(4),dp(5));
                 info.addView(name);info.addView(state);
                 row.addView(info,new LinearLayout.LayoutParams(0,-2,1));
@@ -430,7 +443,7 @@ public final class AddonActivity extends Activity {
                                 JSONObject c=cats.optJSONObject(i);if(c==null||!catalogSupportsSearch(c))continue;
                                 String type=c.optString("type","movie"),catalogId=c.optString("id","");
                                 if(catalogId.isEmpty())continue;
-                                JSONArray metas=Addons.metas(provider,type,catalogId,"search="+q);
+                                JSONArray metas=Addons.metas(provider,type,catalogId,"search="+q,provider.countryCode);
                                 for(int j=0;j<metas.length();j++){
                                     JSONObject m=metas.optJSONObject(j);
                                     if(m!=null)local.add(new Object[]{provider,type,m});
@@ -473,6 +486,26 @@ public final class AddonActivity extends Activity {
             if(item!=null&&"search".equalsIgnoreCase(item.optString("name","")))return true;
         }
         return false;
+    }
+    String countryName(String code){
+        if(code==null||code.isEmpty())code="AUTO";
+        for(int i=0;i<COUNTRY_CODES.length;i++)if(COUNTRY_CODES[i].equalsIgnoreCase(code))return COUNTRY_NAMES[i];
+        return code;
+    }
+    void chooseCountryForAnyAddon(List<Addons.Entry> entries){
+        if(entries==null||entries.isEmpty()){toast("Belum ada add-on.");return;}
+        String[] names=new String[entries.size()];
+        for(int i=0;i<entries.size();i++)names[i]=shortAddonName(entries.get(i).name)+" · "+countryName(entries.get(i).countryCode);
+        new AlertDialog.Builder(this).setTitle("Pilih add-on").setItems(names,(d,which)->chooseAddonCountry(entries.get(which),()->load())).show();
+    }
+    void chooseAddonCountry(Addons.Entry addon,Runnable after){
+        if(addon==null)return;
+        new AlertDialog.Builder(this).setTitle("Negara katalog · "+shortAddonName(addon.name))
+            .setItems(COUNTRY_NAMES,(d,which)->{
+                Addons.setCountry(this,addon.url,COUNTRY_CODES[which]);
+                toast("Negara "+shortAddonName(addon.name)+": "+COUNTRY_NAMES[which]);
+                if(after!=null)after.run();
+            }).show();
     }
     void loadCatalog(Addons.Entry e,String type,String id,String extra){
         loading("Mengambil katalog "+shortAddonName(e.name)+"...");
