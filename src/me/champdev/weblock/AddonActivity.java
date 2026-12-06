@@ -331,4 +331,17 @@ public final class AddonActivity extends Activity {
         });
     }
 
+    private void openExternal(String url) {
+        try {
+            android.content.Intent intent = new android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(url)
+            );
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "Tidak dapat membuka tautan: " + e.getMessage(),
+                Toast.LENGTH_LONG).show();
+        }
+    }
+
 }
