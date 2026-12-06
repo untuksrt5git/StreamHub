@@ -153,27 +153,52 @@ public final class NuvioResolverActivity extends Activity {
         return initialMime == null ? "" : initialMime;
     }
 
+    private static String header(Map<String,String> headers, String name) {
+        if (headers == null) return "";
+        for (Map.Entry<String,String> e : headers.entrySet())
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) return e.getValue() == null ? "" : e.getValue();
+        return "";
+    }
+
+    private static void putHeader(Map<String,String> headers, String name, String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        String old = null;
+        for (String key : headers.keySet()) if (key.equalsIgnoreCase(name)) { old = key; break; }
+        if (old != null) headers.remove(old);
+        headers.put(name, value);
+    }
+
     private void observeMedia(String url, Map<String,String> requestHeaders) {
         if (handedOff || !isMedia(url)) return;
         final String mediaUrl = url;
-        final Map<String,String> headers = new HashMap<>(initialHeaders);
+
+        // Use the headers of the actual media request first. The initial Referer belongs to
+        // the pornx11 page that opened the embed; it is not necessarily the Referer LuluStream
+        // requires for its CDN playlist and segments.
+        final Map<String,String> headers = new HashMap<>();
         if (requestHeaders != null) headers.putAll(requestHeaders);
-        String referer = headers.get("Referer");
-        if (referer == null || referer.isEmpty()) referer = headers.get("referer");
-        if (referer == null || referer.isEmpty()) referer = pageReferer.isEmpty() ? initialUrl : pageReferer;
-        if (referer != null && !referer.isEmpty()) {
-            headers.put("Referer", referer);
+        String referer = header(headers, "Referer");
+        if (referer.isEmpty()) referer = pageReferer.isEmpty() ? initialUrl : pageReferer;
+        putHeader(headers, "Referer", referer);
+
+        // Never replace a real Origin supplied by the page with an Origin guessed from a
+        // different parent page. Only synthesize it when the media request did not send one.
+        if (header(headers, "Origin").isEmpty() && referer != null && !referer.isEmpty()) {
             try {
                 Uri r = Uri.parse(referer);
                 if (r.getScheme() != null && r.getHost() != null)
-                    headers.put("Origin", r.getScheme() + "://" + r.getHost() + (r.getPort() > 0 ? ":" + r.getPort() : ""));
+                    putHeader(headers, "Origin", r.getScheme() + "://" + r.getHost() + (r.getPort() > 0 ? ":" + r.getPort() : ""));
             } catch (Exception ignored) { }
         }
+        String ua = header(headers, "User-Agent");
+        if (ua.isEmpty()) putHeader(headers, "User-Agent", resolverUserAgent);
+
+        // Cookies must be read for the CDN host, not copied from the parent website.
         try {
             String cookie = CookieManager.getInstance().getCookie(mediaUrl);
-            if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
+            if (cookie != null && !cookie.isEmpty()) putHeader(headers, "Cookie", cookie);
         } catch (Exception ignored) { }
-        if (!headers.containsKey("User-Agent") && !headers.containsKey("user-agent")) headers.put("User-Agent", resolverUserAgent);
+
         final String mime = mimeFor(mediaUrl);
         runOnUiThread(() -> {
             if (handedOff || isFinishing()) return;
