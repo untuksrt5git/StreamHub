@@ -32,8 +32,8 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final int MAX_PROVIDERS_PER_BATCH = 8;
-    private static final long PLUGIN_TIMEOUT = 15000L;
+    private static final int MAX_PROVIDERS_PER_BATCH = 12;
+    private static final long PLUGIN_TIMEOUT = 10000L;
     private final Activity activity;
     private final Callback callback;
     private final List<NuvioRepos.Provider> providers = new ArrayList<>();
@@ -123,11 +123,6 @@ final class NuvioRuntime {
 
     private void execute(NuvioRepos.Provider provider, String code) {
         final boolean[] returned = {false};
-        Runnable timeout = () -> {
-            if (returned[0] || done) return;
-            returned[0]=true; failed++; waiting=false; runNext();
-        };
-        main.postDelayed(timeout, PLUGIN_TIMEOUT);
         String wrapper = "(function(){try{" +
             "window.global=window;window.self=window;window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS={};" +
             "var __module={exports:{}};var __exports=__module.exports;" +
@@ -197,7 +192,7 @@ final class NuvioRuntime {
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
         HttpURLConnection c=(HttpURLConnection)u.openConnection();
-        c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
+        c.setConnectTimeout(7000);c.setReadTimeout(9000);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
         c.setRequestMethod(method==null||method.isEmpty()?"GET":method.toUpperCase(java.util.Locale.ROOT));
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
