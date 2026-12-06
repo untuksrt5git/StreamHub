@@ -292,12 +292,12 @@ public final class AddonActivity extends Activity {
             }
             // Probe direct URLs before showing them. Keep torrent/external links as optional entries.
             int inaccessible=0;
-            for(java.util.Iterator<JSONObject> it=results.iterator();it.hasNext();){
-                JSONObject stream=it.next();
+            for(JSONObject stream:results){
                 String candidate=stream.optString("url","").trim();
-                if(!candidate.isEmpty()&&!candidate.startsWith("magnet:")&&!streamAccessible(stream)){
-                    it.remove();inaccessible++;
-                }
+                // A probe is only advisory: protected hosts may reject Range, require cookies,
+                // respond slowly, or block datacenter requests even when the device can play them.
+                // Never discard a candidate solely because this background check failed.
+                if(!candidate.isEmpty()&&!candidate.startsWith("magnet:")&&!streamAccessible(stream))inaccessible++;
             }
             final int inaccessibleCount=inaccessible;
             // Prefer playable HTTP/HLS/DASH URLs; keep P2P results available as an explicit fallback.
@@ -316,7 +316,7 @@ public final class AddonActivity extends Activity {
                 }
                 list.addView(text("HASIL: "+results.size()+" · URL langsung: "+direct+" · Torrent P2P: "+p2p+" · Tautan eksternal: "+external,12,ACCENT,true));
                 list.addView(text("Provider diperiksa: "+providersChecked+" · Tipe: "+type+" · ID: "+id,11,MUTED,false));
-                if(inaccessibleCount>0)list.addView(text("Disembunyikan: "+inaccessibleCount+" link gagal diperiksa / tidak dapat diakses.",11,MUTED,false));
+                if(inaccessibleCount>0)list.addView(text("Belum terverifikasi: "+inaccessibleCount+" link. Tetap ditampilkan karena server tertentu menolak pemeriksaan otomatis tetapi masih bisa diputar di perangkat.",11,MUTED,false));
                 list.addView(text("Urutan sumber: HTTP/HLS/DASH terlebih dahulu · Torrent hanya pilihan opsional. Add-on lain tetap dapat ditambahkan melalui + TAMBAH ADD-ON.",12,MUTED,false));
                 if(results.isEmpty())list.addView(text("Belum ada hasil stream dari add-on aktif. Pastikan Torrentio aktif, koneksi dapat mengakses add-on, dan ID judul didukung.",14,MUTED,false));
                 for(JSONObject st:results){
