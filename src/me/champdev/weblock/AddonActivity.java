@@ -282,6 +282,7 @@ public final class AddonActivity extends Activity {
             List<String> skippedProviders=new ArrayList<>();
             List<String> subtitleFailures=new ArrayList<>();
             java.util.HashSet<String> subtitleSeen=new java.util.HashSet<>();
+            java.util.LinkedHashMap<String,Integer> providerCounts=new java.util.LinkedHashMap<>();
             int checked=0, subtitleProvidersChecked=0;
             for(Addons.Entry provider:Addons.list(this)){
                 if(!provider.enabled)continue;
@@ -292,6 +293,7 @@ public final class AddonActivity extends Activity {
                     }
                     checked++;
                     JSONArray response=Addons.streams(provider,type,id);
+                    providerCounts.put(provider.name,response.length());
                     for(int i=0;i<response.length();i++){
                         JSONObject raw=response.optJSONObject(i);
                         if(raw==null)continue;
@@ -346,6 +348,8 @@ public final class AddonActivity extends Activity {
                 }
                 list.addView(text("HASIL: "+results.size()+" · URL langsung: "+direct+" · Torrent P2P: "+p2p+" · Tautan eksternal: "+external,12,ACCENT,true));
                 list.addView(text("Provider stream: "+providersChecked+" · Provider subtitle: "+subtitleProvidersChecked+" · Subtitle ditemukan: "+subtitleResults.size(),11,MUTED,false));
+                for(java.util.Map.Entry<String,Integer> count:providerCounts.entrySet())
+                    list.addView(text("• "+count.getKey()+": "+count.getValue()+" sumber",11,MUTED,false));
                 list.addView(text("Tipe: "+type+" · ID: "+id,11,MUTED,false));
                 if(inaccessibleCount>0)list.addView(text("Belum terverifikasi: "+inaccessibleCount+" link. Tetap ditampilkan karena server tertentu menolak pemeriksaan otomatis tetapi masih bisa diputar di perangkat.",11,MUTED,false));
                 list.addView(text("Urutan sumber: HTTP/HLS/DASH terlebih dahulu · Torrent hanya pilihan opsional. Add-on lain tetap dapat ditambahkan melalui + TAMBAH ADD-ON.",12,MUTED,false));
