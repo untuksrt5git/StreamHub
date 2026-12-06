@@ -75,6 +75,9 @@ public final class AddonActivity extends Activity {
         t.setFocusable(true);t.setOnClickListener(v->r.run());
     }
     void saveCurrentPage(){
+        // Capture the position before detaching the children: ScrollView may reset scrollY to zero
+        // as soon as its content is removed. Back should restore the exact prior catalog/detail page.
+        int savedY=scroll.getScrollY();
         ArrayList<View> views=new ArrayList<>();
         while(list.getChildCount()>0){
             View child=list.getChildAt(0);
@@ -82,7 +85,7 @@ public final class AddonActivity extends Activity {
             views.add(child);
         }
         pageStack.add(views);
-        pageScrollStack.add(scroll.getScrollY());
+        pageScrollStack.add(savedY);
     }
     boolean restorePreviousPage(){
         if(pageStack.isEmpty())return false;
