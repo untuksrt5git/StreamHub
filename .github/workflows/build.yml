@@ -48,6 +48,8 @@ jobs:
           git checkout f585ab6eda9b1411034548c131bb0dc30c6f5f9e
           # NNTP/Usenet TLS is part of upstream server; build its OpenSSL dependency for Android.
           sed -i 's/^native-tls = "0.2.14"$/native-tls = { version = "0.2.14", features = ["vendored"] }/' server/Cargo.toml
+          # Upstream librqbit-only cfg path references EngineCacheConfig without importing it.
+          sed -i '1i use crate::backend::priorities::EngineCacheConfig;' enginefs/src/lib.rs
           # enginefs enables libtorrent by default as a path dependency; disable it so librqbit is the only backend.
           sed -i 's#enginefs = { path = "../enginefs" }#enginefs = { path = "../enginefs", default-features = false }#' server/Cargo.toml
           grep -q 'native-tls = { version = "0.2.14", features = \["vendored"\] }' server/Cargo.toml
