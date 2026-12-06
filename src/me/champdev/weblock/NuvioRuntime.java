@@ -153,8 +153,8 @@ final class NuvioRuntime {
     private boolean[] activeReturned;
 
     private final class Bridge {
-        @JavascriptInterface public String fetch(String url, String method, String headers, String body) {
-            try { return fetchJson(url, method, headers, body); }
+        @JavascriptInterface public String fetch(String url, String method, String headers, String body, String redirect) {
+            try { return fetchJson(url, method, headers, body, redirect); }
             catch (Exception e) {
                 JSONObject out=new JSONObject();
                 try { out.put("ok",false);out.put("status",0);out.put("body","");out.put("error",e.getMessage());out.put("headers",new JSONObject()); } catch(Exception ignored){}
@@ -188,11 +188,11 @@ final class NuvioRuntime {
         }
     }
 
-    private String fetchJson(String address, String method, String headersJson, String body) throws Exception {
+    private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
         HttpURLConnection c=(HttpURLConnection)u.openConnection();
-        c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(true);
+        c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
         c.setRequestMethod(method==null||method.isEmpty()?"GET":method.toUpperCase(java.util.Locale.ROOT));
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
@@ -212,7 +212,7 @@ final class NuvioRuntime {
     }
 
     private String bootstrapJs() {
-        return "window.fetch=async function(u,o){o=o||{};var r=JSON.parse(StreamHubNative.fetch(String(u),o.method||'GET',JSON.stringify(o.headers||{}),o.body||''));return {ok:r.ok,status:r.status,headers:{get:function(n){return r.headers[String(n).toLowerCase()]||null;}},text:function(){return Promise.resolve(r.body||'');},json:function(){try{return Promise.resolve(JSON.parse(r.body));}catch(e){return Promise.resolve(null);}}};};" +
+        return "window.fetch=async function(u,o){o=o||{};var r=JSON.parse(StreamHubNative.fetch(String(u),o.method||'GET',JSON.stringify(o.headers||{}),o.body||'',o.redirect||'follow'));return {ok:r.ok,status:r.status,headers:{get:function(n){return r.headers[String(n).toLowerCase()]||null;}},text:function(){return Promise.resolve(r.body||'');},json:function(){try{return Promise.resolve(JSON.parse(r.body));}catch(e){return Promise.resolve(null);}}};};" +
         "window.__streamhubCheerio={load:function(html){var doc=new DOMParser().parseFromString(String(html||''),'text/html');" +
         "function C(nodes){this.nodes=nodes||[];this.length=this.nodes.length;}" +
         "C.prototype.each=function(fn){this.nodes.forEach(function(n,i){fn.call(n,i,n);});return this;};" +
