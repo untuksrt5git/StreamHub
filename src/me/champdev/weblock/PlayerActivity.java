@@ -2449,7 +2449,10 @@ public class PlayerActivity extends Activity {
         // Fetch them to a local UTF-8 file and detect the real format before Media3 parses them.
         if (getIntent().getBooleanExtra("addon_stream", false)) {
             ArrayList<String> addonSubs = getIntent().getStringArrayListExtra("subs");
-            if (addonSubs != null && !addonSubs.isEmpty()) fetchAddonSubtitleTracks(++subtitleRequest);
+            if (addonSubs != null && !addonSubs.isEmpty()) {
+                fetchAddonSubtitleTracks(++subtitleRequest);
+                return; // the inline add-on tracks take priority; do not launch a second subtitle search
+            }
             if (!canSearchSubs()) return;
         }
         if (!canSearchSubs()) return;
