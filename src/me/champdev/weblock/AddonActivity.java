@@ -284,10 +284,9 @@ public final class AddonActivity extends Activity {
                             startActivity(in);
                         });
                     }else if(!hash.isEmpty()){
-                        String details=label+"\ninfoHash: "+hash+"\nfileIdx: "+(st.has("fileIdx")?st.optString("fileIdx"):"otomatis");
-                        action("TORRENT P2P · "+label,()->new AlertDialog.Builder(this).setTitle("Sumber torrent ditemukan")
-                            .setMessage(details+"\n\nIni bukan URL video HTTP. StreamHub Player belum memiliki mesin torrent lokal atau akun debrid untuk mengubah hash ini menjadi URL video. Sumber ini tidak bisa dibuka sebagai URL biasa.")
-                            .setPositiveButton("Mengerti",null).show());
+                        String fileIndex=st.has("fileIdx")?st.optString("fileIdx","-1"):"-1";
+                        final String torrentHash=hash, torrentIndex=fileIndex, torrentTitle=name, torrentLabel=label;
+                        action("▶ TORRENT P2P · "+label,()->playTorrent(torrentHash,torrentIndex,torrentTitle));
                     }else if(!ext.isEmpty()){final String target=ext;action("BUKA TAUTAN · "+label,()->openExternal(target));}
                     else if(!yt.isEmpty()){final String target="https://www.youtube.com/watch?v="+yt;action("YOUTUBE · "+label,()->openExternal(target));}
                 }
@@ -299,5 +298,60 @@ public final class AddonActivity extends Activity {
             });
         });
     }
+
+    /** Starts the embedded torrent server, creates/reuses the engine, then hands its HTTP stream to Media3. */
+    void playTorrent(String hash,String fileIndex,String title){
+        if(hash==null||!hash.matches("(?i)[0-9a-f]{40}")){
+            toast("InfoHash torrent tidak valid.");return;
+        }
+        if(fileIndex==null||!fileIndex.matches("-1|[0-9]+"))fileIndex="-1";
+        final String idx=fileIndex;
+        loading("Menyiapkan mesin torrent lokal...");
+        App.io.execute(()->{
+            String error=null, streamUrl=null;
+            try{
+                String base=com.stremio.mobile.server.JniStreamingServerController.start(getApplicationContext(),11470);
+                requestTorrentServer(base+"/"+hash.toLowerCase(java.util.Locale.ROOT)+"/create");
+                streamUrl=base+"/stream/"+hash.toLowerCase(java.util.Locale.ROOT)+"/"+idx;
+            }catch(Throwable e){
+                error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
+            }
+            final String failure=error, target=streamUrl;
+            runOnUiThread(()->{
+                if(isFinishing())return;
+                if(failure!=null){
+                    toast("Torrent gagal dimulai: "+failure);
+                    load();
+                    return;
+                }
+                startActivity(PlayerActivity.open(this,target,false,
+                    new java.util.HashMap<String,String>(),new java.util.ArrayList<String>(),title));
+            });
+        });
+    }
+
+    /** A successful HTTP response is required before playback; server JSON errors are surfaced to the user. */
+    static void requestTorrentServer(String address) throws Exception {
+        java.net.HttpURLConnection connection=null;
+        try{
+            connection=(java.net.HttpURLConnection)new java.net.URL(address).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(60000);
+            connection.setRequestProperty("Accept","application/json");
+            int status=connection.getResponseCode();
+            java.io.InputStream in=status>=200&&status<400?connection.getInputStream():connection.getErrorStream();
+            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+            if(in!=null){byte[] buffer=new byte[4096];int n;while((n=in.read(buffer))!=-1)bytes.write(buffer,0,n);in.close();}
+            String body=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
+            if(status<200||status>=300)throw new Exception("Server torrent HTTP "+status+(body.isEmpty()?"":": "+body));
+            if(!body.isEmpty()){
+                JSONObject result=new JSONObject(body);
+                String serverError=result.optString("error","");
+                if(!serverError.isEmpty())throw new Exception(serverError);
+            }
+        }finally{if(connection!=null)connection.disconnect();}
+    }
+
     void openExternal(String u){try{startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(u)));}catch(Exception e){toast("Tautan tidak dapat dibuka");}}
 }
