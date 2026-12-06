@@ -17,6 +17,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Switch;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -371,10 +372,33 @@ public final class AddonActivity extends Activity {
             if(count==0)list.addView(text("Belum ada add-on Live TV/IPTV aktif.",12,MUTED,false));
         }else if("MANAGE".equals(selectedTab)){
             sectionTitle("KELOLA ADD-ON");
+            list.addView(text("Gunakan sakelar di samping nama add-on untuk mengaktifkan atau menonaktifkannya. Add-on nonaktif tidak digunakan saat pencarian, katalog, maupun pengambilan sumber video.",12,MUTED,false));
             for(Addons.Entry e:entries){
-                TextView toggle=text((e.enabled?"● AKTIF · ":"○ NONAKTIF · ")+shortAddonName(e.name)+" — ketuk untuk "+(e.enabled?"menonaktifkan":"mengaktifkan"),12,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
-                toggle.setFocusable(true);toggle.setOnClickListener(v->{Addons.setEnabled(this,e.url,!e.enabled);toast(e.name+(e.enabled?" dinonaktifkan":" diaktifkan"));load();});
-                list.addView(toggle);
+                LinearLayout row=new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(8),dp(5),dp(8),dp(5));
+                row.setBackgroundColor(CARD);
+                LinearLayout info=new LinearLayout(this);
+                info.setOrientation(LinearLayout.VERTICAL);
+                TextView name=text(shortAddonName(e.name),14,TEXT,true);
+                name.setPadding(dp(4),dp(5),dp(4),dp(2));
+                TextView state=text(e.enabled?"AKTIF":"NONAKTIF",11,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
+                state.setPadding(dp(4),0,dp(4),dp(5));
+                info.addView(name);info.addView(state);
+                row.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+                Switch toggle=new Switch(this);
+                toggle.setTextOn("AKTIF");toggle.setTextOff("NONAKTIF");
+                toggle.setShowText(true);toggle.setChecked(e.enabled);
+                toggle.setContentDescription("Aktifkan atau nonaktifkan "+shortAddonName(e.name));
+                toggle.setOnCheckedChangeListener((button,checked)->{
+                    Addons.setEnabled(this,e.url,checked);
+                    toast(shortAddonName(e.name)+(checked?" diaktifkan":" dinonaktifkan"));
+                    load();
+                });
+                row.addView(toggle,new LinearLayout.LayoutParams(-2,-2));
+                LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);
+                rp.bottomMargin=dp(6);list.addView(row,rp);
                 TextView remove=text("Hapus "+shortAddonName(e.name),12,0xFFFF9A9A,false);
                 remove.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Hapus add-on "+shortAddonName(e.name)+"?")
                     .setNegativeButton("Batal",null).setPositiveButton("Hapus",(d,w)->{Addons.remove(this,e.url);load();}).show());
