@@ -39,8 +39,6 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       - name: Build Stremio torrent server (librqbit)
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: |
           git clone https://github.com/stremio-native/stream-server.git "$RUNNER_TEMP/stream-server"
           cd "$RUNNER_TEMP/stream-server"
