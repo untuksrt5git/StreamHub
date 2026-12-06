@@ -377,7 +377,7 @@ public final class AddonActivity extends Activity {
             if(request!=null){java.util.Iterator<String> keys=request.keys();while(keys.hasNext()){String key=keys.next();String value=request.optString(key,"");if(!key.isEmpty()&&!value.isEmpty())connection.setRequestProperty(key,value);}}
             int code=connection.getResponseCode();
             if(code<200||code>=300)return false;
-            String path=address.toLowerCase(java.util.Locale.ROOT).split("\\\\?",2)[0];
+            String lowerAddress=address.toLowerCase(java.util.Locale.ROOT);int queryAt=lowerAddress.indexOf('?');String path=queryAt<0?lowerAddress:lowerAddress.substring(0,queryAt);
             if(path.endsWith(".m3u8")||path.endsWith(".mpd")){
                 try(java.io.InputStream in=connection.getInputStream()){
                     byte[] data=new byte[4096];int n=in.read(data);if(n<=0)return false;
