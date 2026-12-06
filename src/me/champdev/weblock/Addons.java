@@ -24,6 +24,7 @@ final class Addons {
     static final class Entry {
         String id = "", name = "", description = "", url = "";
         boolean enabled = true;
+        String countryCode = "AUTO";
         int catalogs;
     }
 
@@ -103,6 +104,7 @@ final class Addons {
                 e.description = o.optString("description", "");
                 e.url = o.optString("url", "");
                 e.enabled = o.optBoolean("enabled", true);
+                e.countryCode = o.optString("countryCode", "AUTO");
                 e.catalogs = o.optInt("catalogs", 0);
                 if (!e.url.isEmpty()) out.add(e);
             }
@@ -177,6 +179,17 @@ final class Addons {
         }
     }
 
+    static void setCountry(Context context, String address, String countryCode) {
+        synchronized (Addons.class) {
+            JSONArray next = new JSONArray();
+            for (Entry e : list(context)) {
+                if (e.url.equals(address)) e.countryCode = countryCode == null ? "AUTO" : countryCode;
+                next.put(toJson(e));
+            }
+            App.prefs.edit().putString(PREF, next.toString()).apply();
+        }
+    }
+
     static void remove(Context context, String address) {
         synchronized (Addons.class) {
             JSONArray next = new JSONArray();
@@ -224,7 +237,7 @@ final class Addons {
                     if (!"http".equalsIgnoreCase(parsed.getProtocol()) && !"https".equalsIgnoreCase(parsed.getProtocol())) continue;
                     Entry e = new Entry();
                     e.id = id; e.name = name; e.description = o.optString("description", "");
-                    e.url = address; e.enabled = o.optBoolean("enabled", true); e.catalogs = o.optInt("catalogs", 0);
+                    e.url = address; e.enabled = o.optBoolean("enabled", true); e.countryCode = o.optString("countryCode", "AUTO"); e.catalogs = o.optInt("catalogs", 0);
                     String key = address.toLowerCase(java.util.Locale.ROOT);
                     // Same ID at a changed URL should replace its previous entry rather than duplicate it.
                     String idKey = null;
@@ -278,13 +291,20 @@ final class Addons {
     }
 
     static JSONArray metas(Entry entry, String type, String catalogId, String extra) throws Exception {
+        return metas(entry, type, catalogId, extra, entry == null ? "AUTO" : entry.countryCode);
+    }
+
+    static JSONArray metas(Entry entry, String type, String catalogId, String extra, String countryCode) throws Exception {
         String path = "/catalog/" + pathPart(type) + "/" + pathPart(catalogId);
         if (extra != null && !extra.trim().isEmpty()) {
             String x = extra.trim();
             if (x.startsWith("{") && x.endsWith("}")) x = x.substring(1, x.length()-1);
             path += "/" + extraPath(x);
         }
-        JSONObject response = getJson(endpoint(entry.url, path + ".json"));
+        String address = endpoint(entry.url, path + ".json");
+        if (countryCode != null && !"AUTO".equalsIgnoreCase(countryCode) && !countryCode.trim().isEmpty())
+            address = appendQuery(address, "countryCode", countryCode.trim().toUpperCase(java.util.Locale.ROOT));
+        JSONObject response = getJson(address);
         JSONArray a = response.optJSONArray("metas");
         return a == null ? new JSONArray() : a;
     }
@@ -318,6 +338,14 @@ final class Addons {
             else path += "/manifest.json";
         }
         return new URL(u.getProtocol(), u.getHost(), u.getPort(), path + (u.getQuery() == null ? "" : "?" + u.getQuery())).toString();
+    }
+
+    private static String appendQuery(String address, String name, String value) throws Exception {
+        URL u = new URL(address);
+        String query = u.getQuery();
+        String pair = java.net.URLEncoder.encode(name, "UTF-8") + "=" + java.net.URLEncoder.encode(value, "UTF-8");
+        return new URL(u.getProtocol(), u.getHost(), u.getPort(), u.getPath()
+                + (query == null || query.isEmpty() ? "?" : "?" + query + "&") + pair).toString();
     }
 
     private static String endpoint(String address, String route) throws Exception {
@@ -405,6 +433,7 @@ final class Addons {
             o.put("description", e.description);
             o.put("url", e.url);
             o.put("enabled", e.enabled);
+            o.put("countryCode", e.countryCode == null ? "AUTO" : e.countryCode);
             o.put("catalogs", e.catalogs);
         } catch (Exception ignored) { }
         return o;
