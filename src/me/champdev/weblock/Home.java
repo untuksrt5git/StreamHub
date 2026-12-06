@@ -473,30 +473,29 @@ public class Home extends Activity {
         return panel;
     }
 
-    /** Isolated Stremio add-on area. Existing catalog, sites and player remain unchanged. */
+    /** Separate Stremio and Nuvio source engines; both hand playback to StreamHub Player. */
     void buildAddonHub() {
-        col.addView(heading("STREMIO ADD-ONS"));
-        col.addView(note("Add-on yang kompatibel dapat menyediakan katalog, pencarian, detail judul, episode, dan sumber video. StreamHub akan memanggil protokol Stremio dan menggunakan player internal."));
-        TextView open = text("BUKA KATALOG & STREAM ADD-ONS", sp(15, 13), Color.WHITE, true);
-        open.setGravity(Gravity.CENTER);
-        open.setPadding(dp(16), dp(15), dp(16), dp(15));
-        open.setBackground(rounded(ACCENT, dp(14)));
-        focusable(open, dp(14));
-        open.setOnClickListener(v -> startActivity(new Intent(this, AddonActivity.class)));
-        col.addView(open, new LinearLayout.LayoutParams(-1, -2));
-        TextView manage = text("+ TAMBAH / KELOLA MANIFEST", sp(13, 12), TEXT, true);
-        manage.setPadding(dp(12), dp(14), dp(12), dp(14));
-        manage.setOnClickListener(v -> startActivity(new Intent(this, AddonActivity.class)));
-        focusable(manage, dp(10));
-        col.addView(manage);
-        List<Addons.Entry> entries = Addons.list(this);
-        col.addView(heading("ADD-ON TERPASANG · " + entries.size()));
-        for (Addons.Entry e : entries) {
-            TextView item = text((e.enabled ? "●  " : "○  ") + e.name + "  ·  " + e.url, sp(12, 11), e.enabled ? GREEN : MUTED, false);
-            item.setMaxLines(2);
-            col.addView(item);
-        }
-        col.addView(note("Catatan: plugin JavaScript khusus Nuvio bukan add-on Stremio dan tidak dieksekusi. Add-on Stremio dengan katalog dan stream standar didukung; add-on yang memerlukan login, konfigurasi khusus, atau format nonstandar mungkin tidak kompatibel."));
+        col.addView(heading("STREAMING ADD-ONS"));
+        col.addView(note("Pilih mesin sumber. Stremio dan Nuvio memiliki repository, pengaturan, serta daftar plugin masing-masing; keduanya tidak mencampur data."));
+        TextView stremio = text("STREMIO  ·  ADD-ONS", sp(16, 14), Color.WHITE, true);
+        stremio.setGravity(Gravity.CENTER);
+        stremio.setPadding(dp(16), dp(18), dp(16), dp(18));
+        stremio.setBackground(rounded(ACCENT, dp(14)));
+        focusable(stremio, dp(14));
+        stremio.setOnClickListener(v -> startActivity(new Intent(this, AddonActivity.class)));
+        col.addView(stremio, new LinearLayout.LayoutParams(-1, -2));
+        col.addView(note("Manifest Stremio · katalog · pencarian · metadata · stream provider. Contoh: Cinemeta + Torrentio."));
+        TextView nuvio = text("NUVIO  ·  LOCAL SCRAPERS", sp(16, 14), Color.WHITE, true);
+        nuvio.setGravity(Gravity.CENTER);
+        nuvio.setPadding(dp(16), dp(18), dp(16), dp(18));
+        nuvio.setBackground(rounded(0xFF23834D, dp(14)));
+        focusable(nuvio, dp(14));
+        nuvio.setOnClickListener(v -> startActivity(new Intent(this, NuvioActivity.class)));
+        LinearLayout.LayoutParams nuvioLp = new LinearLayout.LayoutParams(-1, -2);
+        nuvioLp.topMargin = dp(10);
+        col.addView(nuvio, nuvioLp);
+        col.addView(note("Repository manifest Nuvio · daftar scraper JavaScript · pengaturan aktif/nonaktif. Runtime scraper sedang dipisahkan dari mesin Stremio."));
+        col.addView(note("Kedua mesin diarahkan ke StreamHub Player. Dukungan plugin Nuvio memerlukan runtime adapter yang kompatibel; status plugin terdaftar belum berarti sumber video sudah dapat dieksekusi."));
     }
 
 
