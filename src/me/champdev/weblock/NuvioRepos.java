@@ -5,6 +5,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.ByteArrayInputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -172,11 +173,29 @@ final class NuvioRepos {
     }
 
     private static String resolveScript(String manifestUrl,String filename) throws Exception {
+        if(filename.matches("(?i)^https?://.+"))return filename;
         URL m=new URL(manifestUrl);
-        String path=m.getPath();int slash=path.lastIndexOf('/');
-        String base=path.substring(0,slash+1);
-        String child=filename.startsWith("/")?filename.substring(1):filename;
-        return new URL(m.getProtocol(),m.getHost(),m.getPort(),base+child).toString();
+        return new URL(m,filename).toString();
+    }
+
+    /** Download one provider bundle with strict URL, timeout and size limits. */
+    static String downloadScript(String address,int maxBytes) throws Exception {
+        URL u=new URL(address);
+        if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))
+            throw new Exception("URL scraper harus HTTP atau HTTPS.");
+        HttpURLConnection c=(HttpURLConnection)u.openConnection();
+        try{
+            c.setConnectTimeout(12000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent","StreamHub/1.0 NuvioPluginRuntime");
+            c.setRequestProperty("Accept","application/javascript,text/javascript,*/*");
+            int code=c.getResponseCode();
+            if(code<200||code>=300)throw new Exception("HTTP "+code+" saat mengunduh scraper.");
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] b=new byte[8192];int n,total=0;
+                while((n=in.read(b))!=-1){total+=n;if(total>maxBytes)throw new Exception("File scraper melebihi batas 5 MB.");out.write(b,0,n);}
+                return new String(out.toByteArray(),StandardCharsets.UTF_8);
+            }
+        }finally{c.disconnect();}
     }
     private static void updateRepoCount(String url,int count,String name) {
         JSONArray a=readArray(PREF_REPOS),next=new JSONArray();
