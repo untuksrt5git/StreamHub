@@ -57,6 +57,8 @@
             android:windowSoftInputMode="adjustResize"/>
         <activity android:name="me.champdev.weblock.AuthActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
+        <activity android:name="me.champdev.weblock.NuvioResolverActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
         <activity android:name="me.champdev.weblock.PlayerActivity" android:exported="false" android:screenOrientation="fullUser"
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
