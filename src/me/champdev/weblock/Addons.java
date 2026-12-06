@@ -29,6 +29,33 @@ final class Addons {
 
     private Addons() { }
 
+    /** Install the standard catalog + stream providers once, without overwriting user settings. */
+    static void ensureDefaults(Context context) {
+        synchronized (Addons.class) {
+            List<Entry> current = list(context);
+            boolean hasCinemeta = false, hasTorrentio = false;
+            for (Entry e : current) {
+                if (e.url.contains("v3-cinemeta.strem.io")) hasCinemeta = true;
+                if (e.url.contains("torrentio.strem.fun")) hasTorrentio = true;
+            }
+            JSONArray next = new JSONArray();
+            for (Entry e : current) next.put(toJson(e));
+            if (!hasCinemeta) {
+                Entry e = new Entry();
+                e.id = "com.linvo.cinemeta"; e.name = "Cinemeta"; e.description = "Katalog dan metadata film/serial";
+                e.url = "https://v3-cinemeta.strem.io/manifest.json"; e.enabled = true;
+                next.put(toJson(e));
+            }
+            if (!hasTorrentio) {
+                Entry e = new Entry();
+                e.id = "com.stremio.torrentio.addon"; e.name = "Torrentio"; e.description = "Penyedia sumber torrent dan debrid";
+                e.url = "https://torrentio.strem.fun/manifest.json"; e.enabled = true;
+                next.put(toJson(e));
+            }
+            App.prefs.edit().putString(PREF, next.toString()).apply();
+        }
+    }
+
     static List<Entry> list(Context context) {
         List<Entry> out = new ArrayList<>();
         try {
