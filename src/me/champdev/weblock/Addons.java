@@ -185,6 +185,66 @@ final class Addons {
         }
     }
 
+
+    /** JSON backup for transferring the user's Stremio add-on list between installs/devices. */
+    static String exportBackup(Context context) {
+        JSONObject backup = new JSONObject();
+        JSONArray items = new JSONArray();
+        try {
+            backup.put("format", "streamhub-stremio-addons");
+            backup.put("version", 1);
+            backup.put("exportedAt", System.currentTimeMillis());
+            for (Entry e : list(context)) items.put(toJson(e));
+            backup.put("addons", items);
+        } catch (Exception ignored) { }
+        return backup.toString(2);
+    }
+
+    /** Merge imported entries by manifest URL or add-on id; imported enabled flags are retained. */
+    static String importBackup(Context context, String raw) {
+        try {
+            JSONObject backup = new JSONObject(raw);
+            if (!"streamhub-stremio-addons".equals(backup.optString("format", ""))
+                    || backup.optInt("version", 0) != 1)
+                return "Format backup StreamHub tidak dikenal.";
+            JSONArray imported = backup.optJSONArray("addons");
+            if (imported == null || imported.length() == 0) return "File backup tidak berisi add-on.";
+            synchronized (Addons.class) {
+                java.util.LinkedHashMap<String, Entry> merged = new java.util.LinkedHashMap<>();
+                for (Entry old : list(context)) merged.put(old.url.toLowerCase(java.util.Locale.ROOT), old);
+                int valid = 0;
+                for (int i = 0; i < imported.length(); i++) {
+                    JSONObject o = imported.optJSONObject(i);
+                    if (o == null) continue;
+                    String id = o.optString("id", "").trim();
+                    String name = o.optString("name", "").trim();
+                    String address = o.optString("url", "").trim();
+                    if (id.isEmpty() || name.isEmpty() || address.isEmpty()) continue;
+                    URL parsed = new URL(address);
+                    if (!"http".equalsIgnoreCase(parsed.getProtocol()) && !"https".equalsIgnoreCase(parsed.getProtocol())) continue;
+                    Entry e = new Entry();
+                    e.id = id; e.name = name; e.description = o.optString("description", "");
+                    e.url = address; e.enabled = o.optBoolean("enabled", true); e.catalogs = o.optInt("catalogs", 0);
+                    String key = address.toLowerCase(java.util.Locale.ROOT);
+                    // Same ID at a changed URL should replace its previous entry rather than duplicate it.
+                    String idKey = null;
+                    for (java.util.Map.Entry<String, Entry> current : merged.entrySet())
+                        if (current.getValue().id.equalsIgnoreCase(id)) { idKey = current.getKey(); break; }
+                    if (idKey != null && !idKey.equals(key)) merged.remove(idKey);
+                    merged.put(key, e);
+                    valid++;
+                }
+                if (valid == 0) return "Tidak ditemukan add-on valid dalam backup.";
+                JSONArray next = new JSONArray();
+                for (Entry e : merged.values()) next.put(toJson(e));
+                App.prefs.edit().putString(PREF, next.toString()).commit();
+                return "Impor selesai: " + valid + " add-on dipulihkan. Add-on yang cocok diperbarui tanpa duplikasi.";
+            }
+        } catch (Exception error) {
+            return "File backup gagal dibaca: " + (error.getMessage() == null ? "JSON tidak valid" : error.getMessage());
+        }
+    }
+
     // Stremio protocol transport used by AddonActivity. All network calls run on App.io.
     private static final long MANIFEST_CACHE_MS = 10L * 60L * 1000L;
     private static final java.util.HashMap<String, ManifestCache> MANIFEST_CACHE = new java.util.HashMap<>();
