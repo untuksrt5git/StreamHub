@@ -210,7 +210,7 @@ final class Addons {
             for (Entry e : list(context)) items.put(toJson(e));
             backup.put("addons", items);
         } catch (Exception ignored) { }
-        return backup.toString(2);
+        return backup.toString();
     }
 
     /** Merge imported entries by manifest URL or add-on id; imported enabled flags are retained. */
