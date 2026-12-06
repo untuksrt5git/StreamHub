@@ -201,17 +201,38 @@ public final class AddonActivity extends Activity {
             });
         }
         if("FILM".equals(selectedTab)){
-            sectionTitle("KATALOG FILM & SERIAL");int count=0;
+            sectionTitle("KATALOG FILM & SERIAL");
+            // Each manifest catalog gets its own tab (e.g. Cinemeta Popular, Latest, Top).
+            List<Object[]> catalogTabs=new ArrayList<>();
             for(Addons.Entry e:entries)if(e.enabled){
                 JSONArray cats=catalogsByAddon.get(e.url);if(cats==null)continue;
                 for(int i=0;i<cats.length();i++){
                     JSONObject c=cats.optJSONObject(i);if(c==null)continue;
-                    String type=c.optString("type","movie"),id=c.optString("id","");
-                    if("channel".equalsIgnoreCase(type))continue;
-                    count++;action(e.name+" · "+c.optString("name",id),()->loadCatalog(e,type,id,""));
+                    String type=c.optString("type","movie"),id=c.optString("id","").trim();
+                    if(id.isEmpty()||"channel".equalsIgnoreCase(type))continue;
+                    String catalogName=c.optString("name",id);
+                    catalogTabs.add(new Object[]{e,type,id,catalogName});
                 }
             }
-            if(count==0)list.addView(text("Belum ada katalog aktif. Tambahkan Cinemeta atau add-on katalog lain.",12,MUTED,false));
+            if(catalogTabs.isEmpty()){
+                list.addView(text("Belum ada katalog film aktif. Tambahkan Cinemeta atau add-on katalog lain.",12,MUTED,false));
+            }else{
+                list.addView(text("Setiap katalog memiliki tab sendiri. Geser tab ke samping untuk melihat katalog lainnya.",11,MUTED,false));
+                HorizontalScrollView catalogScroll=new HorizontalScrollView(this);
+                catalogScroll.setHorizontalScrollBarEnabled(false);
+                LinearLayout catalogChips=new LinearLayout(this);catalogChips.setOrientation(LinearLayout.HORIZONTAL);
+                catalogScroll.addView(catalogChips);list.addView(catalogScroll);
+                for(Object[] item:catalogTabs){
+                    Addons.Entry ce=(Addons.Entry)item[0];String ct=(String)item[1],ci=(String)item[2],cn=(String)item[3];
+                    String label=ce.name+" · "+cn;
+                    TextView chip=text(label,12,Color.WHITE,true);
+                    chip.setGravity(Gravity.CENTER);chip.setBackgroundColor(0xFF174A72);
+                    LinearLayout.LayoutParams chipParams=new LinearLayout.LayoutParams(-2,-2);
+                    chipParams.rightMargin=dp(6);catalogChips.addView(chip,chipParams);
+                    chip.setFocusable(true);chip.setOnClickListener(v->loadCatalog(ce,ct,ci,""));
+                }
+                list.addView(text("Pilih tab katalog untuk membuka daftar filmnya. Contoh: Cinemeta · Popular, Cinemeta · Latest, dan katalog dari add-on lain.",12,MUTED,false));
+            }
         }else if("STREAM".equals(selectedTab)){
             sectionTitle("PROVIDER STREAM LANGSUNG (HTTP / HLS / DASH)");int count=0;
             for(Addons.Entry e:entries)if(e.enabled){JSONObject m=manifests.get(e.url);
