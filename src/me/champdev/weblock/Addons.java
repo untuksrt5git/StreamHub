@@ -136,6 +136,94 @@ final class Addons {
         }
     }
 
+    // Stremio protocol transport used by AddonActivity. All network calls run on App.io.
+    static JSONObject manifest(String address) throws Exception {
+        return getJson(normalizeManifest(address));
+    }
+
+    static JSONArray catalogs(Entry entry) throws Exception {
+        JSONArray a = manifest(entry.url).optJSONArray("catalogs");
+        return a == null ? new JSONArray() : a;
+    }
+
+    static JSONArray metas(Entry entry, String type, String catalogId, String extra) throws Exception {
+        String path = "/catalog/" + pathPart(type) + "/" + pathPart(catalogId);
+        if (extra != null && !extra.trim().isEmpty()) {
+            String x = extra.trim();
+            if (x.startsWith("{") && x.endsWith("}")) x = x.substring(1, x.length()-1);
+            path += "/" + pathPart(x);
+        }
+        JSONObject response = getJson(endpoint(entry.url, path + ".json"));
+        JSONArray a = response.optJSONArray("metas");
+        return a == null ? new JSONArray() : a;
+    }
+
+    static JSONObject meta(Entry entry, String type, String id) throws Exception {
+        JSONObject response = getJson(endpoint(entry.url, "/meta/" + pathPart(type) + "/" + pathPart(id) + ".json"));
+        JSONObject value = response.optJSONObject("meta");
+        if (value == null) throw new Exception("Respons add-on tidak memiliki objek meta.");
+        return value;
+    }
+
+    static JSONArray streams(Entry entry, String type, String id) throws Exception {
+        JSONObject response = getJson(endpoint(entry.url, "/stream/" + pathPart(type) + "/" + pathPart(id) + ".json"));
+        JSONArray a = response.optJSONArray("streams");
+        return a == null ? new JSONArray() : a;
+    }
+
+    private static String normalizeManifest(String address) throws Exception {
+        URL u = new URL(address);
+        String path = u.getPath();
+        if (path == null || path.isEmpty()) path = "/";
+        if (!path.endsWith("/manifest.json")) {
+            if (path.endsWith("/")) path += "manifest.json";
+            else path += "/manifest.json";
+        }
+        return new URL(u.getProtocol(), u.getHost(), u.getPort(), path + (u.getQuery() == null ? "" : "?" + u.getQuery())).toString();
+    }
+
+    private static String endpoint(String address, String route) throws Exception {
+        URL u = new URL(address);
+        String path = u.getPath();
+        if (path == null || path.isEmpty()) path = "/";
+        int cut = path.lastIndexOf("/manifest.json");
+        if (cut >= 0 && cut + "/manifest.json".length() == path.length()) path = path.substring(0, cut);
+        else if (path.endsWith("/")) path = path.substring(0, path.length()-1);
+        path += route;
+        return new URL(u.getProtocol(), u.getHost(), u.getPort(), path).toString();
+    }
+
+    private static String pathPart(String value) throws Exception {
+        return java.net.URLEncoder.encode(value == null ? "" : value, "UTF-8").replace("+", "%20");
+    }
+
+    private static JSONObject getJson(String address) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(address).openConnection();
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(12000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "StreamHub/1.0 Stremio");
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) throw new Exception("HTTP " + status + " saat mengakses add-on.");
+            InputStream in = connection.getInputStream();
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int total = 0, n;
+            while ((n = in.read(buffer)) != -1) {
+                total += n;
+                if (total > MAX_MANIFEST_BYTES) throw new Exception("Respons add-on terlalu besar.");
+                bytes.write(buffer, 0, n);
+            }
+            in.close();
+            return new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
     private static JSONObject toJson(Entry e) {
         JSONObject o = new JSONObject();
         try {
