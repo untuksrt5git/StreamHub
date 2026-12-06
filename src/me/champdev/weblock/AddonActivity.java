@@ -77,6 +77,58 @@ public final class AddonActivity extends Activity {
         Addons.ensureDefaults(this);
         load();
     }
+
+    static final int REQ_EXPORT_ADDONS = 7101;
+    static final int REQ_IMPORT_ADDONS = 7102;
+
+    void exportAddonBackup() {
+        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(android.content.Intent.EXTRA_TITLE, "StreamHub-Stremio-Addons.json");
+        try { startActivityForResult(intent, REQ_EXPORT_ADDONS); }
+        catch (Exception e) { toast("Pemilih lokasi simpan tidak tersedia."); }
+    }
+
+    void importAddonBackup() {
+        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(intent, REQ_IMPORT_ADDONS); }
+        catch (Exception e) { toast("Pemilih file tidak tersedia."); }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (requestCode == REQ_EXPORT_ADDONS) {
+            try (java.io.OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+                if (out == null) throw new java.io.IOException("File tidak dapat dibuka untuk ditulis");
+                out.write(Addons.exportBackup(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.flush();
+                toast("Backup add-on berhasil disimpan.");
+            } catch (Exception e) { toast("Ekspor gagal: " + (e.getMessage() == null ? "gagal menulis file" : e.getMessage())); }
+        } else if (requestCode == REQ_IMPORT_ADDONS) {
+            App.io.execute(() -> {
+                String result;
+                try (java.io.InputStream in = getContentResolver().openInputStream(data.getData());
+                     java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream()) {
+                    if (in == null) throw new java.io.IOException("File backup tidak dapat dibaca");
+                    byte[] buffer = new byte[8192]; int n; int total = 0;
+                    while ((n = in.read(buffer)) != -1) {
+                        total += n;
+                        if (total > 1024 * 1024) throw new java.io.IOException("File backup lebih besar dari 1 MB");
+                        bytes.write(buffer, 0, n);
+                    }
+                    result = Addons.importBackup(this, new String(bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception e) { result = "Impor gagal: " + (e.getMessage() == null ? "file tidak dapat dibaca" : e.getMessage()); }
+                final String message = result;
+                runOnUiThread(() -> { if (!isFinishing()) { toast(message); load(); } });
+            });
+        }
+    }
+
     int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
     TextView text(String s,int size,int color,boolean bold){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);
@@ -183,7 +235,7 @@ public final class AddonActivity extends Activity {
         list.addView(text("Pilih tab kategori agar daftar add-on lebih rapi dan mudah dijelajahi.",12,MUTED,false));
         list.addView(query,new LinearLayout.LayoutParams(-1,-2));
         action("CARI FILM / SERIAL",()->searchAll(query.getText().toString().trim()));
-        action("+ TAMBAH ADD-ON MANIFEST",()->{
+        action("⬇ EKSPOR ADD-ON (JSON)",()->exportAddonBackup());\n        action("⬆ IMPOR ADD-ON (JSON)",()->importAddonBackup());\n        action("+ TAMBAH ADD-ON MANIFEST",()->{
             EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(TEXT);
             input.setHint("https://server/manifest.json");
             new AlertDialog.Builder(this).setTitle("Tambah Add-on").setView(input)
