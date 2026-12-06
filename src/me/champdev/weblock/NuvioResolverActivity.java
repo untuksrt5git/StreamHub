@@ -127,7 +127,7 @@ public final class NuvioResolverActivity extends Activity {
                 return null;
             }
         });
-        web.loadUrl(initialUrl, initialHeaders);
+        if (Build.VERSION.SDK_INT >= 21 && !initialHeaders.isEmpty()) web.loadUrl(initialUrl, initialHeaders);\n        else web.loadUrl(initialUrl);
     }
 
     private int dp(float n) { return (int)(n * getResources().getDisplayMetrics().density + 0.5f); }
