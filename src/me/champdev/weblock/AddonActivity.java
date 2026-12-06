@@ -380,6 +380,17 @@ public final class AddonActivity extends Activity {
                         action("▶ "+playLabel,()->{
                             android.content.Intent in=new android.content.Intent(this,PlayerActivity.class);
                             in.putExtra("url",playUrl);in.putExtra("title",name);
+                            // Give the player the Stremio identity too, so subtitle search/remembered tracks work.
+                            in.putExtra("pageTitle",name);
+                            String imdbId=id.split(":",2)[0];
+                            if(imdbId.startsWith("tt"))in.putExtra("imdb",imdbId);
+                            if("series".equalsIgnoreCase(type)){
+                                in.putExtra("series",true);
+                                String[] episodeParts=id.split(":");
+                                if(episodeParts.length>=3){
+                                    try{in.putExtra("season",Integer.parseInt(episodeParts[1]));in.putExtra("episode",Integer.parseInt(episodeParts[2]));}catch(Exception ignored){}
+                                }
+                            }
                             String path=playUrl.toLowerCase(java.util.Locale.ROOT).split("\\?",2)[0];
                             if(path.endsWith(".mpd"))in.putExtra("contentMime","application/dash+xml");
                             else if(path.endsWith(".m3u8"))in.putExtra("contentMime","application/x-mpegURL");
@@ -392,7 +403,7 @@ public final class AddonActivity extends Activity {
                             JSONObject hints=selected.optJSONObject("behaviorHints"),proxy=hints==null?null:hints.optJSONObject("proxyHeaders"),request=proxy==null?null:proxy.optJSONObject("request");
                             if(request!=null)in.putExtra("headers",request.toString());
                             ArrayList<String> subtitleUrls=new ArrayList<>();
-                            JSONObject subtitleLabels=new JSONObject(), subtitleFormats=new JSONObject(), subtitleLanguages=new JSONObject();
+                            JSONObject subtitleLabels=new JSONObject(), subtitleFormats=new JSONObject(), subtitleLanguages=new JSONObject(), subtitleHeaders=new JSONObject();
                             JSONArray inlineSubs=selected.optJSONArray("subtitles");
                             if(inlineSubs!=null){
                                 for(int i=0;i<inlineSubs.length();i++){
@@ -404,10 +415,19 @@ public final class AddonActivity extends Activity {
                                     subtitleUrls.add(subUrl);
                                     String subLabel=sub.optString("label",sub.optString("lang",""));
                                     String subLang=sub.optString("lang","");
+                                    String subtitleProvider=selected.optString("_streamHubProvider","");
+                                    if(!subtitleProvider.isEmpty()&&!subLabel.toLowerCase(java.util.Locale.ROOT).contains(subtitleProvider.toLowerCase(java.util.Locale.ROOT)))
+                                        subLabel=(subLabel.isEmpty()?"Subtitle":subLabel)+" · "+subtitleProvider;
                                     if(!subLabel.isEmpty())try{subtitleLabels.put(subUrl,subLabel);}catch(Exception ignored){}
                                     if(!subLang.isEmpty())try{subtitleLanguages.put(subUrl,subLang);}catch(Exception ignored){}
                                     String subFormat=sub.optString("format",sub.optString("mimeType",sub.optString("contentType","")));
                                     if(!subFormat.isEmpty())try{subtitleFormats.put(subUrl,subFormat);}catch(Exception ignored){}
+                                    JSONObject subHeaders=sub.optJSONObject("headers");
+                                    JSONObject subHints=sub.optJSONObject("behaviorHints");
+                                    JSONObject subProxy=subHints==null?null:subHints.optJSONObject("proxyHeaders");
+                                    JSONObject subRequest=subProxy==null?null:subProxy.optJSONObject("request");
+                                    if(subRequest!=null)subHeaders=subRequest;
+                                    if(subHeaders!=null)try{subtitleHeaders.put(subUrl,subHeaders);}catch(Exception ignored){}
                                 }
                             }
                             for(JSONObject sub:subtitleResults){
@@ -424,12 +444,19 @@ public final class AddonActivity extends Activity {
                                 if(!subLang.isEmpty())try{subtitleLanguages.put(subUrl,subLang);}catch(Exception ignored){}
                                 String subFormat=sub.optString("format",sub.optString("mimeType",sub.optString("contentType","")));
                                 if(!subFormat.isEmpty())try{subtitleFormats.put(subUrl,subFormat);}catch(Exception ignored){}
+                                JSONObject subHeaders=sub.optJSONObject("headers");
+                                JSONObject subHints=sub.optJSONObject("behaviorHints");
+                                JSONObject subProxy=subHints==null?null:subHints.optJSONObject("proxyHeaders");
+                                JSONObject subRequest=subProxy==null?null:subProxy.optJSONObject("request");
+                                if(subRequest!=null)subHeaders=subRequest;
+                                if(subHeaders!=null)try{subtitleHeaders.put(subUrl,subHeaders);}catch(Exception ignored){}
                             }
                             if(!subtitleUrls.isEmpty()){
                                 in.putStringArrayListExtra("subs",subtitleUrls);
                                 in.putExtra("subLabels",subtitleLabels.toString());
                                 in.putExtra("subFormats",subtitleFormats.toString());
                                 in.putExtra("subLanguages",subtitleLanguages.toString());
+                                in.putExtra("subHeaders",subtitleHeaders.toString());
                             }
                             startActivity(in);
                         });
