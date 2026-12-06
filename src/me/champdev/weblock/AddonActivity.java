@@ -112,16 +112,42 @@ public final class AddonActivity extends Activity {
         loading("Mencari: "+q);
         App.io.execute(()->{
             List<Object[]> found=new ArrayList<>();
+            int searched=0;
             for(Addons.Entry e:Addons.list(this))if(e.enabled)try{
-                JSONArray cats=Addons.catalogs(e);
-                for(int i=0;i<cats.length();i++){JSONObject c=cats.optJSONObject(i);if(c==null)continue;
+                JSONObject manifest=Addons.manifest(e.url);
+                JSONArray cats=manifest.optJSONArray("catalogs");
+                if(cats==null)continue;
+                for(int i=0;i<cats.length();i++){
+                    JSONObject c=cats.optJSONObject(i);if(c==null)continue;
+                    if(!catalogSupportsSearch(c))continue;
                     String type=c.optString("type","movie"),id=c.optString("id","");
+                    if(id.isEmpty())continue;
+                    searched++;
                     JSONArray a=Addons.metas(e,type,id,"search="+q);
-                    for(int j=0;j<a.length();j++){JSONObject m=a.optJSONObject(j);if(m!=null)found.add(new Object[]{e,type,m});}
+                    for(int j=0;j<a.length();j++){
+                        JSONObject m=a.optJSONObject(j);
+                        if(m!=null)found.add(new Object[]{e,type,m});
+                    }
                 }
             }catch(Exception ignored){}
-            showResults("Hasil pencarian: "+q,found);
+            final int count=searched;
+            runOnUiThread(()->{
+                if(isFinishing())return;
+                renderResults("Hasil pencarian: "+q,found);
+                if(found.isEmpty())list.addView(text(count==0
+                    ?"Add-on aktif belum menyediakan katalog dengan fitur search. Tambahkan Cinemeta untuk pencarian film."
+                    :"Tidak ditemukan hasil. Periksa koneksi atau coba judul lain.",14,MUTED,false));
+            });
         });
+    }
+    boolean catalogSupportsSearch(JSONObject catalog){
+        JSONArray extra=catalog.optJSONArray("extra");
+        if(extra==null)return false;
+        for(int i=0;i<extra.length();i++){
+            JSONObject item=extra.optJSONObject(i);
+            if(item!=null&&"search".equalsIgnoreCase(item.optString("name","")))return true;
+        }
+        return false;
     }
     void loadCatalog(Addons.Entry e,String type,String id,String extra){
         loading("Mengambil katalog "+e.name+"...");
@@ -164,28 +190,86 @@ public final class AddonActivity extends Activity {
             });
         });
     }
+    boolean addonSupportsStream(Addons.Entry addon,String type,String id){
+        try{
+            JSONObject manifest=Addons.manifest(addon.url);
+            JSONArray resources=manifest.optJSONArray("resources");
+            JSONObject streamResource=null;
+            boolean streamDeclared=false;
+            if(resources!=null){
+                for(int i=0;i<resources.length();i++){
+                    Object item=resources.opt(i);
+                    if(item instanceof String){
+                        if("stream".equalsIgnoreCase((String)item)){streamDeclared=true;break;}
+                    }else if(item instanceof JSONObject){
+                        JSONObject resource=(JSONObject)item;
+                        if("stream".equalsIgnoreCase(resource.optString("name",""))){
+                            streamDeclared=true;streamResource=resource;break;
+                        }
+                    }
+                }
+                if(!streamDeclared)return false;
+            }
+            JSONArray types=streamResource==null?null:streamResource.optJSONArray("types");
+            if(types==null)types=manifest.optJSONArray("types");
+            if(types!=null&&types.length()>0){
+                boolean match=false;
+                for(int i=0;i<types.length();i++)if(type.equalsIgnoreCase(types.optString(i))){match=true;break;}
+                if(!match)return false;
+            }
+            JSONArray prefixes=streamResource==null?null:streamResource.optJSONArray("idPrefixes");
+            if(prefixes==null)prefixes=manifest.optJSONArray("idPrefixes");
+            if(prefixes!=null&&prefixes.length()>0){
+                boolean match=false;
+                for(int i=0;i<prefixes.length();i++){
+                    String prefix=prefixes.optString(i,"");
+                    if(!prefix.isEmpty()&&id.startsWith(prefix)){match=true;break;}
+                }
+                if(!match)return false;
+            }
+            return true;
+        }catch(Exception ignored){return false;}
+    }
     void fetchStreams(Addons.Entry e,String type,String id,String name){
-        loading("Mengambil sumber: "+name);
+        loading("Mencari sumber dari semua add-on aktif: "+name);
         App.io.execute(()->{
-            List<JSONObject> streams=new ArrayList<>();String error=null;
-            try{JSONArray a=Addons.streams(e,type,id);for(int i=0;i<a.length();i++){JSONObject v=a.optJSONObject(i);if(v!=null)streams.add(v);}}
-            catch(Exception x){error=x.getMessage();}
-            final String err=error;runOnUiThread(()->{
-                if(err!=null)toast("Gagal mengambil stream: "+err);
-                list.removeAllViews();header(name);action("← KEMBALI",()->openTitle(e,type,id,name,new JSONObject()));
-                if(streams.isEmpty())list.addView(text("Add-on tidak mengembalikan stream untuk judul/episode ini.",14,MUTED,false));
+            List<JSONObject> streams=new ArrayList<>();
+            List<String> providers=new ArrayList<>();
+            for(Addons.Entry provider:Addons.list(this)){
+                if(!provider.enabled||!addonSupportsStream(provider,type,id))continue;
+                try{
+                    JSONArray a=Addons.streams(provider,type,id);
+                    for(int i=0;i<a.length();i++){
+                        JSONObject value=a.optJSONObject(i);
+                        if(value!=null){
+                            JSONObject item=new JSONObject(value.toString());
+                            item.put("_streamHubProvider",provider.name);
+                            streams.add(item);
+                            if(!providers.contains(provider.name))providers.add(provider.name);
+                        }
+                    }
+                }catch(Exception ignored){}
+            }
+            runOnUiThread(()->{
+                if(isFinishing())return;
+                list.removeAllViews();header(name);
+                action("← KEMBALI",()->openTitle(e,type,id,name,new JSONObject()));
+                if(streams.isEmpty())list.addView(text("Tidak ada sumber streaming yang cocok. Pastikan Torrentio aktif dan ID film didukung. Add-on katalog seperti Cinemeta biasanya tidak menyediakan stream.",14,MUTED,false));
                 for(JSONObject st:streams){
                     String url=st.optString("url","");String external=st.optString("externalUrl","");
                     String label=st.optString("name",st.optString("title","Sumber streaming"));
-                    if(url.isEmpty()&&!external.isEmpty()){action(label+" (buka tautan)",()->openExternal(external));continue;}
+                    String provider=st.optString("_streamHubProvider","");
+                    if(!provider.isEmpty())label=provider+" · "+label;
+                    if(url.isEmpty()&&!external.isEmpty()){final String target=external;final String title=label;action(title+" (buka tautan)",()->openExternal(target));continue;}
                     if(url.isEmpty())continue;
-                    action(label,()->{
+                    final String playUrl=url;final String playLabel=label;final JSONObject selected=st;
+                    action(playLabel,()->{
                         android.content.Intent in=new android.content.Intent(this,PlayerActivity.class);
-                        in.putExtra("url",url);in.putExtra("title",name);
-                        if(url.toLowerCase().contains(".mpd"))in.putExtra("mime","application/dash+xml");
-                        else if(url.toLowerCase().contains(".mp4"))in.putExtra("mime","video/mp4");
-                        else if(url.toLowerCase().contains(".m3u8"))in.putExtra("mime","application/x-mpegURL");
-                        JSONObject hints=st.optJSONObject("behaviorHints");
+                        in.putExtra("url",playUrl);in.putExtra("title",name);
+                        if(playUrl.toLowerCase().contains(".mpd"))in.putExtra("mime","application/dash+xml");
+                        else if(playUrl.toLowerCase().contains(".mp4"))in.putExtra("mime","video/mp4");
+                        else if(playUrl.toLowerCase().contains(".m3u8"))in.putExtra("mime","application/x-mpegURL");
+                        JSONObject hints=selected.optJSONObject("behaviorHints");
                         JSONObject proxy=hints==null?null:hints.optJSONObject("proxyHeaders");
                         JSONObject request=proxy==null?null:proxy.optJSONObject("request");
                         if(request!=null)in.putExtra("headers",request.toString());
