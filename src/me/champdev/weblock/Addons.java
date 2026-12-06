@@ -232,6 +232,13 @@ final class Addons {
         return a == null ? new JSONArray() : a;
     }
 
+    /** Fetch the dedicated Stremio subtitles resource (separate from inline stream.subtitles). */
+    static JSONArray subtitles(Entry entry, String type, String id) throws Exception {
+        JSONObject response = getJson(endpoint(entry.url, "/subtitles/" + pathPart(type) + "/" + pathPart(id) + ".json"));
+        JSONArray a = response.optJSONArray("subtitles");
+        return a == null ? new JSONArray() : a;
+    }
+
     private static String normalizeManifest(String address) throws Exception {
         URL u = new URL(address);
         String path = u.getPath();
