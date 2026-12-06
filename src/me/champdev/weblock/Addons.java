@@ -34,9 +34,13 @@ final class Addons {
         synchronized (Addons.class) {
             List<Entry> current = list(context);
             boolean hasCinemeta = false, hasTorrentio = false;
+            boolean hasNuvioHttp = false, hasWebStreamr = false;
             for (Entry e : current) {
-                if (e.url.contains("v3-cinemeta.strem.io")) hasCinemeta = true;
-                if (e.url.contains("torrentio.strem.fun")) hasTorrentio = true;
+                String host = e.url.toLowerCase(java.util.Locale.ROOT);
+                if (host.contains("v3-cinemeta.strem.io")) hasCinemeta = true;
+                if (host.contains("torrentio.strem.fun")) hasTorrentio = true;
+                if (host.contains("nuviostreams.hayd.uk")) hasNuvioHttp = true;
+                if (host.contains("webstreamr.hayd.uk")) hasWebStreamr = true;
             }
             JSONArray next = new JSONArray();
             for (Entry e : current) next.put(toJson(e));
@@ -46,10 +50,25 @@ final class Addons {
                 e.url = "https://v3-cinemeta.strem.io/manifest.json"; e.enabled = true;
                 next.put(toJson(e));
             }
+            if (!hasNuvioHttp) {
+                Entry e = new Entry();
+                e.id = "community.nuvio.http"; e.name = "Nuvio Streams (HTTP)";
+                e.description = "Sumber HTTP langsung, tanpa torrent/P2P";
+                e.url = "https://nuviostreams.hayd.uk/manifest.json"; e.enabled = true;
+                next.put(toJson(e));
+            }
+            if (!hasWebStreamr) {
+                Entry e = new Entry();
+                e.id = "community.webstreamr"; e.name = "WebStreamr (HTTP)";
+                e.description = "Sumber HTTP dari situs streaming, tanpa torrent/P2P";
+                e.url = "https://webstreamr.hayd.uk/manifest.json"; e.enabled = true;
+                next.put(toJson(e));
+            }
             if (!hasTorrentio) {
                 Entry e = new Entry();
-                e.id = "com.stremio.torrentio.addon"; e.name = "Torrentio"; e.description = "Penyedia sumber torrent dan debrid";
-                e.url = "https://torrentio.strem.fun/manifest.json"; e.enabled = true;
+                e.id = "com.stremio.torrentio.addon"; e.name = "Torrentio (opsional)";
+                e.description = "Sumber torrent/P2P; dapat dinonaktifkan jika tidak digunakan";
+                e.url = "https://torrentio.strem.fun/manifest.json"; e.enabled = false;
                 next.put(toJson(e));
             }
             App.prefs.edit().putString(PREF, next.toString()).apply();
