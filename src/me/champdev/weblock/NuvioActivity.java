@@ -59,7 +59,7 @@ public final class NuvioActivity extends Activity {
         list.addView(text("DAFTAR SCRAPER",14,ACCENT,true));
         renderProviders("");
         list.addView(text("CARA MENGGUNAKAN",14,ACCENT,true));
-        list.addView(text("Aktifkan scraper yang ingin dipakai di daftar atas. Buka detail film atau serial, lalu tekan Cari sumber Nuvio. StreamHub akan mengunduh dan menjalankan scraper JavaScript, mengumpulkan link HTTP/HTTPS yang ditemukan, lalu membuka link pilihan di StreamHub Player. Scraper yang membutuhkan API atau modul Node.js khusus mungkin belum kompatibel; hasil P2P/magnet tidak ditampilkan sebagai link langsung.",12,MUTED,false));
+        list.addView(text("Aktifkan scraper yang ingin dipakai di daftar atas. Buka detail film atau serial, lalu tekan Cari sumber Nuvio. StreamHub akan mengunduh dan menjalankan maksimal 8 scraper aktif per pencarian agar perangkat tidak macet; scraper lain dilewati dan dapat diprioritaskan dengan menonaktifkan scraper yang tidak dipakai. Link HTTP/HTTPS yang ditemukan ditampilkan untuk diputar di StreamHub Player. Scraper yang membutuhkan API atau modul Node.js khusus mungkin belum kompatibel; hasil P2P/magnet tidak ditampilkan sebagai link langsung.",12,MUTED,false));
         list.addView(text("KEAMANAN",14,ACCENT,true));
         list.addView(text("Kode scraper pihak ketiga dijalankan dalam konteks JavaScript terpisah dengan akses native dibatasi pada permintaan HTTP dan pengembalian hasil. Tambahkan repository hanya dari sumber yang dipercaya.",12,MUTED,false));
     }
