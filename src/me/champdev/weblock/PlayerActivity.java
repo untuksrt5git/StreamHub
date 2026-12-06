@@ -1272,7 +1272,7 @@ public class PlayerActivity extends Activity {
 
         // IPTV passes its own media type ("" = let ExoPlayer read it off the URL); pages hand over HLS, DASH or a live FLV
         String mediaPath = Sniffer.path(url).toLowerCase(Locale.ROOT);
-        String mime = getIntent().hasExtra("mime") ? getIntent().getStringExtra("mime") : getIntent().getBooleanExtra("dash", false) ? MimeTypes.APPLICATION_MPD
+        String mime = getIntent().hasExtra("contentMime") ? getIntent().getStringExtra("contentMime") : getIntent().hasExtra("mime") ? getIntent().getStringExtra("mime") : getIntent().getBooleanExtra("dash", false) ? MimeTypes.APPLICATION_MPD
             : mediaPath.endsWith(".m3u8") ? MimeTypes.APPLICATION_M3U8
             : mediaPath.endsWith(".mpd") ? MimeTypes.APPLICATION_MPD
             : mediaPath.endsWith(".flv") ? MimeTypes.VIDEO_FLV
@@ -1378,7 +1378,7 @@ public class PlayerActivity extends Activity {
             @Override public void onCues(CueGroup group) { showCues(group); }
 
             @Override public void onPlayerError(PlaybackException e) {
-                Log.w(TAG, "playback error", e);
+                Log.w(TAG, "playback error code=" + e.getErrorCodeName() + " addon=" + getIntent().getBooleanExtra("addon_stream", false), e);
                 // which request failed and how: the answer's status, its address and what was sent with it
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
                     if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
@@ -1390,7 +1390,11 @@ public class PlayerActivity extends Activity {
                     } else if (c instanceof androidx.media3.common.ParserException) Log.w(TAG, "FAILED parse " + c.getMessage() + " stream " + getIntent().getStringExtra("url"));
                 }
                 // a channel that fails once stays listed (a stream can be down for a while, or fail on this device only); only the background check hides one
-                Toast.makeText(PlayerActivity.this, App.t(getIntent().hasExtra("mime") ? R.string.player_channel_offline : R.string.player_cant_play, e.getErrorCodeName()),
+                String detail = e.getErrorCodeName();
+                Throwable root = e;
+                while (root.getCause() != null) root = root.getCause();
+                if (root.getMessage() != null && !root.getMessage().trim().isEmpty()) detail += " · " + root.getMessage();
+                Toast.makeText(PlayerActivity.this, App.t(getIntent().hasExtra("mime") ? R.string.player_channel_offline : R.string.player_cant_play, detail),
                     Toast.LENGTH_LONG).show();
                 setResult(RESULT_CANCELED);
                 finish();
