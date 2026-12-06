@@ -185,7 +185,7 @@ final class NuvioRepos {
             throw new Exception("URL scraper harus HTTP atau HTTPS.");
         HttpURLConnection c=(HttpURLConnection)u.openConnection();
         try{
-            c.setConnectTimeout(12000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(true);
+            c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(true);
             c.setRequestProperty("User-Agent","StreamHub/1.0 NuvioPluginRuntime");
             c.setRequestProperty("Accept","application/javascript,text/javascript,*/*");
             int code=c.getResponseCode();
