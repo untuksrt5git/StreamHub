@@ -1283,17 +1283,28 @@ public class PlayerActivity extends Activity {
         if (!mime.isEmpty()) item.setMimeType(mime);
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
         List<String> found = getIntent().getStringArrayListExtra("subs");
-        JSONObject pageSubLabels;
+        JSONObject pageSubLabels, pageSubFormats, pageSubLanguages;
         try { pageSubLabels = new JSONObject(String.valueOf(getIntent().getStringExtra("subLabels"))); }
         catch (org.json.JSONException e) { pageSubLabels = new JSONObject(); }
+        try { pageSubFormats = new JSONObject(String.valueOf(getIntent().getStringExtra("subFormats"))); }
+        catch (org.json.JSONException e) { pageSubFormats = new JSONObject(); }
+        try { pageSubLanguages = new JSONObject(String.valueOf(getIntent().getStringExtra("subLanguages"))); }
+        catch (org.json.JSONException e) { pageSubLanguages = new JSONObject(); }
         for (int i = 0; found != null && i < found.size(); i++) {
             String s = found.get(i), pageLabel = pageSubLabels.optString(s);
             String subPath = Sniffer.path(s).toLowerCase(Locale.ROOT);
-            String subMime = subPath.endsWith(".srt") ? MimeTypes.APPLICATION_SUBRIP
-                : subPath.endsWith(".ass") || subPath.endsWith(".ssa") ? MimeTypes.TEXT_SSA : MimeTypes.TEXT_VTT;
+            String declaredFormat = pageSubFormats.optString(s,"").toLowerCase(Locale.ROOT);
+            String subMime = declaredFormat.contains("ass") || declaredFormat.contains("ssa") || subPath.endsWith(".ass") || subPath.endsWith(".ssa")
+                ? MimeTypes.TEXT_SSA
+                : declaredFormat.contains("subrip") || declaredFormat.equals("srt") || declaredFormat.contains("x-srt") || subPath.endsWith(".srt")
+                    ? MimeTypes.APPLICATION_SUBRIP
+                    : declaredFormat.contains("vtt") || declaredFormat.contains("webvtt") || subPath.endsWith(".vtt")
+                        ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
+            String subLang = pageSubLanguages.optString(s,"");
             MediaItem.SubtitleConfiguration.Builder subConfig = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
                 .setMimeType(subMime)
                 .setLabel(pageLabel.isEmpty() ? App.t(R.string.player_subs_file, i + 1, fileName(s)) : pageLabel);
+            if (!subLang.isEmpty()) subConfig.setLanguage(subLang);
             if (getIntent().getBooleanExtra("addon_stream", false)) subConfig.setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
             subs.add(subConfig.build());
         }
