@@ -58,8 +58,10 @@ public final class NuvioActivity extends Activity {
             list.addView(text(r.name+" · "+r.providerCount+" scraper\n"+r.manifestUrl,11,MUTED,false));
         list.addView(text("DAFTAR SCRAPER",14,ACCENT,true));
         renderProviders("");
-        list.addView(text("CATATAN KOMPATIBILITAS",14,ACCENT,true));
-        list.addView(text("Build ini sudah dapat membaca manifest repository, menyimpan daftar scraper, dan mengelola status aktif secara terpisah. Eksekusi file JavaScript Nuvio (QuickJS + API bridge seperti fetch, storage, crypto dan parser) belum diaktifkan; tombol aktif belum berarti scraper sudah dapat mencari atau memutar video. Player StreamHub tetap menjadi target pemutaran setelah runtime adapter selesai.",12,MUTED,false));
+        list.addView(text("CARA MENGGUNAKAN",14,ACCENT,true));
+        list.addView(text("Aktifkan scraper yang ingin dipakai di daftar atas. Buka detail film atau serial, lalu tekan Cari sumber Nuvio. StreamHub akan mengunduh dan menjalankan scraper JavaScript, mengumpulkan link HTTP/HTTPS yang ditemukan, lalu membuka link pilihan di StreamHub Player. Scraper yang membutuhkan API atau modul Node.js khusus mungkin belum kompatibel; hasil P2P/magnet tidak ditampilkan sebagai link langsung.",12,MUTED,false));
+        list.addView(text("KEAMANAN",14,ACCENT,true));
+        list.addView(text("Kode scraper pihak ketiga dijalankan dalam konteks JavaScript terpisah dengan akses native dibatasi pada permintaan HTTP dan pengembalian hasil. Tambahkan repository hanya dari sumber yang dipercaya.",12,MUTED,false));
     }
     private void renderProviders(String query){
         // Remove only provider rows; keep the repository controls and compatibility note.
