@@ -123,6 +123,17 @@ final class SubFetch {
         if (b.length > 1 && (b[0] & 0xff) == 0xFF && (b[1] & 0xff) == 0xFE) return StandardCharsets.UTF_16LE;
         if (b.length > 1 && (b[0] & 0xff) == 0xFE && (b[1] & 0xff) == 0xFF) return StandardCharsets.UTF_16BE;
         if (b.length > 2 && (b[0] & 0xff) == 0xEF && (b[1] & 0xff) == 0xBB && (b[2] & 0xff) == 0xBF) return StandardCharsets.UTF_8;
+        // Some ordinary (non-SDH) subtitle releases are UTF-16 without a BOM. UTF-8 accepts
+        // their NUL bytes as valid characters, so detect the byte-lane pattern before strict UTF-8.
+        if (b.length >= 8) {
+            int evenNul = 0, oddNul = 0, pairs = Math.min(b.length / 2, 4096);
+            for (int i = 0; i < pairs; i++) {
+                if (b[i * 2] == 0) evenNul++;
+                if (b[i * 2 + 1] == 0) oddNul++;
+            }
+            if (oddNul > pairs / 5 && oddNul > evenNul * 3) return StandardCharsets.UTF_16LE;
+            if (evenNul > pairs / 5 && evenNul > oddNul * 3) return StandardCharsets.UTF_16BE;
+        }
         try {
             StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(b));
             return StandardCharsets.UTF_8;
