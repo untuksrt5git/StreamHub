@@ -228,6 +228,7 @@ public class TitleActivity extends Home {
         nuvioResults = new LinearLayout(this);
         nuvioResults.setOrientation(LinearLayout.VERTICAL);
         col.addView(nuvioResults);
+        renderNuvioResults();
 
         if (!nuvioOnly) {
             // The sites that carry this kind of title: tap one and its own search box is filled in with the title
@@ -271,19 +272,27 @@ public class TitleActivity extends Home {
             if (useEpisode == 0) useEpisode = 1;
         }
         final int seasonArg = useSeason, episodeArg = useEpisode;
+        boolean sameSearch = id.equals(nuvioSearchId)
+                && seasonArg == nuvioSearchSeason && episodeArg == nuvioSearchEpisode;
+        if (sameSearch && !nuvioFound.isEmpty()) {
+            if (nuvioNextOffset < nuvioTotalProviders) runNuvioBatch(nuvioNextOffset);
+            else toast("Semua scraper untuk judul/episode ini sudah diperiksa. Hasil lama tetap tersedia.");
+            return;
+        }
         nuvioFound.clear();
         nuvioNextOffset = 0;
         nuvioTotalProviders = 0;
         nuvioSearchId = id;
         nuvioSearchSeason = seasonArg;
         nuvioSearchEpisode = episodeArg;
+        renderNuvioResults();
         runNuvioBatch(0);
     }
 
     private void runNuvioBatch(int offset) {
         if (nuvioBusy || nuvioResults == null || nuvioStatus == null) return;
         nuvioBusy = true;
-        nuvioStatus.setText("Menjalankan kelompok scraper " + (offset / 8 + 1) + "…");
+        nuvioStatus.setText("Menjalankan kelompok scraper " + (offset / 12 + 1) + "…");
         nuvioStatus.setTextColor(ACCENT);
         if (nuvioContinue != null) { nuvioResults.removeView(nuvioContinue); nuvioContinue = null; }
         NuvioRuntime.search(this, col, nuvioSearchId, t.series() ? "tv" : "movie",
@@ -291,7 +300,7 @@ public class TitleActivity extends Home {
             nuvioBusy = false;
             if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
             for (JSONObject item : items) {
-                String url = item.optString("url", "");
+                String url = item.optString("url", "").trim();
                 boolean duplicate = false;
                 for (JSONObject old : nuvioFound) if (url.equals(old.optString("url", ""))) { duplicate = true; break; }
                 if (!duplicate) nuvioFound.add(item);
@@ -300,57 +309,87 @@ public class TitleActivity extends Home {
             nuvioTotalProviders = totalProviders;
             nuvioStatus.setText(summary);
             nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
-            nuvioResults.removeAllViews();
-            if (nuvioFound.isEmpty()) {
-                nuvioResults.addView(text("Belum ada link langsung yang dapat diputar. StreamHub akan melanjutkan kelompok berikutnya jika masih tersedia.", 12, MUTED, false));
-                if (nextOffset < totalProviders) {
-                    runNuvioBatch(nextOffset);
-                    return;
-                }
+            renderNuvioResults();
+            if (nuvioFound.isEmpty() && nextOffset < totalProviders) {
+                runNuvioBatch(nextOffset);
+            } else if (nuvioFound.isEmpty()) {
                 nuvioResults.addView(text("Semua scraper aktif sudah dicoba. Periksa repository, koneksi, atau kompatibilitas scraper.", 12, MUTED, false));
-                return;
-            }
-            for (JSONObject item : nuvioFound) {
-                String name = item.optString("name", "Nuvio");
-                String title = item.optString("title", name);
-                String quality = item.optString("quality", "");
-                String provider = item.optString("_nuvioProvider", name);
-                String url = item.optString("url", "");
-                String label = provider + " · " + title + (quality.isEmpty() ? "" : " · " + quality);
-                TextView row = text("▶  " + label, 13, TEXT, true);
-                row.setBackground(rounded(CARD, dp(12)));
-                row.setFocusable(true);
-                row.setPadding(dp(14), dp(13), dp(14), dp(13));
-                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
-                rp.bottomMargin = dp(6);
-                row.setLayoutParams(rp);
-                row.setOnClickListener(v -> {
-                    try {
-                        Map<String,String> headers = new HashMap<>();
-                        JSONObject h = item.optJSONObject("headers");
-                        if (h != null) {
-                            java.util.Iterator<String> keys = h.keys();
-                            while (keys.hasNext()) { String k = keys.next(); headers.put(k, h.optString(k, "")); }
-                        }
-                        boolean dash = url.toLowerCase(java.util.Locale.ROOT).contains(".mpd");
-                        startActivity(PlayerActivity.open(this, url, dash, headers, new ArrayList<String>(), t.name + " · " + title));
-                    } catch (Exception e) { toast("Link Nuvio tidak dapat dibuka: " + e.getMessage()); }
-                });
-                nuvioResults.addView(row);
-            }
-            if (nextOffset < totalProviders) {
-                TextView more = text("↓  LANJUTKAN " + (totalProviders - nextOffset) + " SCRAPER BERIKUTNYA", 13, TEXT, true);
-                more.setGravity(Gravity.CENTER);
-                more.setBackground(rounded(0xFF18553B, dp(12)));
-                more.setFocusable(true);
-                more.setPadding(dp(14), dp(14), dp(14), dp(14));
-                LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, -2);
-                mp.topMargin = dp(8);
-                nuvioResults.addView(more, mp);
-                nuvioContinue = more;
-                more.setOnClickListener(v -> runNuvioBatch(nuvioNextOffset));
             }
         });
+    }
+
+    /** Rebuilds visible rows from the in-memory result cache, including after returning from PlayerActivity. */
+    private void renderNuvioResults() {
+        if (nuvioResults == null) return;
+        nuvioResults.removeAllViews();
+        for (JSONObject item : nuvioFound) {
+            String name = item.optString("name", "Nuvio");
+            String title = item.optString("title", name);
+            String quality = item.optString("quality", "");
+            String provider = item.optString("_nuvioProvider", name);
+            String url = item.optString("url", "").trim();
+            String label = provider + " · " + title + (quality.isEmpty() ? "" : " · " + quality);
+            TextView row = text("▶  " + label, 13, TEXT, true);
+            row.setBackground(rounded(CARD, dp(12)));
+            row.setFocusable(true);
+            row.setPadding(dp(14), dp(13), dp(14), dp(13));
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+            rp.bottomMargin = dp(6);
+            row.setLayoutParams(rp);
+            row.setOnClickListener(v -> {
+                try {
+                    Map<String,String> headers = new HashMap<>();
+                    JSONObject hints = item.optJSONObject("behaviorHints");
+                    JSONObject proxyHeaders = hints == null ? null : hints.optJSONObject("proxyHeaders");
+                    JSONObject requestHeaders = proxyHeaders == null ? null : proxyHeaders.optJSONObject("request");
+                    copyHeaders(headers, item.optJSONObject("headers"));
+                    copyHeaders(headers, requestHeaders);
+                    String mime = nuvioMime(item, url);
+                    startActivity(PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title));
+                } catch (Exception e) { toast("Link Nuvio tidak dapat dibuka: " + e.getMessage()); }
+            });
+            nuvioResults.addView(row);
+        }
+        if (nuvioFound.isEmpty() && !nuvioBusy) {
+            nuvioResults.addView(text("Belum ada link langsung yang dapat diputar.", 12, MUTED, false));
+        }
+        if (nuvioNextOffset < nuvioTotalProviders) {
+            TextView more = text("↓  LANJUTKAN " + (nuvioTotalProviders - nuvioNextOffset) + " SCRAPER BERIKUTNYA", 13, TEXT, true);
+            more.setGravity(Gravity.CENTER);
+            more.setBackground(rounded(0xFF18553B, dp(12)));
+            more.setFocusable(true);
+            more.setPadding(dp(14), dp(14), dp(14), dp(14));
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, -2);
+            mp.topMargin = dp(8);
+            nuvioResults.addView(more, mp);
+            nuvioContinue = more;
+            more.setOnClickListener(v -> runNuvioBatch(nuvioNextOffset));
+        }
+    }
+
+    private void copyHeaders(Map<String,String> target, JSONObject source) {
+        if (source == null) return;
+        java.util.Iterator<String> keys = source.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            target.put(key, source.optString(key, ""));
+        }
+    }
+
+    private String nuvioMime(JSONObject item, String url) {
+        String declared = item.optString("mimeType", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (declared.isEmpty()) declared = item.optString("type", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (declared.contains("/")) return declared;
+        if (declared.equals("hls") || declared.equals("m3u8")) return androidx.media3.common.MimeTypes.APPLICATION_M3U8;
+        if (declared.equals("dash") || declared.equals("mpd")) return androidx.media3.common.MimeTypes.APPLICATION_MPD;
+        if (declared.equals("mp4")) return androidx.media3.common.MimeTypes.VIDEO_MP4;
+        if (declared.equals("webm") || declared.equals("mkv")) return androidx.media3.common.MimeTypes.VIDEO_WEBM;
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains(".m3u8")) return androidx.media3.common.MimeTypes.APPLICATION_M3U8;
+        if (lower.contains(".mpd")) return androidx.media3.common.MimeTypes.APPLICATION_MPD;
+        if (lower.contains(".mp4")) return androidx.media3.common.MimeTypes.VIDEO_MP4;
+        if (lower.contains(".webm") || lower.contains(".mkv")) return androidx.media3.common.MimeTypes.VIDEO_WEBM;
+        return "";
     }
 
     void episodes() {
