@@ -105,41 +105,116 @@ public final class AddonActivity extends Activity {
     }
     void loading(String s){list.removeAllViews();header("STREMIO");list.addView(text(s,14,MUTED,false));}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    void sectionTitle(String title){
+        TextView t=text(title,15,ACCENT,true);
+        t.setBackgroundColor(0xFF0D1A2A);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);
+        p.topMargin=dp(12);p.bottomMargin=dp(5);list.addView(t,p);
+    }
+    boolean hasResource(JSONObject manifest,String wanted){
+        JSONArray resources=manifest.optJSONArray("resources");
+        if(resources==null)return false;
+        for(int i=0;i<resources.length();i++){
+            Object item=resources.opt(i);
+            if(item instanceof String && wanted.equalsIgnoreCase((String)item))return true;
+            if(item instanceof JSONObject && wanted.equalsIgnoreCase(((JSONObject)item).optString("name","")))return true;
+        }
+        return false;
+    }
+    boolean supportsChannel(JSONObject manifest){
+        JSONArray types=manifest.optJSONArray("types");
+        if(types!=null)for(int i=0;i<types.length();i++)if("channel".equalsIgnoreCase(types.optString(i)))return true;
+        JSONArray catalogs=manifest.optJSONArray("catalogs");
+        if(catalogs!=null)for(int i=0;i<catalogs.length();i++){
+            JSONObject c=catalogs.optJSONObject(i);if(c==null)continue;
+            String v=(c.optString("type","")+" "+c.optString("id","")+" "+c.optString("name","")).toLowerCase(java.util.Locale.ROOT);
+            if(v.contains("channel")||v.contains("live")||v.contains("iptv"))return true;
+        }
+        return false;
+    }
+    boolean torrentAddon(Addons.Entry e){
+        String v=(e.name+" "+e.description+" "+e.url).toLowerCase(java.util.Locale.ROOT);
+        return v.contains("torrent")||v.contains("debrid")||v.contains("p2p")||v.contains("peerflix")||v.contains("comet");
+    }
     void load(){
-        loading("Memuat katalog add-on...");
+        loading("Memuat Add-on Center...");
         App.io.execute(()->{
-            List<Addons.Entry> entries=Addons.list(this); List<Object[]> sections=new ArrayList<>();
-            for(Addons.Entry e:entries) if(e.enabled) try {
-                JSONObject m=Addons.manifest(e.url); JSONArray cats=m.optJSONArray("catalogs");
-                if(cats==null)continue;
-                for(int i=0;i<cats.length();i++){JSONObject c=cats.optJSONObject(i);if(c!=null)sections.add(new Object[]{e,c});}
+            List<Addons.Entry> entries=Addons.list(this);
+            java.util.Map<String,JSONObject> manifests=new java.util.LinkedHashMap<>();
+            java.util.Map<String,JSONArray> catalogsByAddon=new java.util.LinkedHashMap<>();
+            for(Addons.Entry e:entries)if(e.enabled)try{
+                JSONObject m=Addons.manifest(e.url);manifests.put(e.url,m);
+                JSONArray cats=m.optJSONArray("catalogs");if(cats!=null)catalogsByAddon.put(e.url,cats);
             }catch(Exception ignored){}
             runOnUiThread(()->{
-                if(isFinishing())return; list.removeAllViews();header("STREMIO ADD-ONS");
+                if(isFinishing())return;
+                list.removeAllViews();header("ADD-ON CENTER");
+                list.addView(text("Semua sumber Stremio/Nuvio dikelola dalam satu tab. Aktifkan hanya kategori/provider yang ingin digunakan.",12,MUTED,false));
                 list.addView(query,new LinearLayout.LayoutParams(-1,-2));
-                action("CARI",()->searchAll(query.getText().toString().trim()));
-                action("+ TAMBAH ADD-ON",()->{
+                action("CARI FILM / SERIAL",()->searchAll(query.getText().toString().trim()));
+                action("+ TAMBAH ADD-ON MANIFEST",()->{
                     EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(TEXT);
                     input.setHint("https://server/manifest.json");
-                    new AlertDialog.Builder(this).setTitle("Tambah Stremio Add-on").setView(input).setNegativeButton("Batal",null)
-                        .setPositiveButton("Tambah",(d,w)->{String u=input.getText().toString().trim();if(u.isEmpty())return;
+                    new AlertDialog.Builder(this).setTitle("Tambah Add-on").setView(input)
+                        .setNegativeButton("Batal",null).setPositiveButton("Tambah",(d,w)->{
+                            String u=input.getText().toString().trim();if(u.isEmpty())return;
                             loading("Memeriksa manifest...");
-                            App.io.execute(()->{String err=Addons.add(this,u);runOnUiThread(()->{if(err!=null)toast(err);load();});});}).show();
+                            App.io.execute(()->{String err=Addons.add(this,u);runOnUiThread(()->{
+                                if(isFinishing())return;if(err!=null)toast(err);else toast("Add-on berhasil ditambahkan");load();
+                            });});
+                        }).show();
                 });
-                if(sections.isEmpty())list.addView(text("Belum ada katalog aktif. Tambahkan manifest Stremio yang menyediakan katalog.",14,MUTED,false));
-                for(Object[] sec:sections){Addons.Entry e=(Addons.Entry)sec[0];JSONObject c=(JSONObject)sec[1];
-                    String type=c.optString("type","movie"), id=c.optString("id","");
-                    String title=e.name+" · "+c.optString("name",id);
-                    action(title,()->loadCatalog(e,type,id,""));
+
+                sectionTitle("FILM & SERIAL");
+                int catalogCount=0;
+                for(Addons.Entry e:entries)if(e.enabled){
+                    JSONObject m=manifests.get(e.url);JSONArray cats=catalogsByAddon.get(e.url);
+                    if(cats==null)continue;
+                    for(int i=0;i<cats.length();i++){
+                        JSONObject c=cats.optJSONObject(i);if(c==null)continue;
+                        String type=c.optString("type","movie"),id=c.optString("id","");
+                        if("channel".equalsIgnoreCase(type))continue;
+                        catalogCount++;
+                        action(e.name+" · "+c.optString("name",id),()->loadCatalog(e,type,id,""));
+                    }
                 }
+                if(catalogCount==0)list.addView(text("Belum ada katalog aktif. Tambahkan Cinemeta atau add-on katalog lain.",12,MUTED,false));
+
+                sectionTitle("STREAMING LANGSUNG (HTTP / HLS / DASH)");
+                int streamCount=0;
+                for(Addons.Entry e:entries)if(e.enabled){
+                    JSONObject m=manifests.get(e.url);if(m==null||!hasResource(m,"stream")||torrentAddon(e)||supportsChannel(m))continue;
+                    streamCount++;action("▶ "+e.name+" · Provider stream",()->toast("Provider ini akan dipanggil otomatis saat membuka judul yang kompatibel."));
+                }
+                if(streamCount==0)list.addView(text("Belum ada provider stream langsung aktif.",12,MUTED,false));
+
+                sectionTitle("SUBTITLE");
+                int subtitleCount=0;
+                for(Addons.Entry e:entries)if(e.enabled){
+                    JSONObject m=manifests.get(e.url);if(m==null||!hasResource(m,"subtitles"))continue;
+                    subtitleCount++;action("CC  "+e.name+" · Provider subtitle",()->toast("Subtitle provider dipanggil otomatis saat sumber video ditemukan."));
+                }
+                if(subtitleCount==0)list.addView(text("Belum ada provider subtitle aktif. Add-on subtitle yang kompatibel akan muncul di sini.",12,MUTED,false));
+
+                sectionTitle("TORRENT & DEBRID (OPSIONAL)");
+                int torrentCount=0;
+                for(Addons.Entry e:entries)if(e.enabled&&torrentAddon(e)){
+                    torrentCount++;action("P2P  "+e.name+" · Opsional",()->toast("Torrent/P2P tetap opsional; URL HTTP langsung selalu diprioritaskan."));
+                }
+                if(torrentCount==0)list.addView(text("Tidak ada provider torrent/debrid aktif. Kategori ini tidak wajib untuk streaming langsung.",12,MUTED,false));
+
+                sectionTitle("LIVE TV & IPTV");
+                int liveCount=0;
+                for(Addons.Entry e:entries)if(e.enabled){
+                    JSONObject m=manifests.get(e.url);if(m==null||!supportsChannel(m))continue;
+                    liveCount++;action("TV  "+e.name+" · Live TV/IPTV",()->toast("Provider channel terdeteksi. Dukungan pemutaran bergantung format stream yang dikembalikan."));
+                }
+                if(liveCount==0)list.addView(text("Belum ada add-on Live TV/IPTV aktif.",12,MUTED,false));
+
+                sectionTitle("KELOLA ADD-ON");
                 for(Addons.Entry e:entries){
-                    TextView toggle=text((e.enabled?"● AKTIF · ":"○ NONAKTIF · ")+e.name+" (ketuk untuk "+(e.enabled?"menonaktifkan":"mengaktifkan")+")",12,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
-                    toggle.setFocusable(true);
-                    toggle.setOnClickListener(v->{
-                        Addons.setEnabled(this,e.url,!e.enabled);
-                        toast(e.name+(e.enabled?" dinonaktifkan":" diaktifkan"));
-                        load();
-                    });
+                    TextView toggle=text((e.enabled?"● AKTIF · ":"○ NONAKTIF · ")+e.name+" — ketuk untuk "+(e.enabled?"menonaktifkan":"mengaktifkan"),12,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
+                    toggle.setFocusable(true);toggle.setOnClickListener(v->{Addons.setEnabled(this,e.url,!e.enabled);toast(e.name+(e.enabled?" dinonaktifkan":" diaktifkan"));load();});
                     list.addView(toggle);
                     TextView remove=text("Hapus "+e.name,12,0xFFFF9A9A,false);
                     remove.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Hapus add-on "+e.name+"?")
