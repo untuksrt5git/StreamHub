@@ -116,11 +116,11 @@ final class NuvioRuntime {
         String wrapper = "(function(){try{" +
             "var __module={exports:{}};var __exports=__module.exports;" +
             "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;" +
-            "if(n==='crypto-js')throw new Error('crypto-js belum tersedia di runtime StreamHub');throw new Error('Module '+n+' tidak tersedia di StreamHub');};" +
+            "if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}',''));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}" +
+            "throw new Error('Module '+n+' tidak tersedia di StreamHub');};" +
             "var __code=" + JSONObject.quote(code) + ";" +
-            "(new Function('module','exports','require',__code))(__module,__exports,__require);" +
-            "var __fn=__module.exports&&__module.exports.getStreams;" +
-            "if(typeof __fn!=='function'&&typeof window.getStreams==='function')__fn=window.getStreams;" +
+            "var __globalFn=(new Function('module','exports','require',__code+';return typeof getStreams===\\'function\\'?getStreams:null;'))(__module,__exports,__require);" +
+            "var __fn=__module.exports&&__module.exports.getStreams||__globalFn;" +
             "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
             "Promise.resolve(__fn(" + JSONObject.quote(tmdbId == null ? "" : tmdbId) + "," +
             JSONObject.quote(mediaType) + "," + season + "," + episode + ")).then(function(v){StreamHubNative.complete(" +
