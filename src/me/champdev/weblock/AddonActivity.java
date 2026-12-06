@@ -253,11 +253,12 @@ public final class AddonActivity extends Activity {
             }
             JSONArray types=selectedResource==null?null:selectedResource.optJSONArray("types");
             if(types==null)types=manifest.optJSONArray("types");
+            String singleType=selectedResource==null?"":selectedResource.optString("type","");
             if(types!=null&&types.length()>0){
                 boolean match=false;
                 for(int i=0;i<types.length();i++)if(type.equalsIgnoreCase(types.optString(i))){match=true;break;}
                 if(!match)return false;
-            }
+            }else if(!singleType.isEmpty()&&!type.equalsIgnoreCase(singleType))return false;
             JSONArray prefixes=selectedResource==null?null:selectedResource.optJSONArray("idPrefixes");
             if(prefixes==null)prefixes=manifest.optJSONArray("idPrefixes");
             if(prefixes!=null&&prefixes.length()>0){
@@ -278,13 +279,17 @@ public final class AddonActivity extends Activity {
             List<JSONObject> results=new ArrayList<>();
             List<JSONObject> subtitleResults=new ArrayList<>();
             List<String> failures=new ArrayList<>();
+            List<String> skippedProviders=new ArrayList<>();
             List<String> subtitleFailures=new ArrayList<>();
             java.util.HashSet<String> subtitleSeen=new java.util.HashSet<>();
             int checked=0, subtitleProvidersChecked=0;
             for(Addons.Entry provider:Addons.list(this)){
                 if(!provider.enabled)continue;
                 try{
-                    if(!addonSupportsStream(provider,type,id))continue;
+                    if(!addonSupportsStream(provider,type,id)){
+                        skippedProviders.add(provider.name+" tidak menyatakan dukungan stream untuk "+type+"/"+id);
+                        continue;
+                    }
                     checked++;
                     JSONArray response=Addons.streams(provider,type,id);
                     for(int i=0;i<response.length();i++){
@@ -402,6 +407,10 @@ public final class AddonActivity extends Activity {
                         action("▶ TORRENT P2P · "+label,()->playTorrent(torrentHash,torrentIndex,torrentTitle,torrentSources));
                     }else if(!ext.isEmpty()){final String target=ext;action("BUKA TAUTAN · "+label,()->openExternal(target));}
                     else if(!yt.isEmpty()){final String target="https://www.youtube.com/watch?v="+yt;action("YOUTUBE · "+label,()->openExternal(target));}
+                }
+                if(!skippedProviders.isEmpty()){
+                    list.addView(text("PROVIDER YANG TIDAK COCOK DENGAN ID JUDUL",13,MUTED,true));
+                    for(String skipped:skippedProviders)list.addView(text(skipped,11,MUTED,false));
                 }
                 if(!failures.isEmpty()){
                     list.addView(text("PROVIDER STREAM YANG GAGAL DIAKSES",13,0xFFFFC078,true));
