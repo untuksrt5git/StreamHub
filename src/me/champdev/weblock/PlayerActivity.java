@@ -1415,15 +1415,47 @@ public class PlayerActivity extends Activity {
                         Log.w(TAG, "FAILED " + c + " " + ((androidx.media3.datasource.HttpDataSource.HttpDataSourceException) c).dataSpec.uri);
                     } else if (c instanceof androidx.media3.common.ParserException) Log.w(TAG, "FAILED parse " + c.getMessage() + " stream " + getIntent().getStringExtra("url"));
                 }
-                // a channel that fails once stays listed (a stream can be down for a while, or fail on this device only); only the background check hides one
-                String detail = e.getErrorCodeName();
+                // Keep the failure code visible and selectable. A short Toast was disappearing or
+                // getting clipped before users could read the Media3 error on streaming pages.
+                String code = e.getErrorCodeName();
+                StringBuilder detail = new StringBuilder(code == null ? "PLAYBACK_ERROR" : code);
                 Throwable root = e;
                 while (root.getCause() != null) root = root.getCause();
-                if (root.getMessage() != null && !root.getMessage().trim().isEmpty()) detail += " · " + root.getMessage();
-                Toast.makeText(PlayerActivity.this, App.t(getIntent().hasExtra("mime") ? R.string.player_channel_offline : R.string.player_cant_play, detail),
-                    Toast.LENGTH_LONG).show();
-                setResult(RESULT_CANCELED);
-                finish();
+                String message = root.getMessage();
+                if (message != null && !message.trim().isEmpty()) detail.append("\\n\\n").append(message.trim());
+                for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
+                    if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                        androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
+                            (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
+                        detail.append("\\n\\nHTTP status: ").append(http.responseCode);
+                        if (http.dataSpec != null && http.dataSpec.uri != null)
+                            detail.append("\\nHost: ").append(http.dataSpec.uri.getHost());
+                        break;
+                    }
+                }
+                TextView errorText = new TextView(PlayerActivity.this);
+                errorText.setText(detail.toString());
+                errorText.setTextIsSelectable(true);
+                errorText.setTextSize(16);
+                errorText.setPadding(32, 24, 32, 24);
+                new AlertDialog.Builder(PlayerActivity.this)
+                    .setTitle("StreamHub tidak bisa memutar")
+                    .setView(errorText)
+                    .setPositiveButton("Tutup", (dialog, which) -> {
+                        setResult(RESULT_CANCELED);
+                        finish();
+                    })
+                    .setNeutralButton("Salin kode", (dialog, which) -> {
+                        android.content.ClipboardManager clipboard =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (clipboard != null) clipboard.setPrimaryClip(
+                            android.content.ClipData.newPlainText("StreamHub playback error", detail.toString()));
+                        Toast.makeText(PlayerActivity.this, "Kode error disalin", Toast.LENGTH_SHORT).show();
+                        setResult(RESULT_CANCELED);
+                        finish();
+                    })
+                    .setCancelable(false)
+                    .show();
             }
         });
         setDebug(App.prefs.getBoolean("playerDebug", false));   // the overlay stays on or off across videos
