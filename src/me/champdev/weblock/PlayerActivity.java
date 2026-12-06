@@ -52,6 +52,7 @@ import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
+import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -2504,7 +2505,7 @@ public class PlayerActivity extends Activity {
         App.io.execute(() -> {
             List<MediaItem.SubtitleConfiguration> local = new ArrayList<>();
             List<String> failed = new ArrayList<>();
-                for (int i = 0; i < urls.size(); i++) {
+            for (int i = 0; i < urls.size(); i++) {
                 String address = urls.get(i);
                 String lang = languageMap.optString(address, "und");
                 String label = labelMap.optString(address, Subs.language(lang));
