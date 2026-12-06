@@ -175,9 +175,11 @@ public final class TorrentEngine {
             if (line == null) return;
             boolean head = line.startsWith("HEAD ");
             long start=0, end=-1;
+            boolean rangeRequested=false;
             String h;
             while ((h=reader.readLine()) != null && !h.isEmpty()) {
                 if (h.toLowerCase(Locale.ROOT).startsWith("range:")) {
+                    rangeRequested=true;
                     String v=h.substring(h.indexOf(':')+1).trim();
                     if (v.startsWith("bytes=")) {
                         String[] p=v.substring(6).split("-",2);
@@ -194,14 +196,19 @@ public final class TorrentEngine {
             if (end<start || end>=size) end=size-1;
             long length=end-start+1;
             OutputStream out=s.getOutputStream();
-            String status=(start>0 || end<size-1)?"206 Partial Content":"200 OK";
-            String headers="HTTP/1.1 "+status+"\r\nAccept-Ranges: bytes\r\nContent-Type: video/mp4\r\nContent-Length: "+length+"\r\n";
-            if(status.startsWith("206")) headers+="Content-Range: bytes "+start+"-"+end+"/"+size+"\r\n";
+            String status=rangeRequested?"206 Partial Content":"200 OK";
+            String mime=contentType(fs.fileName(index));
+            String headers="HTTP/1.1 "+status+"\r\nAccept-Ranges: bytes\r\nContent-Type: "+mime+"\r\nContent-Length: "+length+"\r\n";
+            if(rangeRequested) headers+="Content-Range: bytes "+start+"-"+end+"/"+size+"\r\n";
             headers+="Connection: close\r\n\r\n";
             out.write(headers.getBytes("ISO-8859-1")); out.flush();
             if(head) return;
             String path=fs.filePath(index,dir.getAbsolutePath());
-            RandomAccessFile file=new RandomAccessFile(path,"r");
+            File dataFile=new File(path);
+            long fileDeadline=System.currentTimeMillis()+15000L;
+            while(!dataFile.exists() && System.currentTimeMillis()<fileDeadline && !s.isClosed()) Thread.sleep(100L);
+            if(!dataFile.exists()) throw new FileNotFoundException("File torrent belum dibuat oleh libtorrent: "+dataFile.getName());
+            RandomAccessFile file=new RandomAccessFile(dataFile,"r");
             long torrentOffset=fs.fileOffset(index);
             int pieceLength=fs.pieceLength();
             byte[] buffer=new byte[64*1024];
@@ -224,6 +231,17 @@ public final class TorrentEngine {
             }
             file.close();
         } catch (Exception e) { android.util.Log.w("StreamHubTorrent","HTTP stream ended: "+e.getMessage()); }
+    }
+
+    private static String contentType(String name) {
+        String n=name==null?"":name.toLowerCase(Locale.ROOT);
+        if(n.endsWith(".mkv")) return "video/x-matroska";
+        if(n.endsWith(".webm")) return "video/webm";
+        if(n.endsWith(".avi")) return "video/x-msvideo";
+        if(n.endsWith(".mov")) return "video/quicktime";
+        if(n.endsWith(".m4v")) return "video/x-m4v";
+        if(n.endsWith(".mp4")) return "video/mp4";
+        return "application/octet-stream";
     }
 
     private static void writeError(Socket s,int code,String message) throws IOException {
