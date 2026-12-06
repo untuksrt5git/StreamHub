@@ -36,7 +36,7 @@ public final class NuvioResolverActivity extends Activity {
     private WebView web;
     private TextView status;
     private boolean handedOff;
-    private String title = "LuluStream";
+    private String title = "StreamHub";
     private String initialUrl = "";
     private String initialMime = "";
     private final Map<String,String> initialHeaders = new HashMap<>();
@@ -58,7 +58,7 @@ public final class NuvioResolverActivity extends Activity {
         initialMime = getIntent().getStringExtra("mime");
         title = getIntent().getStringExtra("title");
         if (initialUrl == null || !initialUrl.matches("(?i)^https?://.+")) { finish(); return; }
-        if (title == null) title = "LuluStream";
+        if (title == null) title = "StreamHub";
         try {
             JSONObject h = new JSONObject(getIntent().getStringExtra("headers"));
             Iterator<String> keys = h.keys();
@@ -84,7 +84,7 @@ public final class NuvioResolverActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
         status = new TextView(this);
-        status.setText("LuluStream: memuat halaman dan mencari video…  •  Ketuk halaman jika perlu menekan Play");
+        status.setText("StreamHub: memuat halaman dan mencari video…  •  Ketuk halaman jika perlu menekan Play");
         status.setTextColor(Color.WHITE);
         status.setTextSize(12);
         status.setGravity(Gravity.CENTER_VERTICAL);
