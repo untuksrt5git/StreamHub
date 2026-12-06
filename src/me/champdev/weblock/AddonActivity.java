@@ -34,7 +34,7 @@ public final class AddonActivity extends Activity {
     ScrollView scroll;
     EditText query;
     boolean busy;
-    String activeAddonTab="FILM";
+    String activeAddonTab="FILM";\n    String selectedCatalogAddonUrl="";
     TextView scrollTopButton;
     // Keep detached view trees so Back restores the exact previous screen without refetching.
     final ArrayList<ArrayList<View>> pageStack = new ArrayList<>();
@@ -201,37 +201,83 @@ public final class AddonActivity extends Activity {
             });
         }
         if("FILM".equals(selectedTab)){
-            sectionTitle("KATALOG FILM & SERIAL");
-            // Each manifest catalog gets its own tab (e.g. Cinemeta Popular, Latest, Top).
-            List<Object[]> catalogTabs=new ArrayList<>();
+            sectionTitle("KATALOG PER ADD-ON");
+            // Outer tabs are add-on names (Cinemeta, Nuvo, YouTube, etc.).
+            List<Addons.Entry> catalogAddons=new ArrayList<>();
             for(Addons.Entry e:entries)if(e.enabled){
-                JSONArray cats=catalogsByAddon.get(e.url);if(cats==null)continue;
-                for(int i=0;i<cats.length();i++){
-                    JSONObject c=cats.optJSONObject(i);if(c==null)continue;
+                JSONArray cats=catalogsByAddon.get(e.url);
+                boolean hasMovieCatalog=false;
+                if(cats!=null)for(int i=0;i<cats.length();i++){
+                    JSONObject c=cats.optJSONObject(i);
+                    if(c==null)continue;
+                    String id=c.optString("id","").trim();
+                    String type=c.optString("type","movie");
+                    if(!id.isEmpty()&&!"channel".equalsIgnoreCase(type)){hasMovieCatalog=true;break;}
+                }
+                if(hasMovieCatalog)catalogAddons.add(e);
+            }
+            if(catalogAddons.isEmpty()){
+                list.addView(text("Belum ada add-on yang menyediakan katalog film/serial aktif.",12,MUTED,false));
+            }else{
+                if(selectedCatalogAddonUrl==null||selectedCatalogAddonUrl.isEmpty()){
+                    selectedCatalogAddonUrl=catalogAddons.get(0).url;
+                }
+                boolean selectedExists=false;
+                for(Addons.Entry e:catalogAddons)if(e.url.equals(selectedCatalogAddonUrl))selectedExists=true;
+                if(!selectedExists)selectedCatalogAddonUrl=catalogAddons.get(0).url;
+
+                list.addView(text("Pilih add-on. Katalog dari add-on lain tidak akan dicampur.",11,MUTED,false));
+                HorizontalScrollView addonScroll=new HorizontalScrollView(this);
+                addonScroll.setHorizontalScrollBarEnabled(false);
+                LinearLayout addonTabs=new LinearLayout(this);addonTabs.setOrientation(LinearLayout.HORIZONTAL);
+                addonScroll.addView(addonTabs);list.addView(addonScroll);
+                for(Addons.Entry addon:catalogAddons){
+                    final String addonUrl=addon.url;
+                    boolean chosen=addonUrl.equals(selectedCatalogAddonUrl);
+                    TextView chip=text(addon.name,13,chosen?Color.WHITE:MUTED,true);
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setBackgroundColor(chosen?0xFF17618C:0xFF142338);
+                    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.rightMargin=dp(6);
+                    addonTabs.addView(chip,p);
+                    chip.setFocusable(true);
+                    chip.setOnClickListener(v->{
+                        selectedCatalogAddonUrl=addonUrl;
+                        scroll.scrollTo(0,0);
+                        renderAddonCenter(entries,manifests,catalogsByAddon,"FILM");
+                    });
+                }
+
+                Addons.Entry selectedAddon=null;
+                for(Addons.Entry e:catalogAddons)if(e.url.equals(selectedCatalogAddonUrl)){selectedAddon=e;break;}
+                JSONArray selectedCatalogs=selectedAddon==null?null:catalogsByAddon.get(selectedAddon.url);
+                sectionTitle(selectedAddon==null?"KATALOG":("KATALOG "+selectedAddon.name.toUpperCase(java.util.Locale.ROOT)));
+                List<Object[]> catalogs=new ArrayList<>();
+                if(selectedCatalogs!=null)for(int i=0;i<selectedCatalogs.length();i++){
+                    JSONObject c=selectedCatalogs.optJSONObject(i);if(c==null)continue;
                     String type=c.optString("type","movie"),id=c.optString("id","").trim();
                     if(id.isEmpty()||"channel".equalsIgnoreCase(type))continue;
-                    String catalogName=c.optString("name",id);
-                    catalogTabs.add(new Object[]{e,type,id,catalogName});
+                    String name=c.optString("name",id);
+                    catalogs.add(new Object[]{type,id,name});
                 }
-            }
-            if(catalogTabs.isEmpty()){
-                list.addView(text("Belum ada katalog film aktif. Tambahkan Cinemeta atau add-on katalog lain.",12,MUTED,false));
-            }else{
-                list.addView(text("Setiap katalog memiliki tab sendiri. Geser tab ke samping untuk melihat katalog lainnya.",11,MUTED,false));
-                HorizontalScrollView catalogScroll=new HorizontalScrollView(this);
-                catalogScroll.setHorizontalScrollBarEnabled(false);
-                LinearLayout catalogChips=new LinearLayout(this);catalogChips.setOrientation(LinearLayout.HORIZONTAL);
-                catalogScroll.addView(catalogChips);list.addView(catalogScroll);
-                for(Object[] item:catalogTabs){
-                    Addons.Entry ce=(Addons.Entry)item[0];String ct=(String)item[1],ci=(String)item[2],cn=(String)item[3];
-                    String label=ce.name+" · "+cn;
-                    TextView chip=text(label,12,Color.WHITE,true);
-                    chip.setGravity(Gravity.CENTER);chip.setBackgroundColor(0xFF174A72);
-                    LinearLayout.LayoutParams chipParams=new LinearLayout.LayoutParams(-2,-2);
-                    chipParams.rightMargin=dp(6);catalogChips.addView(chip,chipParams);
-                    chip.setFocusable(true);chip.setOnClickListener(v->loadCatalog(ce,ct,ci,""));
+                if(catalogs.isEmpty()){
+                    list.addView(text("Add-on ini belum menyediakan katalog film/serial.",12,MUTED,false));
+                }else{
+                    HorizontalScrollView catalogScroll=new HorizontalScrollView(this);
+                    catalogScroll.setHorizontalScrollBarEnabled(false);
+                    LinearLayout catalogTabs=new LinearLayout(this);catalogTabs.setOrientation(LinearLayout.HORIZONTAL);
+                    catalogScroll.addView(catalogTabs);list.addView(catalogScroll);
+                    for(Object[] item:catalogs){
+                        String type=(String)item[0],id=(String)item[1],name=(String)item[2];
+                        TextView chip=text(name,12,Color.WHITE,true);
+                        chip.setGravity(Gravity.CENTER);chip.setBackgroundColor(0xFF174A72);
+                        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.rightMargin=dp(6);
+                        catalogTabs.addView(chip,p);
+                        chip.setFocusable(true);
+                        Addons.Entry owner=selectedAddon;
+                        chip.setOnClickListener(v->loadCatalog(owner,type,id,""));
+                    }
+                    list.addView(text("Pilih kategori katalog di atas untuk memuat daftar film/serial dari "+selectedAddon.name+".",12,MUTED,false));
                 }
-                list.addView(text("Pilih tab katalog untuk membuka daftar filmnya. Contoh: Cinemeta · Popular, Cinemeta · Latest, dan katalog dari add-on lain.",12,MUTED,false));
             }
         }else if("STREAM".equals(selectedTab)){
             sectionTitle("PROVIDER STREAM LANGSUNG (HTTP / HLS / DASH)");int count=0;
