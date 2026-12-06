@@ -3,12 +3,14 @@ package me.champdev.weblock;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
+import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -19,6 +21,8 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 /** Native Stremio protocol browser: manifest -> catalog/search -> meta -> streams -> StreamHub player. */
 public final class AddonActivity extends Activity {
@@ -170,8 +174,41 @@ public final class AddonActivity extends Activity {
         for(Object[] row:found){Addons.Entry e=(Addons.Entry)row[0];String type=(String)row[1];JSONObject m=(JSONObject)row[2];
             String name=m.optString("name",m.optString("id","Tanpa judul"));
             String year=m.optString("releaseInfo","");String id=m.optString("id","");
-            action(name+(year.isEmpty()?"":" · "+year),()->openTitle(e,type,id,name,m));
+            String poster=m.optString("poster","").trim();
+            if(poster.isEmpty() && id.matches("tt[0-9]+")) poster="https://images.metahub.space/poster/medium/"+id+"/img";
+            LinearLayout card=new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(6),dp(6),dp(6),dp(6));card.setBackgroundColor(CARD);
+            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.bottomMargin=dp(7);
+            ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setBackgroundColor(0xFF26364A);
+            card.addView(image,new LinearLayout.LayoutParams(dp(76),dp(112)));
+            LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);details.setPadding(dp(12),0,dp(8),0);
+            TextView titleView=text(name,15,TEXT,true);titleView.setPadding(0,0,0,dp(4));
+            TextView info=text((year.isEmpty()?"":year+" · ")+e.name,12,MUTED,false);info.setPadding(0,0,0,0);
+            details.addView(titleView);details.addView(info);card.addView(details,new LinearLayout.LayoutParams(0,-2,1));
+            list.addView(card,cp);
+            if(!poster.isEmpty())loadAddonPoster(image,poster);
+            card.setFocusable(true);card.setOnClickListener(v->openTitle(e,type,id,name,m));
         }
+    }
+
+    /** Poster thumbnails are fetched off the UI thread; failed images leave a neutral placeholder. */
+    void loadAddonPoster(ImageView target,String address){
+        target.setTag(address);
+        App.io.execute(()->{
+            HttpURLConnection connection=null;Bitmap bitmap=null;
+            try{
+                connection=(HttpURLConnection)new URL(address).openConnection();
+                connection.setConnectTimeout(7000);connection.setReadTimeout(9000);
+                connection.setInstanceFollowRedirects(true);connection.setRequestProperty("User-Agent","StreamHub/1.0");
+                try(java.io.InputStream in=connection.getInputStream()){
+                    BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.RGB_565;
+                    bitmap=BitmapFactory.decodeStream(in,null,options);
+                }
+            }catch(Exception ignored){}finally{if(connection!=null)connection.disconnect();}
+            final Bitmap result=bitmap;
+            runOnUiThread(()->{if(!isFinishing()&&result!=null&&address.equals(target.getTag()))target.setImageBitmap(result);});
+        });
     }
     void openTitle(Addons.Entry e,String type,String id,String name,JSONObject preview){
         loading("Mengambil detail: "+name);
