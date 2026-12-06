@@ -46,8 +46,20 @@ public final class TorrentEngine {
                 if (chosen < 0 || chosen >= ti.numFiles()) throw new IOException("Torrent tidak memiliki file video yang dapat dipilih");
                 priorities[chosen] = Priority.NORMAL;
                 session.download(ti, dir, null, priorities, null, new torrent_flags_t());
+                // download() queues async_add_torrent; the handle is not guaranteed to
+                // exist on the very next line. Wait briefly for the ADD_TORRENT alert
+                // to be processed instead of treating this normal race as a failure.
+                TorrentHandle added = null;
+                long addDeadline = System.currentTimeMillis() + 15000L;
+                while (added == null && System.currentTimeMillis() < addDeadline) {
+                    added = session.find(ti.infoHashV1());
+                    if (added == null) Thread.sleep(200L);
+                }
+                if (added == null || !added.isValid()) {
+                    throw new IOException("Torrent metadata ditemukan, tetapi libtorrent belum menambahkan torrent ke session (timeout 15 detik)");
+                }
                 activeInfo = ti;
-                active = session.find(ti.infoHashV1());
+                active = added;
                 activeDir = dir;
                 activeFile = chosen;
             } else if (fileIndex >= 0 && fileIndex < activeInfo.numFiles() && fileIndex != activeFile) {
