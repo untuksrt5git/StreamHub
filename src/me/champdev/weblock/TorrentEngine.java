@@ -9,6 +9,8 @@ import org.json.JSONArray;
 import java.io.*;
 import java.net.*;
 import java.util.Locale;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * On-device BitTorrent engine and small HTTP Range bridge for the existing Media3 player.
@@ -31,11 +33,29 @@ public final class TorrentEngine {
         synchronized (LOCK) {
             ensureSession();
             if (active == null || !active.isValid() || !infoHash.equalsIgnoreCase(activeInfo.infoHashV1().toHex())) {
+                if (!session.isDhtRunning()) {
+                    try { session.startDht(); } catch (Throwable ignored) {}
+                }
                 String magnet = buildMagnet(infoHash, trackers);
+                int trackerCount = countTrackers(magnet);
                 File temp = new File(context.getCacheDir(), "torrent-metadata");
-                if (!temp.exists()) temp.mkdirs();
-                byte[] metadata = session.fetchMagnet(magnet, 90, temp);
-                if (metadata == null) throw new IOException("Metadata torrent belum ditemukan. Peer/DHT mungkin belum tersedia.");
+                if (!temp.exists() && !temp.mkdirs()) throw new IOException("Folder metadata torrent tidak dapat dibuat");
+                // First attempt uses Torrentio's trackers plus public fallbacks. If the
+                // swarm is slow to announce, give DHT another bootstrap interval and retry.
+                byte[] metadata = session.fetchMagnet(magnet, 60, temp);
+                if (metadata == null) {
+                    try { session.startDht(); } catch (Throwable ignored) {}
+                    Thread.sleep(8000L);
+                    metadata = session.fetchMagnet(magnet, 60, temp);
+                }
+                if (metadata == null) {
+                    long nodes = 0L;
+                    try { nodes = session.dhtNodes(); } catch (Throwable ignored) {}
+                    throw new IOException("Metadata torrent tidak diterima setelah 120 detik. Tracker dicoba: "
+                        + trackerCount + ", node DHT: " + nodes
+                        + (nodes == 0 ? ". DHT belum menemukan node; jaringan/UDP mungkin diblokir."
+                                      : ". DHT aktif, tetapi swarm belum mengirim metadata (peer tidak aktif atau tidak terjangkau)."));
+                }
                 TorrentInfo ti = TorrentInfo.bdecode(metadata);
                 if (ti == null || !ti.isValid()) throw new IOException("Metadata torrent tidak valid");
                 File dir = new File(context.getFilesDir(), "torrent-data");
@@ -86,14 +106,38 @@ public final class TorrentEngine {
 
     private static String buildMagnet(String hash, JSONArray trackers) {
         StringBuilder b = new StringBuilder("magnet:?xt=urn:btih:").append(hash);
+        Set<String> added = new HashSet<>();
         if (trackers != null) for (int i=0;i<trackers.length();i++) {
-            String source = trackers.optString(i, "");
+            String source = trackers.optString(i, "").trim();
             if (source.startsWith("tracker:")) source = source.substring(8);
-            if (source.startsWith("udp://") || source.startsWith("http://") || source.startsWith("https://")) {
-                try { b.append("&tr=").append(java.net.URLEncoder.encode(source, "UTF-8")); } catch (Exception ignored) {}
-            }
+            appendTracker(b, added, source);
         }
+        // Torrentio can return no usable trackers for some streams. Add several
+        // public announce endpoints so discovery does not depend on a single source.
+        String[] fallback = new String[]{
+            "udp://tracker.opentrackr.org:1337/announce",
+            "udp://open.stealth.si:80/announce",
+            "udp://tracker.torrent.eu.org:451/announce",
+            "udp://exodus.desync.com:6969/announce",
+            "udp://tracker1.bt.moack.co.kr:80/announce",
+            "https://tracker.tamersunion.org:443/announce"
+        };
+        for (String tracker : fallback) appendTracker(b, added, tracker);
         return b.toString();
+    }
+
+    private static void appendTracker(StringBuilder b, Set<String> added, String source) {
+        if (source == null || source.isEmpty()) return;
+        if (!(source.startsWith("udp://") || source.startsWith("http://") || source.startsWith("https://"))) return;
+        if (!added.add(source)) return;
+        try { b.append("&tr=").append(java.net.URLEncoder.encode(source, "UTF-8")); }
+        catch (Exception ignored) {}
+    }
+
+    private static int countTrackers(String magnet) {
+        int count = 0, pos = 0;
+        while ((pos = magnet.indexOf("&tr=", pos)) >= 0) { count++; pos += 4; }
+        return count;
     }
 
     private static int findVideo(FileStorage fs) {
