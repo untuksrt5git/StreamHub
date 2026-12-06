@@ -1,0 +1,196 @@
+package me.champdev.weblock;
+
+import android.content.Context;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Isolated repository and scraper registry for Nuvio-style local scraper manifests. */
+final class NuvioRepos {
+    static final String DEFAULT_MANIFEST = "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json";
+    private static final String PREF_REPOS = "nuvio_repositories_v1";
+    private static final String PREF_PROVIDERS = "nuvio_providers_v1";
+    private static final int MAX_BYTES = 1024 * 1024;
+
+    static final class Repository {
+        String name, manifestUrl;
+        int providerCount;
+    }
+    static final class Provider {
+        String id, name, description, version, author, filename, scriptUrl, repository;
+        boolean enabled;
+        String[] types;
+    }
+    private NuvioRepos() {}
+
+    static void ensureDefault(Context c) {
+        JSONArray repos = readArray(PREF_REPOS);
+        for (int i=0;i<repos.length();i++) {
+            JSONObject o=repos.optJSONObject(i);
+            if(o!=null && DEFAULT_MANIFEST.equals(o.optString("manifestUrl"))) return;
+        }
+        try {
+            JSONObject o=new JSONObject();
+            o.put("name","All-in-One-Nuvio");
+            o.put("manifestUrl",DEFAULT_MANIFEST);
+            repos.put(o);
+            App.prefs.edit().putString(PREF_REPOS,repos.toString()).apply();
+        } catch(Exception ignored) {}
+    }
+
+    static List<Repository> repositories() {
+        List<Repository> out=new ArrayList<>();
+        JSONArray a=readArray(PREF_REPOS);
+        for(int i=0;i<a.length();i++){
+            JSONObject o=a.optJSONObject(i); if(o==null)continue;
+            Repository r=new Repository();
+            r.name=o.optString("name","Nuvio Repository");
+            r.manifestUrl=o.optString("manifestUrl","");
+            r.providerCount=o.optInt("providerCount",0);
+            if(!r.manifestUrl.isEmpty())out.add(r);
+        }
+        return out;
+    }
+
+    static String addRepository(String address) {
+        try {
+            URL u=new URL(address);
+            if(!"https".equalsIgnoreCase(u.getProtocol()) && !"http".equalsIgnoreCase(u.getProtocol()))
+                return "URL repository harus HTTP atau HTTPS.";
+            JSONObject manifest=fetchManifest(address);
+            String name=manifest.optString("name","").trim();
+            if(name.isEmpty())return "Manifest Nuvio tidak memiliki nama repository.";
+            JSONArray repos=readArray(PREF_REPOS), next=new JSONArray();
+            boolean replaced=false;
+            for(int i=0;i<repos.length();i++){
+                JSONObject old=repos.optJSONObject(i); if(old==null)continue;
+                if(address.equalsIgnoreCase(old.optString("manifestUrl"))){
+                    JSONObject n=new JSONObject(old.toString());n.put("name",name);next.put(n);replaced=true;
+                }else next.put(old);
+            }
+            if(!replaced){JSONObject n=new JSONObject();n.put("name",name);n.put("manifestUrl",address);next.put(n);}
+            App.prefs.edit().putString(PREF_REPOS,next.toString()).commit();
+            return null;
+        }catch(Exception e){return message(e);}
+    }
+
+    static String syncAll() {
+        ensureDefault(App.app);
+        List<Repository> repos=repositories();
+        int total=0;
+        for(Repository repo:repos){
+            try{
+                JSONObject manifest=fetchManifest(repo.manifestUrl);
+                JSONArray scrapers=manifest.optJSONArray("scrapers");
+                if(scrapers==null)throw new Exception("Manifest tidak memiliki daftar scrapers.");
+                JSONArray current=readArray(PREF_PROVIDERS), next=new JSONArray();
+                for(int i=0;i<scrapers.length();i++){
+                    JSONObject raw=scrapers.optJSONObject(i);if(raw==null)continue;
+                    String id=raw.optString("id","").trim();
+                    String filename=raw.optString("filename","").trim();
+                    if(id.isEmpty()||filename.isEmpty())continue;
+                    boolean enabled=raw.optBoolean("enabled",true);
+                    for(int k=0;k<current.length();k++){
+                        JSONObject old=current.optJSONObject(k);
+                        if(old!=null && id.equals(old.optString("id")) && repo.manifestUrl.equals(old.optString("repositoryUrl"))){
+                            enabled=old.optBoolean("enabled",enabled);break;
+                        }
+                    }
+                    JSONObject item=new JSONObject(raw.toString());
+                    item.put("enabled",enabled);
+                    item.put("repositoryUrl",repo.manifestUrl);
+                    item.put("repositoryName",manifest.optString("name","Nuvio Repository"));
+                    item.put("scriptUrl",resolveScript(repo.manifestUrl,filename));
+                    next.put(item); total++;
+                }
+                // Keep providers from other repositories.
+                for(int k=0;k<current.length();k++){
+                    JSONObject old=current.optJSONObject(k);
+                    if(old==null||!repo.manifestUrl.equals(old.optString("repositoryUrl")))next.put(old);
+                }
+                App.prefs.edit().putString(PREF_PROVIDERS,next.toString()).commit();
+                updateRepoCount(repo.manifestUrl, scrapers.length(), manifest.optString("name","Nuvio Repository"));
+            }catch(Exception e){return repo.name+": "+message(e);}
+        }
+        return "Sinkronisasi selesai. "+total+" scraper terdaftar.";
+    }
+
+    static List<Provider> providers() {
+        List<Provider> out=new ArrayList<>();
+        JSONArray a=readArray(PREF_PROVIDERS);
+        for(int i=0;i<a.length();i++){
+            JSONObject o=a.optJSONObject(i);if(o==null)continue;
+            Provider p=new Provider();
+            p.id=o.optString("id","");p.name=o.optString("name",p.id);
+            p.description=o.optString("description","");
+            p.version=o.optString("version","");
+            p.author=o.optString("author","");
+            p.filename=o.optString("filename","");
+            p.scriptUrl=o.optString("scriptUrl","");
+            p.repository=o.optString("repositoryName","Nuvio Repository");
+            p.enabled=o.optBoolean("enabled",true);
+            JSONArray types=o.optJSONArray("supportedTypes");
+            p.types=new String[types==null?0:types.length()];
+            for(int k=0;k<p.types.length;k++)p.types[k]=types.optString(k);
+            out.add(p);
+        }
+        return out;
+    }
+
+    static void setEnabled(String id,String repositoryUrl,boolean enabled) {
+        JSONArray a=readArray(PREF_PROVIDERS), next=new JSONArray();
+        for(int i=0;i<a.length();i++){
+            JSONObject o=a.optJSONObject(i);if(o==null)continue;
+            if(id.equals(o.optString("id"))&&repositoryUrl.equals(o.optString("repositoryUrl")))
+                try{o.put("enabled",enabled);}catch(Exception ignored){}
+            next.put(o);
+        }
+        App.prefs.edit().putString(PREF_PROVIDERS,next.toString()).apply();
+    }
+
+    static JSONObject fetchManifest(String address) throws Exception {
+        HttpURLConnection c=null;
+        try{
+            c=(HttpURLConnection)new URL(address).openConnection();
+            c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("Accept","application/json");
+            c.setRequestProperty("User-Agent","StreamHub/1.0 NuvioRepository");
+            int code=c.getResponseCode();
+            if(code<200||code>=300)throw new Exception("HTTP "+code);
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] b=new byte[8192];int n,total=0;
+                while((n=in.read(b))!=-1){total+=n;if(total>MAX_BYTES)throw new Exception("Manifest melebihi 1 MB.");out.write(b,0,n);}
+                return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+            }
+        }finally{if(c!=null)c.disconnect();}
+    }
+
+    private static String resolveScript(String manifestUrl,String filename) throws Exception {
+        URL m=new URL(manifestUrl);
+        String path=m.getPath();int slash=path.lastIndexOf('/');
+        String base=path.substring(0,slash+1);
+        String child=filename.startsWith("/")?filename.substring(1):filename;
+        return new URL(m.getProtocol(),m.getHost(),m.getPort(),base+child).toString();
+    }
+    private static void updateRepoCount(String url,int count,String name) {
+        JSONArray a=readArray(PREF_REPOS),next=new JSONArray();
+        for(int i=0;i<a.length();i++){
+            JSONObject o=a.optJSONObject(i);if(o==null)continue;
+            if(url.equals(o.optString("manifestUrl")))try{o.put("providerCount",count);o.put("name",name);}catch(Exception ignored){}
+            next.put(o);
+        }
+        App.prefs.edit().putString(PREF_REPOS,next.toString()).apply();
+    }
+    private static JSONArray readArray(String key) {
+        try{return new JSONArray(App.prefs.getString(key,"[]"));}catch(Exception e){return new JSONArray();}
+    }
+    private static String message(Exception e) {
+        String m=e.getMessage();return m==null||m.trim().isEmpty()?e.getClass().getSimpleName():m;
+    }
+}
