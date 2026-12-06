@@ -280,10 +280,14 @@ public final class AddonActivity extends Activity {
                             android.content.Intent in=new android.content.Intent(this,PlayerActivity.class);
                             in.putExtra("url",playUrl);in.putExtra("title",name);
                             String path=playUrl.toLowerCase(java.util.Locale.ROOT).split("\\?",2)[0];
-                            if(path.endsWith(".mpd"))in.putExtra("mime","application/dash+xml");
-                            else if(path.endsWith(".m3u8"))in.putExtra("mime","application/x-mpegURL");
-                            else if(path.endsWith(".mp4"))in.putExtra("mime","video/mp4");
-                            else if(path.endsWith(".flv"))in.putExtra("mime","video/x-flv");
+                            if(path.endsWith(".mpd"))in.putExtra("contentMime","application/dash+xml");
+                            else if(path.endsWith(".m3u8"))in.putExtra("contentMime","application/x-mpegURL");
+                            else if(path.endsWith(".mp4"))in.putExtra("contentMime","video/mp4");
+                            else if(path.endsWith(".m4v"))in.putExtra("contentMime","video/x-m4v");
+                            else if(path.endsWith(".webm"))in.putExtra("contentMime","video/webm");
+                            else if(path.endsWith(".mkv"))in.putExtra("contentMime","video/x-matroska");
+                            else if(path.endsWith(".flv"))in.putExtra("contentMime","video/x-flv");
+                            in.putExtra("addon_stream",true);
                             JSONObject hints=selected.optJSONObject("behaviorHints"),proxy=hints==null?null:hints.optJSONObject("proxyHeaders"),request=proxy==null?null:proxy.optJSONObject("request");
                             if(request!=null)in.putExtra("headers",request.toString());
                             JSONArray subs=selected.optJSONArray("subtitles");
