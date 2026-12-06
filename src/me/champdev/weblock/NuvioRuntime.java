@@ -127,6 +127,8 @@ final class NuvioRuntime {
             JSONObject.quote(provider.id) + ",JSON.stringify(v||[]));}).catch(function(e){StreamHubNative.fail(" +
             JSONObject.quote(provider.id) + ",String(e&&e.message||e));});" +
             "}catch(e){StreamHubNative.fail(" + JSONObject.quote(provider.id) + ",String(e&&e.message||e));}})();";
+        activeProvider = provider;
+        activeReturned = returned;
         String bootstrap = bootstrapJs();
         web.evaluateJavascript(bootstrap + wrapper, null);
         main.postDelayed(() -> {
@@ -134,8 +136,6 @@ final class NuvioRuntime {
                 returned[0]=true; failed++; waiting=false; runNext();
             }
         }, PLUGIN_TIMEOUT + 500L);
-        activeProvider = provider;
-        activeReturned = returned;
     }
 
     private NuvioRepos.Provider activeProvider;
