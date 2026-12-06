@@ -1301,11 +1301,12 @@ public class PlayerActivity extends Activity {
                     : declaredFormat.contains("vtt") || declaredFormat.contains("webvtt") || subPath.endsWith(".vtt")
                         ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
             String subLang = pageSubLanguages.optString(s,"");
+            // Keep remote tracks as a fallback. The preferred path downloads and sniffs the actual bytes below,
+            // so extensionless URLs and servers with misleading Content-Type headers still work.
             MediaItem.SubtitleConfiguration.Builder subConfig = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
-                .setMimeType(subMime)
+                .setId("addon-inline-" + i).setMimeType(subMime)
                 .setLabel(pageLabel.isEmpty() ? App.t(R.string.player_subs_file, i + 1, fileName(s)) : pageLabel);
             if (!subLang.isEmpty()) subConfig.setLanguage(subLang);
-            if (getIntent().getBooleanExtra("addon_stream", false)) subConfig.setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
             subs.add(subConfig.build());
         }
         item.setSubtitleConfigurations(subs);
@@ -1343,8 +1344,9 @@ public class PlayerActivity extends Activity {
         // Side-loaded subtitles stay off until picked on the Subtitles button. Audio: the language set in Settings or last picked on
         // the Audio button (a dub the stream offers), else the device's; "Original" keeps whatever the stream marks as its default.
         // Quality: Auto stops at what this device plays smoothly (maxHeight); a quality picked by hand is not limited
-        boolean addonHasSubtitles = getIntent().getBooleanExtra("addon_stream", false) && !subList.isEmpty();
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !addonHasSubtitles)
+        // Add-on subtitle URLs are not enabled until their contents have been downloaded and identified.
+        // This avoids showing a selectable track that silently fails because its extension/MIME is wrong.
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .setPreferredAudioLanguages(audioLanguages()).setMaxVideoSize(Integer.MAX_VALUE, maxHeight(this)).build());
         player.addAnalyticsListener(stats);
         player.addListener(new Player.Listener() {
@@ -2443,6 +2445,12 @@ public class PlayerActivity extends Activity {
 
     /** At the start: the file picked for this video before; else, with Auto subtitles on, the stream's own track or OpenSubtitles' first file in your language. */
     void autoSubs() {
+        // Stremio inline subtitles often have extensionless URLs or require request headers.
+        // Fetch them to a local UTF-8 file and detect the real format before Media3 parses them.
+        if (getIntent().getBooleanExtra("addon_stream", false)) {
+            if (!getIntent().getStringArrayListExtra("subs").isEmpty()) fetchAddonSubtitleTracks(++subtitleRequest);
+            if (!canSearchSubs()) return;
+        }
         if (!canSearchSubs()) return;
         Subs.Sub kept = null;
         JSONObject track = null;
@@ -2470,6 +2478,99 @@ public class PlayerActivity extends Activity {
             }
         }
         findSubs(lang, found -> addSubtitle(found.get(0)), false);   // the most downloaded file in your language
+    }
+
+    /**
+     * Download every inline Stremio subtitle, inspect its bytes (SRT/VTT/ASS, including gzip/zip),
+     * and replace the remote configurations with verified local UTF-8 tracks.
+     */
+    private void fetchAddonSubtitleTracks(int request) {
+        ArrayList<String> urls = getIntent().getStringArrayListExtra("subs");
+        if (urls == null || urls.isEmpty()) return;
+        JSONObject labels, languages, perUrlHeaders;
+        try { labels = new JSONObject(String.valueOf(getIntent().getStringExtra("subLabels"))); }
+        catch (Exception e) { labels = new JSONObject(); }
+        try { languages = new JSONObject(String.valueOf(getIntent().getStringExtra("subLanguages"))); }
+        catch (Exception e) { languages = new JSONObject(); }
+        try { perUrlHeaders = new JSONObject(String.valueOf(getIntent().getStringExtra("subHeaders"))); }
+        catch (Exception e) { perUrlHeaders = new JSONObject(); }
+        final JSONObject labelMap = labels, languageMap = languages, headerMap = perUrlHeaders;
+        final String streamUrl = getIntent().getStringExtra("url");
+        final String streamHeaders = getIntent().getStringExtra("headers");
+        App.io.execute(() -> {
+            List<MediaItem.SubtitleConfiguration> local = new ArrayList<>();
+            List<String> failed = new ArrayList<>();
+            String preferred = androidx.media3.common.util.Util.normalizeLanguageCode(Subs.preferred());
+            for (int i = 0; i < urls.size(); i++) {
+                String address = urls.get(i);
+                String lang = languageMap.optString(address, "und");
+                String label = labelMap.optString(address, Subs.language(lang));
+                try {
+                    SubFetch.Fetched fetched = SubFetch.fetch(downloadUrl -> {
+                        HttpURLConnection connection = Warp.open(downloadUrl);
+                        connection.setConnectTimeout(12000);
+                        connection.setReadTimeout(20000);
+                        connection.setInstanceFollowRedirects(true);
+                        connection.setRequestProperty("Accept", "text/plain, text/vtt, */*");
+                        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 StreamHub/1.0");
+                        JSONObject supplied = headerMap.optJSONObject(address);
+                        if (supplied == null) supplied = new JSONObject();
+                        // Stream headers are only reused on the same host; never leak Authorization/Cookie to a third-party subtitle host.
+                        try {
+                            android.net.Uri video = android.net.Uri.parse(streamUrl);
+                            android.net.Uri sub = android.net.Uri.parse(downloadUrl);
+                            if (video.getHost() != null && video.getHost().equalsIgnoreCase(sub.getHost())) {
+                                JSONObject original = new JSONObject(streamHeaders == null ? "{}" : streamHeaders);
+                                for (java.util.Iterator<String> it = original.keys(); it.hasNext();) {
+                                    String key = it.next();
+                                    if (!supplied.has(key)) supplied.put(key, original.optString(key));
+                                }
+                            }
+                        } catch (Exception ignored) { }
+                        for (java.util.Iterator<String> it = supplied.keys(); it.hasNext();) {
+                            String key = it.next();
+                            if (!key.equalsIgnoreCase("Host") && !key.equalsIgnoreCase("Content-Length") && !key.equalsIgnoreCase("Connection"))
+                                connection.setRequestProperty(key, supplied.optString(key));
+                        }
+                        String cookie = CookieManager.getInstance().getCookie(downloadUrl);
+                        if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+                        return SubFetch.openDownload(connection);
+                    }, address, "", lang, new java.io.File(App.app.getCacheDir(), "subs"));
+                    String mime = fetched.ext.equals("vtt") ? MimeTypes.TEXT_VTT
+                        : fetched.ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
+                    MediaItem.SubtitleConfiguration.Builder config = new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(fetched.file))
+                        .setId("addon-local-" + i).setMimeType(mime).setLanguage(lang)
+                        .setLabel(label + " · StreamHub");
+                    if (local.isEmpty() || (!preferred.isEmpty() && androidx.media3.common.util.Util.normalizeLanguageCode(lang).equals(preferred)))
+                        config.setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
+                    local.add(config.build());
+                } catch (Exception e) {
+                    failed.add(label + ": " + (e.getMessage() == null ? "unduhan gagal" : e.getMessage()));
+                    Log.w(TAG, "add-on subtitle download failed: " + address, e);
+                }
+            }
+            runOnUiThread(() -> {
+                if (!currentSubtitleRequest(request)) return;
+                if (local.isEmpty()) {
+                    // Preserve remote tracks as a manual fallback if a host refuses the local download.
+                    player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+                    say("Subtitle add-on gagal diunduh (" + (failed.isEmpty() ? "tidak ada berkas valid" : failed.get(0)) + "). Track asli tetap tersedia.");
+                    return;
+                }
+                subList.removeIf(track -> track.id != null && track.id.startsWith("addon-inline-"));
+                subList.addAll(local);
+                mediaItem.setSubtitleConfigurations(subList);
+                long position = player.getCurrentPosition();
+                boolean playing = player.getPlayWhenReady();
+                player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+                player.setMediaItem(mediaItem.build(), position);
+                player.prepare();
+                player.setPlayWhenReady(playing);
+                say("Subtitle berhasil dimuat: " + local.size() + (failed.isEmpty() ? "" : " · gagal " + failed.size()));
+            });
+        });
     }
 
     // ---- Volume boost ----
