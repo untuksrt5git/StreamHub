@@ -252,6 +252,8 @@ public final class AddonActivity extends Activity {
                     }
                 }catch(Exception error){failures.add(provider.name+": "+(error.getMessage()==null?error.getClass().getSimpleName():error.getMessage()));}
             }
+            // Prefer playable HTTP/HLS/DASH URLs; keep P2P results available as an explicit fallback.
+            java.util.Collections.sort(results, (a,b) -> Integer.compare(streamPriority(a), streamPriority(b)));
             final int providersChecked=checked;
             runOnUiThread(()->{
                 if(isFinishing())return;
@@ -266,6 +268,7 @@ public final class AddonActivity extends Activity {
                 }
                 list.addView(text("HASIL: "+results.size()+" · URL langsung: "+direct+" · Torrent P2P: "+p2p+" · Tautan eksternal: "+external,12,ACCENT,true));
                 list.addView(text("Provider diperiksa: "+providersChecked+" · Tipe: "+type+" · ID: "+id,11,MUTED,false));
+                list.addView(text("Urutan sumber: HTTP/HLS/DASH terlebih dahulu · Torrent hanya pilihan opsional. Add-on lain tetap dapat ditambahkan melalui + TAMBAH ADD-ON.",12,MUTED,false));
                 if(results.isEmpty())list.addView(text("Belum ada hasil stream dari add-on aktif. Pastikan Torrentio aktif, koneksi dapat mengakses add-on, dan ID judul didukung.",14,MUTED,false));
                 for(JSONObject st:results){
                     String url=st.optString("url","").trim(), ext=st.optString("externalUrl","").trim(), hash=st.optString("infoHash","").trim(), yt=st.optString("ytId","").trim();
@@ -302,6 +305,15 @@ public final class AddonActivity extends Activity {
                 if(direct==0&&p2p>0)list.addView(text("Torrentio berhasil menemukan sumber, tetapi hasilnya berupa torrent P2P. Untuk memutarnya langsung di StreamHub Player, diperlukan mesin torrent atau layanan debrid yang menghasilkan URL HTTP.",13,0xFFFFC078,false));
             });
         });
+    }
+
+    int streamPriority(JSONObject stream) {
+        String url = stream.optString("url", "").trim();
+        if (!url.isEmpty() && !url.startsWith("magnet:")) return 0;
+        if (!stream.optString("externalUrl", "").trim().isEmpty()
+                || !stream.optString("ytId", "").trim().isEmpty()) return 1;
+        if (!stream.optString("infoHash", "").trim().isEmpty()) return 2;
+        return 3;
     }
 
     /** Starts the in-process libtorrent engine and hands its loopback HTTP Range URL to Media3. */
