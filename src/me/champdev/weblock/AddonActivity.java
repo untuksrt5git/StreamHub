@@ -290,6 +290,16 @@ public final class AddonActivity extends Activity {
                     }
                 }catch(Exception error){failures.add(provider.name+": "+(error.getMessage()==null?error.getClass().getSimpleName():error.getMessage()));}
             }
+            // Probe direct URLs before showing them. Keep torrent/external links as optional entries.
+            int inaccessible=0;
+            for(java.util.Iterator<JSONObject> it=results.iterator();it.hasNext();){
+                JSONObject stream=it.next();
+                String candidate=stream.optString("url","").trim();
+                if(!candidate.isEmpty()&&!candidate.startsWith("magnet:")&&!streamAccessible(stream)){
+                    it.remove();inaccessible++;
+                }
+            }
+            final int inaccessibleCount=inaccessible;
             // Prefer playable HTTP/HLS/DASH URLs; keep P2P results available as an explicit fallback.
             java.util.Collections.sort(results, (a,b) -> Integer.compare(streamPriority(a), streamPriority(b)));
             final int providersChecked=checked;
@@ -306,6 +316,7 @@ public final class AddonActivity extends Activity {
                 }
                 list.addView(text("HASIL: "+results.size()+" · URL langsung: "+direct+" · Torrent P2P: "+p2p+" · Tautan eksternal: "+external,12,ACCENT,true));
                 list.addView(text("Provider diperiksa: "+providersChecked+" · Tipe: "+type+" · ID: "+id,11,MUTED,false));
+                if(inaccessibleCount>0)list.addView(text("Disembunyikan: "+inaccessibleCount+" link gagal diperiksa / tidak dapat diakses.",11,MUTED,false));
                 list.addView(text("Urutan sumber: HTTP/HLS/DASH terlebih dahulu · Torrent hanya pilihan opsional. Add-on lain tetap dapat ditambahkan melalui + TAMBAH ADD-ON.",12,MUTED,false));
                 if(results.isEmpty())list.addView(text("Belum ada hasil stream dari add-on aktif. Pastikan Torrentio aktif, koneksi dapat mengakses add-on, dan ID judul didukung.",14,MUTED,false));
                 for(JSONObject st:results){
@@ -347,6 +358,36 @@ public final class AddonActivity extends Activity {
                 if(direct==0&&p2p>0)list.addView(text("Torrentio berhasil menemukan sumber, tetapi hasilnya berupa torrent P2P. Untuk memutarnya langsung di StreamHub Player, diperlukan mesin torrent atau layanan debrid yang menghasilkan URL HTTP.",13,0xFFFFC078,false));
             });
         });
+    }
+
+    /** Small GET/range probe (not HEAD, which many streaming hosts reject). */
+    boolean streamAccessible(JSONObject stream){
+        HttpURLConnection connection=null;
+        try{
+            String address=stream.optString("url","").trim();
+            if(!address.startsWith("http://")&&!address.startsWith("https://"))return false;
+            connection=(HttpURLConnection)new URL(address).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(3500);connection.setReadTimeout(3500);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 StreamHub/1.0");
+            connection.setRequestProperty("Accept","*/*");
+            connection.setRequestProperty("Range","bytes=0-4095");
+            JSONObject hints=stream.optJSONObject("behaviorHints"),proxy=hints==null?null:hints.optJSONObject("proxyHeaders"),request=proxy==null?null:proxy.optJSONObject("request");
+            if(request!=null){java.util.Iterator<String> keys=request.keys();while(keys.hasNext()){String key=keys.next();String value=request.optString(key,"");if(!key.isEmpty()&&!value.isEmpty())connection.setRequestProperty(key,value);}}
+            int code=connection.getResponseCode();
+            if(code<200||code>=300)return false;
+            String path=address.toLowerCase(java.util.Locale.ROOT).split("\\\\?",2)[0];
+            if(path.endsWith(".m3u8")||path.endsWith(".mpd")){
+                try(java.io.InputStream in=connection.getInputStream()){
+                    byte[] data=new byte[4096];int n=in.read(data);if(n<=0)return false;
+                    String body=new String(data,0,n,java.nio.charset.StandardCharsets.UTF_8).toLowerCase(java.util.Locale.ROOT);
+                    return path.endsWith(".m3u8")?body.contains("#extm3u"):body.contains("<mpd")||body.contains(":mpd");
+                }
+            }
+            try(java.io.InputStream in=connection.getInputStream()){return in.read()>=0;}
+        }catch(Exception ignored){return false;}
+        finally{if(connection!=null)connection.disconnect();}
     }
 
     int streamPriority(JSONObject stream) {
