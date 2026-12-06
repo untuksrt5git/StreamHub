@@ -233,32 +233,32 @@ public final class AddonActivity extends Activity {
             });
         });
     }
-    boolean addonSupportsStream(Addons.Entry addon,String type,String id){
+    boolean addonSupportsResource(Addons.Entry addon,String type,String id,String resourceName){
         try{
             JSONObject manifest=Addons.manifest(addon.url);
             JSONArray resources=manifest.optJSONArray("resources");
-            JSONObject streamResource=null;
-            boolean streamDeclared=false;
+            JSONObject selectedResource=null;
+            boolean declared=false;
             if(resources!=null){
                 for(int i=0;i<resources.length();i++){
                     Object item=resources.opt(i);
                     if(item instanceof String){
-                        if("stream".equalsIgnoreCase((String)item)){streamDeclared=true;break;}
+                        if(resourceName.equalsIgnoreCase((String)item)){declared=true;break;}
                     }else if(item instanceof JSONObject){
                         JSONObject resource=(JSONObject)item;
-                        if("stream".equalsIgnoreCase(resource.optString("name",""))){streamDeclared=true;streamResource=resource;break;}
+                        if(resourceName.equalsIgnoreCase(resource.optString("name",""))){declared=true;selectedResource=resource;break;}
                     }
                 }
-                if(!streamDeclared)return false;
+                if(!declared)return false;
             }
-            JSONArray types=streamResource==null?null:streamResource.optJSONArray("types");
+            JSONArray types=selectedResource==null?null:selectedResource.optJSONArray("types");
             if(types==null)types=manifest.optJSONArray("types");
             if(types!=null&&types.length()>0){
                 boolean match=false;
                 for(int i=0;i<types.length();i++)if(type.equalsIgnoreCase(types.optString(i))){match=true;break;}
                 if(!match)return false;
             }
-            JSONArray prefixes=streamResource==null?null:streamResource.optJSONArray("idPrefixes");
+            JSONArray prefixes=selectedResource==null?null:selectedResource.optJSONArray("idPrefixes");
             if(prefixes==null)prefixes=manifest.optJSONArray("idPrefixes");
             if(prefixes!=null&&prefixes.length()>0){
                 boolean match=false;
@@ -268,13 +268,19 @@ public final class AddonActivity extends Activity {
             return true;
         }catch(Exception ignored){return false;}
     }
+    boolean addonSupportsStream(Addons.Entry addon,String type,String id){
+        return addonSupportsResource(addon,type,id,"stream");
+    }
 
     void fetchStreams(Addons.Entry selectedAddon,String type,String id,String name){
         loading("Mencari sumber streaming: "+name);
         App.io.execute(()->{
             List<JSONObject> results=new ArrayList<>();
+            List<JSONObject> subtitleResults=new ArrayList<>();
             List<String> failures=new ArrayList<>();
-            int checked=0;
+            List<String> subtitleFailures=new ArrayList<>();
+            java.util.HashSet<String> subtitleSeen=new java.util.HashSet<>();
+            int checked=0, subtitleProvidersChecked=0;
             for(Addons.Entry provider:Addons.list(this)){
                 if(!provider.enabled)continue;
                 try{
@@ -289,6 +295,25 @@ public final class AddonActivity extends Activity {
                         results.add(item);
                     }
                 }catch(Exception error){failures.add(provider.name+": "+(error.getMessage()==null?error.getClass().getSimpleName():error.getMessage()));}
+            }
+            // Subtitle providers are independent of stream providers in the Stremio protocol.
+            for(Addons.Entry provider:Addons.list(this)){
+                if(!provider.enabled)continue;
+                try{
+                    if(!addonSupportsResource(provider,type,id,"subtitles"))continue;
+                    subtitleProvidersChecked++;
+                    JSONArray response=Addons.subtitles(provider,type,id);
+                    for(int i=0;i<response.length();i++){
+                        JSONObject raw=response.optJSONObject(i);
+                        if(raw==null)continue;
+                        String subUrl=raw.optString("url","").trim();
+                        if(!subUrl.startsWith("http://")&&!subUrl.startsWith("https://"))continue;
+                        if(!subtitleSeen.add(subUrl))continue;
+                        JSONObject item=new JSONObject(raw.toString());
+                        item.put("_streamHubProvider",provider.name);
+                        subtitleResults.add(item);
+                    }
+                }catch(Exception error){subtitleFailures.add(provider.name+": "+(error.getMessage()==null?error.getClass().getSimpleName():error.getMessage()));}
             }
             // Probe direct URLs before showing them. Keep torrent/external links as optional entries.
             int inaccessible=0;
@@ -315,7 +340,8 @@ public final class AddonActivity extends Activity {
                     else if(!ext.isEmpty())external++;
                 }
                 list.addView(text("HASIL: "+results.size()+" · URL langsung: "+direct+" · Torrent P2P: "+p2p+" · Tautan eksternal: "+external,12,ACCENT,true));
-                list.addView(text("Provider diperiksa: "+providersChecked+" · Tipe: "+type+" · ID: "+id,11,MUTED,false));
+                list.addView(text("Provider stream: "+providersChecked+" · Provider subtitle: "+subtitleProvidersChecked+" · Subtitle ditemukan: "+subtitleResults.size(),11,MUTED,false));
+                list.addView(text("Tipe: "+type+" · ID: "+id,11,MUTED,false));
                 if(inaccessibleCount>0)list.addView(text("Belum terverifikasi: "+inaccessibleCount+" link. Tetap ditampilkan karena server tertentu menolak pemeriksaan otomatis tetapi masih bisa diputar di perangkat.",11,MUTED,false));
                 list.addView(text("Urutan sumber: HTTP/HLS/DASH terlebih dahulu · Torrent hanya pilihan opsional. Add-on lain tetap dapat ditambahkan melalui + TAMBAH ADD-ON.",12,MUTED,false));
                 if(results.isEmpty())list.addView(text("Belum ada hasil stream dari add-on aktif. Pastikan Torrentio aktif, koneksi dapat mengakses add-on, dan ID judul didukung.",14,MUTED,false));
@@ -339,8 +365,34 @@ public final class AddonActivity extends Activity {
                             in.putExtra("addon_stream",true);
                             JSONObject hints=selected.optJSONObject("behaviorHints"),proxy=hints==null?null:hints.optJSONObject("proxyHeaders"),request=proxy==null?null:proxy.optJSONObject("request");
                             if(request!=null)in.putExtra("headers",request.toString());
-                            JSONArray subs=selected.optJSONArray("subtitles");
-                            if(subs!=null){ArrayList<String> subtitleUrls=new ArrayList<>();for(int i=0;i<subs.length();i++){JSONObject sub=subs.optJSONObject(i);if(sub!=null&&!sub.optString("url","").isEmpty())subtitleUrls.add(sub.optString("url"));}if(!subtitleUrls.isEmpty())in.putStringArrayListExtra("subs",subtitleUrls);}
+                            ArrayList<String> subtitleUrls=new ArrayList<>();
+                            JSONObject subtitleLabels=new JSONObject();
+                            JSONArray inlineSubs=selected.optJSONArray("subtitles");
+                            if(inlineSubs!=null){
+                                for(int i=0;i<inlineSubs.length();i++){
+                                    JSONObject sub=inlineSubs.optJSONObject(i);
+                                    if(sub==null)continue;
+                                    String subUrl=sub.optString("url","").trim();
+                                    if(subUrl.isEmpty()||subtitleUrls.contains(subUrl))continue;
+                                    subtitleUrls.add(subUrl);
+                                    String subLabel=sub.optString("label",sub.optString("lang",""));
+                                    if(!subLabel.isEmpty())try{subtitleLabels.put(subUrl,subLabel);}catch(Exception ignored){}
+                                }
+                            }
+                            for(JSONObject sub:subtitleResults){
+                                String subUrl=sub.optString("url","").trim();
+                                if(subUrl.isEmpty()||subtitleUrls.contains(subUrl))continue;
+                                subtitleUrls.add(subUrl);
+                                String subLabel=sub.optString("label",sub.optString("lang",""));
+                                String subProvider=sub.optString("_streamHubProvider","");
+                                if(!subLabel.isEmpty()&&!subProvider.isEmpty())subLabel+=" · "+subProvider;
+                                else if(subLabel.isEmpty())subLabel=subProvider;
+                                if(!subLabel.isEmpty())try{subtitleLabels.put(subUrl,subLabel);}catch(Exception ignored){}
+                            }
+                            if(!subtitleUrls.isEmpty()){
+                                in.putStringArrayListExtra("subs",subtitleUrls);
+                                in.putExtra("subLabels",subtitleLabels.toString());
+                            }
                             startActivity(in);
                         });
                     }else if(!hash.isEmpty()){
@@ -352,8 +404,12 @@ public final class AddonActivity extends Activity {
                     else if(!yt.isEmpty()){final String target="https://www.youtube.com/watch?v="+yt;action("YOUTUBE · "+label,()->openExternal(target));}
                 }
                 if(!failures.isEmpty()){
-                    list.addView(text("PROVIDER YANG GAGAL DIAKSES",13,0xFFFFC078,true));
+                    list.addView(text("PROVIDER STREAM YANG GAGAL DIAKSES",13,0xFFFFC078,true));
                     for(String failure:failures)list.addView(text(failure,11,MUTED,false));
+                }
+                if(!subtitleFailures.isEmpty()){
+                    list.addView(text("PROVIDER SUBTITLE YANG GAGAL DIAKSES",13,0xFFFFC078,true));
+                    for(String failure:subtitleFailures)list.addView(text(failure,11,MUTED,false));
                 }
                 if(direct==0&&p2p>0)list.addView(text("Torrentio berhasil menemukan sumber, tetapi hasilnya berupa torrent P2P. Untuk memutarnya langsung di StreamHub Player, diperlukan mesin torrent atau layanan debrid yang menghasilkan URL HTTP.",13,0xFFFFC078,false));
             });
