@@ -34,7 +34,8 @@ public final class AddonActivity extends Activity {
     ScrollView scroll;
     EditText query;
     boolean busy;
-    String activeAddonTab="FILM";\n    String selectedCatalogAddonUrl="";
+    String activeAddonTab="FILM";
+    String selectedCatalogAddonUrl="";
     TextView scrollTopButton;
     // Keep detached view trees so Back restores the exact previous screen without refetching.
     final ArrayList<ArrayList<View>> pageStack = new ArrayList<>();
