@@ -593,6 +593,7 @@ public class WebActivity extends Activity {
         Intent in = getIntent();
         startActivityForResult(PlayerActivity.open(this, h.url, h.dash, hd, sniffer.subtitles(), String.valueOf(web.getTitle()))
             .putExtra("subLabels", new JSONObject(sniffer.subLabels).toString())
+            .putExtra("subHeaders", new JSONObject(sniffer.subHeaders).toString())
             .putExtra("pageTitle", String.valueOf(web.getTitle())).putExtra("pageUrl", String.valueOf(web.getUrl())).putExtra("site", site)
             .putExtra("siteUrl", siteUrl).putExtra("image", lastPoster)
             .putExtra("imdb", in.getStringExtra("imdb")).putExtra("series", in.getBooleanExtra("series", false))
@@ -851,7 +852,16 @@ public class WebActivity extends Activity {
 
         // A frame's player exposes a subtitle file it has not downloaded yet (a <track> or its settings).
         @JavascriptInterface public void subtitle(String url, String label, String page) {
-            if (url != null && url.matches("(?i)https?://.+")) sniffer.subtitle(url, label);
+            if (url == null || !url.matches("(?i)https?://.+")) return;
+            Map<String, String> h = new HashMap<>();
+            try {
+                android.net.Uri p = android.net.Uri.parse(page);
+                if (p.getHost() != null) {
+                    h.put("Referer", page);
+                    h.put("Origin", p.getScheme() + "://" + p.getAuthority());
+                }
+            } catch (Exception ignored) { }
+            sniffer.subtitle(url, label, h);
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request

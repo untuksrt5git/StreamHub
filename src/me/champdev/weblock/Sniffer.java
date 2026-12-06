@@ -28,6 +28,8 @@ final class Sniffer {
     private final List<Hit> manifests = new CopyOnWriteArrayList<>();
     private final List<String> subs = new CopyOnWriteArrayList<>();
     final Map<String, String> subLabels = new java.util.concurrent.ConcurrentHashMap<>();
+    // Request headers are keyed by the exact subtitle URL; they stay scoped to that host/track.
+    final Map<String, Map<String, String>> subHeaders = new java.util.concurrent.ConcurrentHashMap<>();
     private final Runnable onSeen, onFound;
     private volatile boolean armed = true, pending;
     private volatile String handed = "";   // folder of the stream last given to the player
@@ -58,6 +60,7 @@ final class Sniffer {
         manifests.clear();
         subs.clear();
         subLabels.clear();
+        subHeaders.clear();
         armed = true;
         handed = "";
     }
@@ -109,7 +112,7 @@ final class Sniffer {
         boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
         if (hls || dash || flv) manifest(url, dash, headers);
         else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> { if (wholeMovie(url, headers)) manifest(url, false, headers); });
-        else if ((p.endsWith(".vtt") || p.endsWith(".srt")) && subs.size() < 8 && !subs.contains(url)) subs.add(url);
+        else if (p.endsWith(".vtt") || p.endsWith(".srt")) subtitle(url, null, headers);
     }
 
     private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
@@ -137,8 +140,24 @@ final class Sniffer {
 
     /** A subtitle file exposed by the page player's own track/settings menu. Any thread. */
     void subtitle(String url, String label) {
+        subtitle(url, label, null);
+    }
+
+    /** A subtitle exposed by a <track> element or a subtitle request. Keep its own headers for authenticated CDNs. */
+    void subtitle(String url, String label, Map<String, String> headers) {
         if (url == null || !url.matches("(?i)https?://.+")) return;
         if (label != null && !label.trim().isEmpty()) subLabels.put(url, label.trim());
+        if (headers != null && !headers.isEmpty()) {
+            Map<String, String> safe = new HashMap<>();
+            for (Map.Entry<String, String> h : headers.entrySet()) {
+                String key = h.getKey();
+                if (key == null || h.getValue() == null) continue;
+                if (key.equalsIgnoreCase("Host") || key.equalsIgnoreCase("Content-Length") ||
+                    key.equalsIgnoreCase("Connection") || key.equalsIgnoreCase("Accept-Encoding")) continue;
+                safe.put(key, h.getValue());
+            }
+            if (!safe.isEmpty()) subHeaders.put(url, safe);
+        }
         if (subs.size() < 12 && !subs.contains(url)) subs.add(url);
     }
 

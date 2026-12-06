@@ -2448,13 +2448,13 @@ public class PlayerActivity extends Activity {
     void autoSubs() {
         // Stremio inline subtitles often have extensionless URLs or require request headers.
         // Fetch them to a local UTF-8 file and detect the real format before Media3 parses them.
-        if (getIntent().getBooleanExtra("addon_stream", false)) {
-            ArrayList<String> addonSubs = getIntent().getStringArrayListExtra("subs");
-            if (addonSubs != null && !addonSubs.isEmpty()) {
-                fetchAddonSubtitleTracks(++subtitleRequest);
-                return; // the inline add-on tracks take priority; do not launch a second subtitle search
-            }
-            if (!canSearchSubs()) return;
+        // Website pages and Stremio add-ons both hand inline subtitle URLs to this player.
+        // Download and verify those tracks first (VTT/SRT/ASS), rather than leaving a remote
+        // configuration that may fail on CDN cookies, Referer requirements or wrong MIME types.
+        ArrayList<String> inlineSubs = getIntent().getStringArrayListExtra("subs");
+        if (inlineSubs != null && !inlineSubs.isEmpty()) {
+            fetchAddonSubtitleTracks(++subtitleRequest);
+            return;
         }
         if (!canSearchSubs()) return;
         Subs.Sub kept = null;
@@ -2486,8 +2486,8 @@ public class PlayerActivity extends Activity {
     }
 
     /**
-     * Download every inline Stremio subtitle, inspect its bytes (SRT/VTT/ASS, including gzip/zip),
-     * and replace the remote configurations with verified local UTF-8 tracks.
+     * Download every inline website/Stremio subtitle, inspect its bytes (SRT/VTT/ASS, including gzip/zip),
+     * and replace remote configurations with verified local UTF-8 tracks.
      */
     private void fetchAddonSubtitleTracks(int request) {
         ArrayList<String> urls = getIntent().getStringArrayListExtra("subs");
