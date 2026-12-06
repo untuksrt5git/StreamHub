@@ -74,6 +74,9 @@ final class NuvioRuntime {
         settings.setDomStorageEnabled(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -84,6 +87,8 @@ final class NuvioRuntime {
         parent.addView(host, new ViewGroup.LayoutParams(1,1));
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) { runNext(); }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return true; }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) { return true; }
         });
         web.loadDataWithBaseURL("https://streamhub.invalid/", "<!doctype html><html><head><meta charset=utf-8></head><body></body></html>", "text/html", "UTF-8", null);
     }
