@@ -147,6 +147,14 @@ public final class AddonActivity extends Activity {
         }
         return false;
     }
+    // Compact display label: hide verbose manifest marketing text without changing its URL or identity.
+    String shortAddonName(String raw){
+        String name=raw==null?"":raw.trim();
+        int cut=name.indexOf(" - ");
+        if(cut>0)name=name.substring(0,cut).trim();
+        if(name.isEmpty())name="Add-on";
+        return name;
+    }
     boolean torrentAddon(Addons.Entry e){
         String v=(e.name+" "+e.description+" "+e.url).toLowerCase(java.util.Locale.ROOT);
         return v.contains("torrent")||v.contains("debrid")||v.contains("p2p")||v.contains("peerflix")||v.contains("comet");
@@ -288,10 +296,13 @@ public final class AddonActivity extends Activity {
             }
             if(count==0)list.addView(text("Belum ada provider stream langsung aktif.",12,MUTED,false));
         }else if("SUB".equals(selectedTab)){
-            sectionTitle("PROVIDER SUBTITLE");int count=0;
+            sectionTitle("SUBTITLE");int count=0;
+            java.util.HashSet<String> shownSubtitleNames=new java.util.HashSet<>();
             for(Addons.Entry e:entries)if(e.enabled){JSONObject m=manifests.get(e.url);
                 if(m==null||!hasResource(m,"subtitles"))continue;
-                count++;action("CC  "+e.name+" · Provider subtitle",()->toast("Subtitle provider dipanggil otomatis saat sumber video ditemukan."));
+                String compactName=shortAddonName(e.name);
+                if(!shownSubtitleNames.add(compactName.toLowerCase(java.util.Locale.ROOT)))continue;
+                count++;action("CC  "+compactName,()->toast("Subtitle provider dipanggil otomatis saat sumber video ditemukan."));
             }
             if(count==0)list.addView(text("Belum ada add-on subtitle aktif.",12,MUTED,false));
         }else if("P2P".equals(selectedTab)){
