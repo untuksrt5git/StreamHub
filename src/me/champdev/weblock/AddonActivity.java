@@ -286,7 +286,7 @@ public final class AddonActivity extends Activity {
                     }else if(!hash.isEmpty()){
                         String fileIndex=st.has("fileIdx")?st.optString("fileIdx","-1"):"-1";
                         final String torrentHash=hash, torrentIndex=fileIndex, torrentTitle=name;
-                        final JSONArray torrentSources=st.optJSONArray("sources")==null?new JSONArray():new JSONArray(st.optJSONArray("sources").toString());
+                        final JSONArray torrentSources=st.optJSONArray("sources");
                         action("▶ TORRENT P2P · "+label,()->playTorrent(torrentHash,torrentIndex,torrentTitle,torrentSources));
                     }else if(!ext.isEmpty()){final String target=ext;action("BUKA TAUTAN · "+label,()->openExternal(target));}
                     else if(!yt.isEmpty()){final String target="https://www.youtube.com/watch?v="+yt;action("YOUTUBE · "+label,()->openExternal(target));}
@@ -308,7 +308,7 @@ public final class AddonActivity extends Activity {
         int selected=-1;
         try{selected=Integer.parseInt(fileIndex);}catch(Exception ignored){}
         final int index=selected;
-        final JSONArray sources=trackers==null?new JSONArray():new JSONArray(trackers.toString());
+        final JSONArray sources=trackers;
         loading("Menghubungkan peer dan menyiapkan torrent...");
         App.io.execute(()->{
             String error=null, streamUrl=null;
