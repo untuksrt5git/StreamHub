@@ -43,7 +43,7 @@ jobs:
             ARTIFACT="jlibtorrent-android-$ABI"
             curl -fL "$BASE/$ARTIFACT/$VERSION/$ARTIFACT-$VERSION.jar" -o "libs/$ARTIFACT-$VERSION.jar"
             case "$ABI" in arm) TARGET=armeabi-v7a ;; arm64) TARGET=arm64-v8a ;; esac
-            ENTRY=$(jar tf "libs/$ARTIFACT-$VERSION.jar" | grep -E "(^|/)libjlibtorrent\\.so$" | grep "$ABI" | head -1)
+            ENTRY=$(jar tf "libs/$ARTIFACT-$VERSION.jar" | grep -E "(^|/)libjlibtorrent[^/]*\\.so$" | grep "$ABI" | head -1)
             if [ -z "$ENTRY" ]; then
               echo "Native libjlibtorrent.so for $ABI was not found in $ARTIFACT"
               jar tf "libs/$ARTIFACT-$VERSION.jar" | head -80
