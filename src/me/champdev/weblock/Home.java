@@ -494,7 +494,7 @@ public class Home extends Activity {
         LinearLayout.LayoutParams nuvioLp = new LinearLayout.LayoutParams(-1, -2);
         nuvioLp.topMargin = dp(10);
         col.addView(nuvio, nuvioLp);
-        col.addView(note("Repository manifest Nuvio · daftar scraper JavaScript · pengaturan aktif/nonaktif. Runtime scraper sedang dipisahkan dari mesin Stremio."));
+        col.addView(note("Repository dan scraper JavaScript Nuvio · aktif/nonaktif · pencarian sumber terhubung ke StreamHub Player."));
         col.addView(note("Kedua mesin diarahkan ke StreamHub Player. Dukungan plugin Nuvio memerlukan runtime adapter yang kompatibel; status plugin terdaftar belum berarti sumber video sudah dapat dieksekusi."));
     }
 
