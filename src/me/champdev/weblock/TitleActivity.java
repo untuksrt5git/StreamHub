@@ -15,7 +15,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Collections;
 import org.json.JSONObject;
 
 /** One movie or series: poster, details, episodes by season, and Watch on the site you picked (its search box is filled in for you). */
