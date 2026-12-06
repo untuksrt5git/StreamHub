@@ -38,7 +38,7 @@ public final class AddonActivity extends Activity {
     String activeAddonTab="FILM";
     String selectedCatalogAddonUrl="";
     static final String[] COUNTRY_CODES={"AUTO","ID","KR","JP","CN","TH","TW","US","GB","IN","PH","MY","SG"};
-    static final String[] COUNTRY_NAMES={"Otomatis","Indonesia","Korea Selatan","Jepang","China","Thailand","Taiwan","Amerika Serikat","Inggris","India","Filipina","Malaysia","Singapura"};
+    static final String[] COUNTRY_NAMES={"Default add-on","Indonesia","Korea Selatan","Jepang","China","Thailand","Taiwan","Amerika Serikat","Inggris","India","Filipina","Malaysia","Singapura"};
     TextView scrollTopButton;
     // Keep detached view trees so Back restores the exact previous screen without refetching.
     final ArrayList<ArrayList<View>> pageStack = new ArrayList<>();
@@ -341,7 +341,12 @@ public final class AddonActivity extends Activity {
                     catalogScroll.addView(catalogTabs);list.addView(catalogScroll);
                     for(Object[] item:catalogs){
                         String type=(String)item[0],id=(String)item[1],name=(String)item[2];
-                        TextView chip=text(name,12,Color.WHITE,true);
+                        String lowerCatalog=(name+" "+id).toLowerCase(java.util.Locale.ROOT);
+                        String catalogLabel=(lowerCatalog.contains("trend")||lowerCatalog.contains("popular")||lowerCatalog.contains("top")||lowerCatalog.contains("mostview"))
+                                ?"🔥 "+name
+                                :(lowerCatalog.contains("latest")||lowerCatalog.contains("new")||lowerCatalog.contains("recent"))
+                                ?"🆕 "+name:"🎬 "+name;
+                        TextView chip=text(catalogLabel,12,Color.WHITE,true);
                         chip.setGravity(Gravity.CENTER);chip.setBackgroundColor(0xFF174A72);
                         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.rightMargin=dp(6);
                         catalogTabs.addView(chip,p);
