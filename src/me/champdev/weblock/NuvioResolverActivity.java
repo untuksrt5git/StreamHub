@@ -40,7 +40,8 @@ public final class NuvioResolverActivity extends Activity {
     private String initialUrl = "";
     private String initialMime = "";
     private final Map<String,String> initialHeaders = new HashMap<>();
-    private String pageReferer = "";\n    private String resolverUserAgent = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36";
+    private String pageReferer = "";
+    private String resolverUserAgent = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36";
 
     public static android.content.Intent open(android.content.Context context, String url, String mime,
                                                 Map<String,String> headers, String title) {
@@ -127,7 +128,8 @@ public final class NuvioResolverActivity extends Activity {
                 return null;
             }
         });
-        if (Build.VERSION.SDK_INT >= 21 && !initialHeaders.isEmpty()) web.loadUrl(initialUrl, initialHeaders);\n        else web.loadUrl(initialUrl);
+        if (Build.VERSION.SDK_INT >= 21 && !initialHeaders.isEmpty()) web.loadUrl(initialUrl, initialHeaders);
+        else web.loadUrl(initialUrl);
     }
 
     private int dp(float n) { return (int)(n * getResources().getDisplayMetrics().density + 0.5f); }
