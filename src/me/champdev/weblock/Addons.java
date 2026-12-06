@@ -186,8 +186,30 @@ final class Addons {
     }
 
     // Stremio protocol transport used by AddonActivity. All network calls run on App.io.
+    private static final long MANIFEST_CACHE_MS = 10L * 60L * 1000L;
+    private static final java.util.HashMap<String, ManifestCache> MANIFEST_CACHE = new java.util.HashMap<>();
+    private static final class ManifestCache {
+        final JSONObject value;
+        final long savedAt;
+        ManifestCache(JSONObject value,long savedAt){this.value=value;this.savedAt=savedAt;}
+    }
+
+    /** Cache manifests briefly: stream/subtitle checks should not refetch the same manifest repeatedly. */
     static JSONObject manifest(String address) throws Exception {
-        return getJson(normalizeManifest(address));
+        String key=normalizeManifest(address);
+        ManifestCache cached;
+        synchronized(MANIFEST_CACHE){cached=MANIFEST_CACHE.get(key);}
+        long now=System.currentTimeMillis();
+        if(cached!=null&&now-cached.savedAt<MANIFEST_CACHE_MS)return new JSONObject(cached.value.toString());
+        try{
+            JSONObject value=getJson(key);
+            synchronized(MANIFEST_CACHE){MANIFEST_CACHE.put(key,new ManifestCache(new JSONObject(value.toString()),now));}
+            return value;
+        }catch(Exception error){
+            // A temporarily unavailable provider may still have a recent known-good manifest.
+            if(cached!=null&&now-cached.savedAt<60L*60L*1000L)return new JSONObject(cached.value.toString());
+            throw error;
+        }
     }
 
     static JSONArray catalogs(Entry entry) throws Exception {
