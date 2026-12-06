@@ -285,8 +285,9 @@ public final class AddonActivity extends Activity {
                         });
                     }else if(!hash.isEmpty()){
                         String fileIndex=st.has("fileIdx")?st.optString("fileIdx","-1"):"-1";
-                        final String torrentHash=hash, torrentIndex=fileIndex, torrentTitle=name, torrentLabel=label;
-                        action("▶ TORRENT P2P · "+label,()->playTorrent(torrentHash,torrentIndex,torrentTitle));
+                        final String torrentHash=hash, torrentIndex=fileIndex, torrentTitle=name;
+                        final JSONArray torrentSources=st.optJSONArray("sources")==null?new JSONArray():new JSONArray(st.optJSONArray("sources").toString());
+                        action("▶ TORRENT P2P · "+label,()->playTorrent(torrentHash,torrentIndex,torrentTitle,torrentSources));
                     }else if(!ext.isEmpty()){final String target=ext;action("BUKA TAUTAN · "+label,()->openExternal(target));}
                     else if(!yt.isEmpty()){final String target="https://www.youtube.com/watch?v="+yt;action("YOUTUBE · "+label,()->openExternal(target));}
                 }
@@ -300,7 +301,7 @@ public final class AddonActivity extends Activity {
     }
 
     /** Starts the embedded torrent server, creates/reuses the engine, then hands its HTTP stream to Media3. */
-    void playTorrent(String hash,String fileIndex,String title){
+    void playTorrent(String hash,String fileIndex,String title,JSONArray trackers){
         if(hash==null||!hash.matches("(?i)[0-9a-f]{40}")){
             toast("InfoHash torrent tidak valid.");return;
         }
@@ -311,7 +312,7 @@ public final class AddonActivity extends Activity {
             String error=null, streamUrl=null;
             try{
                 String base=com.stremio.mobile.server.JniStreamingServerController.start(getApplicationContext(),11470);
-                requestTorrentServer(base+"/"+hash.toLowerCase(java.util.Locale.ROOT)+"/create");
+                requestTorrentServer(base+"/"+hash.toLowerCase(java.util.Locale.ROOT)+"/create",trackers);
                 streamUrl=base+"/stream/"+hash.toLowerCase(java.util.Locale.ROOT)+"/"+idx;
             }catch(Throwable e){
                 error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
@@ -331,14 +332,24 @@ public final class AddonActivity extends Activity {
     }
 
     /** A successful HTTP response is required before playback; server JSON errors are surfaced to the user. */
-    static void requestTorrentServer(String address) throws Exception {
+    static void requestTorrentServer(String address,JSONArray trackers) throws Exception {
         java.net.HttpURLConnection connection=null;
         try{
+            JSONObject peerSearch=new JSONObject();
+            peerSearch.put("sources",trackers==null?new JSONArray():trackers);
+            JSONObject payload=new JSONObject();
+            payload.put("peerSearch",peerSearch);
+            byte[] request=payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             connection=(java.net.HttpURLConnection)new java.net.URL(address).openConnection();
-            connection.setRequestMethod("GET");
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(60000);
             connection.setRequestProperty("Accept","application/json");
+            connection.setRequestProperty("Content-Type","application/json; charset=utf-8");
+            connection.setFixedLengthStreamingMode(request.length);
+            java.io.OutputStream output=connection.getOutputStream();
+            output.write(request);output.flush();output.close();
             int status=connection.getResponseCode();
             java.io.InputStream in=status>=200&&status<400?connection.getInputStream():connection.getErrorStream();
             java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
