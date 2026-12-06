@@ -1288,9 +1288,14 @@ public class PlayerActivity extends Activity {
         catch (org.json.JSONException e) { pageSubLabels = new JSONObject(); }
         for (int i = 0; found != null && i < found.size(); i++) {
             String s = found.get(i), pageLabel = pageSubLabels.optString(s);
-            subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
-                .setMimeType(Sniffer.path(s).endsWith(".srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_VTT)
-                .setLabel(pageLabel.isEmpty() ? App.t(R.string.player_subs_file, i + 1, fileName(s)) : pageLabel).build());
+            String subPath = Sniffer.path(s).toLowerCase(Locale.ROOT);
+            String subMime = subPath.endsWith(".srt") ? MimeTypes.APPLICATION_SUBRIP
+                : subPath.endsWith(".ass") || subPath.endsWith(".ssa") ? MimeTypes.TEXT_SSA : MimeTypes.TEXT_VTT;
+            MediaItem.SubtitleConfiguration.Builder subConfig = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(s))
+                .setMimeType(subMime)
+                .setLabel(pageLabel.isEmpty() ? App.t(R.string.player_subs_file, i + 1, fileName(s)) : pageLabel);
+            if (getIntent().getBooleanExtra("addon_stream", false)) subConfig.setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
+            subs.add(subConfig.build());
         }
         item.setSubtitleConfigurations(subs);
 
@@ -1327,7 +1332,8 @@ public class PlayerActivity extends Activity {
         // Side-loaded subtitles stay off until picked on the Subtitles button. Audio: the language set in Settings or last picked on
         // the Audio button (a dub the stream offers), else the device's; "Original" keeps whatever the stream marks as its default.
         // Quality: Auto stops at what this device plays smoothly (maxHeight); a quality picked by hand is not limited
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        boolean addonHasSubtitles = getIntent().getBooleanExtra("addon_stream", false) && !subList.isEmpty();
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !addonHasSubtitles)
             .setPreferredAudioLanguages(audioLanguages()).setMaxVideoSize(Integer.MAX_VALUE, maxHeight(this)).build());
         player.addAnalyticsListener(stats);
         player.addListener(new Player.Listener() {
