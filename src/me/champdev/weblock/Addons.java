@@ -151,7 +151,7 @@ final class Addons {
         if (extra != null && !extra.trim().isEmpty()) {
             String x = extra.trim();
             if (x.startsWith("{") && x.endsWith("}")) x = x.substring(1, x.length()-1);
-            path += "/" + pathPart(x);
+            path += "/" + extraPath(x);
         }
         JSONObject response = getJson(endpoint(entry.url, path + ".json"));
         JSONArray a = response.optJSONArray("metas");
@@ -191,6 +191,20 @@ final class Addons {
         else if (path.endsWith("/")) path = path.substring(0, path.length()-1);
         path += route;
         return new URL(u.getProtocol(), u.getHost(), u.getPort(), path).toString();
+    }
+
+    private static String extraPath(String value) throws Exception {
+        String[] pairs=value.split("&");
+        StringBuilder out=new StringBuilder();
+        for(String pair:pairs){
+            if(pair.isEmpty())continue;
+            int equals=pair.indexOf('=');
+            if(out.length()>0)out.append("&");
+            if(equals<0)out.append(pathPart(pair));
+            else out.append(pathPart(pair.substring(0,equals))).append("=")
+                    .append(pathPart(pair.substring(equals+1)));
+        }
+        return out.toString();
     }
 
     private static String pathPart(String value) throws Exception {
