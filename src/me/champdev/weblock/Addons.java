@@ -34,13 +34,14 @@ final class Addons {
         synchronized (Addons.class) {
             List<Entry> current = list(context);
             boolean hasCinemeta = false, hasTorrentio = false;
-            boolean hasNuvioHttp = false, hasHdHub = false;
+            boolean hasNuvioHttp = false, hasHdHub = false, hasDirtyPink = false;
             for (Entry e : current) {
                 String host = e.url.toLowerCase(java.util.Locale.ROOT);
                 if (host.contains("v3-cinemeta.strem.io")) hasCinemeta = true;
                 if (host.contains("torrentio.strem.fun")) hasTorrentio = true;
                 if (host.contains("nuviostreams.hayd.uk")) hasNuvioHttp = true;
                 if (host.contains("hdhub.thevolecitor.qzz.io")) hasHdHub = true;
+                if (host.contains("dirty-pink.ers.pw")) hasDirtyPink = true;
             }
             JSONArray next = new JSONArray();
             boolean enableTorrentioForTest = !App.prefs.getBoolean("torrentio_test_enabled_v1", false);
@@ -75,6 +76,13 @@ final class Addons {
                 e.id = "com.stremio.torrentio.addon"; e.name = "Torrentio (opsional)";
                 e.description = "Sumber torrent/P2P; uji peer dan metadata torrent";
                 e.url = "https://torrentio.strem.fun/manifest.json"; e.enabled = true;
+                next.put(toJson(e));
+            }
+            if (!hasDirtyPink) {
+                Entry e = new Entry();
+                e.id = "community.porn.tube"; e.name = "Porn Tube (Debrid, opsional)";
+                e.description = "Provider premium yang terutama mengembalikan torrent/debrid; tidak menjamin URL MP4/HLS langsung. Aktifkan manual bila memang digunakan.";
+                e.url = "https://dirty-pink.ers.pw/manifest.json"; e.enabled = false;
                 next.put(toJson(e));
             }
             App.prefs.edit().putString(PREF, next.toString())
