@@ -467,8 +467,13 @@ public class WebActivity extends Activity {
                 String scheme = String.valueOf(r.getUrl().getScheme()).toLowerCase();
                 if (scheme.matches("about|data|blob|javascript")) return false;
                 if (scheme.matches("https?")) {
-                    if (!r.isForMainFrame() || r.isRedirect() || sameSite(url, v.getUrl()) || sameSite(url, link)) return false;
-                    toast(App.t(R.string.web_blocked, r.getUrl().getHost()));
+                    String host = r.getUrl().getHost();
+                    // senvarasa's track endpoint is used as a playback handoff by some website embeds.
+                    // Let this exact host navigate instead of treating it as an unwanted external redirect.
+                    boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
+                        || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
+                    if (playbackHandoff || !r.isForMainFrame() || r.isRedirect() || sameSite(url, v.getUrl()) || sameSite(url, link)) return false;
+                    toast(App.t(R.string.web_blocked, host));
                 } else if (url.equals(link)) {
                     openExternal(url);
                 } else {
@@ -480,7 +485,9 @@ public class WebActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 sniffer.request(r.getUrl().toString(), r.getRequestHeaders());
                 String host = r.getUrl().getHost();
-                if (host == null || r.isForMainFrame() || !AdBlock.enabled() || !AdBlock.blocked(host) || sameSite("https://" + host, siteUrl)) return null;
+                boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
+                    || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
+                if (host == null || playbackHandoff || r.isForMainFrame() || !AdBlock.enabled() || !AdBlock.blocked(host) || sameSite("https://" + host, siteUrl)) return null;
                 return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
             }
 
