@@ -34,13 +34,13 @@ final class Addons {
         synchronized (Addons.class) {
             List<Entry> current = list(context);
             boolean hasCinemeta = false, hasTorrentio = false;
-            boolean hasNuvioHttp = false, hasWebStreamr = false;
+            boolean hasNuvioHttp = false, hasHdHub = false;
             for (Entry e : current) {
                 String host = e.url.toLowerCase(java.util.Locale.ROOT);
                 if (host.contains("v3-cinemeta.strem.io")) hasCinemeta = true;
                 if (host.contains("torrentio.strem.fun")) hasTorrentio = true;
                 if (host.contains("nuviostreams.hayd.uk")) hasNuvioHttp = true;
-                if (host.contains("webstreamr.hayd.uk")) hasWebStreamr = true;
+                if (host.contains("hdhub.thevolecitor.qzz.io")) hasHdHub = true;
             }
             JSONArray next = new JSONArray();
             for (Entry e : current) next.put(toJson(e));
@@ -57,11 +57,12 @@ final class Addons {
                 e.url = "https://nuviostreams.hayd.uk/manifest.json"; e.enabled = true;
                 next.put(toJson(e));
             }
-            if (!hasWebStreamr) {
+            if (!hasHdHub) {
                 Entry e = new Entry();
-                e.id = "community.webstreamr"; e.name = "WebStreamr (HTTP)";
-                e.description = "Sumber HTTP dari situs streaming, tanpa torrent/P2P";
-                e.url = "https://webstreamr.hayd.uk/manifest.json"; e.enabled = true;
+                e.id = "com.stremio.HdHub"; e.name = "HdHub";
+                e.description = "Provider streaming film dan serial melalui URL langsung";
+                e.url = "https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyJ9/manifest.json";
+                e.enabled = true;
                 next.put(toJson(e));
             }
             if (!hasTorrentio) {
