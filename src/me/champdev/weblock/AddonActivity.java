@@ -398,9 +398,8 @@ public final class AddonActivity extends Activity {
                 TextView country=text("Negara katalog: "+countryName(e.countryCode)+" · UBAH",11,ACCENT,true);
                 country.setPadding(dp(4),dp(2),dp(4),dp(5));
                 country.setOnClickListener(v->chooseAddonCountry(e,()->load()));
-                info.addView(country);
                 state.setPadding(dp(4),0,dp(4),dp(5));
-                info.addView(name);info.addView(state);
+                info.addView(name);info.addView(state);info.addView(country);
                 row.addView(info,new LinearLayout.LayoutParams(0,-2,1));
                 Switch toggle=new Switch(this);
                 toggle.setTextOn("AKTIF");toggle.setTextOff("NONAKTIF");
