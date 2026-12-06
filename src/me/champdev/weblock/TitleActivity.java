@@ -13,6 +13,9 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import org.json.JSONObject;
 
 /** One movie or series: poster, details, episodes by season, and Watch on the site you picked (its search box is filled in for you). */
 public class TitleActivity extends Home {
@@ -20,6 +23,9 @@ public class TitleActivity extends Home {
     static final int PAGE = 100;   // episode rows added at a time as the page is scrolled
     int season = 1, shownEps = PAGE;
     boolean refocus = true;   // TV: land on Watch when the screen first appears, not after every season click
+    boolean nuvioBusy;
+    LinearLayout nuvioResults;
+    TextView nuvioStatus;
 
     @Override boolean tabs() { return false; }
 
@@ -199,6 +205,24 @@ public class TitleActivity extends Home {
         col.addView(scroller);
         if (firstCard == null) firstCard = watch;
 
+        // Nuvio is an additional source engine; it does not replace the existing website sources.
+        col.addView(heading("Nuvio · Scraper video"));
+        TextView nuvioSearch = chip(v -> searchNuvio());
+        int ns = season, ne = 0;
+        if (t.series()) {
+            for (Catalog.Episode ep : t.episodes) if (ep.season == season) { ne = ep.number; break; }
+        }
+        nuvioSearch.setText(t.series() ? "Cari sumber Nuvio · S" + ns + "E" + (ne == 0 ? 1 : ne) : "Cari sumber Nuvio");
+        icon(nuvioSearch, R.drawable.ic_pb_play);
+        nuvioSearch.setBackground(rounded(0xFF18553B, dp(18)));
+        focusable(nuvioSearch, dp(18));
+        col.addView(nuvioSearch);
+        nuvioStatus = text("Jalankan scraper Nuvio aktif untuk mencari link langsung.", 12, MUTED, false);
+        col.addView(nuvioStatus);
+        nuvioResults = new LinearLayout(this);
+        nuvioResults.setOrientation(LinearLayout.VERTICAL);
+        col.addView(nuvioResults);
+
         // The sites that carry this kind of title: tap one and its own search box is filled in with the title
         List<Sites.Site> sites = options();
         if (sites.isEmpty()) sourcesNote(Sources.SITES);
@@ -219,6 +243,63 @@ public class TitleActivity extends Home {
         if (t.series() && !t.episodes.isEmpty()) episodes();
         if (App.tv && refocus && !watch.requestFocus()) col.post(watch::requestFocus);
         refocus = false;
+    }
+
+    void searchNuvio() {
+        if (nuvioBusy) return;
+        if (nuvioResults == null || nuvioStatus == null) return;
+        String id = !t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id;
+        if (id == null || id.trim().isEmpty()) { toast("TMDB/IMDb ID belum tersedia untuk pencarian Nuvio."); return; }
+        int useSeason = 0, useEpisode = 0;
+        if (t.series()) {
+            useSeason = season;
+            for (Catalog.Episode ep : t.episodes) if (ep.season == season) { useEpisode = ep.number; break; }
+            if (useEpisode == 0) useEpisode = 1;
+        }
+        final int seasonArg = useSeason, episodeArg = useEpisode;
+        nuvioBusy = true;
+        nuvioResults.removeAllViews();
+        nuvioStatus.setText("Menjalankan scraper Nuvio…");
+        nuvioStatus.setTextColor(ACCENT);
+        NuvioRuntime.search(this, col, id, t.series() ? "tv" : "movie", seasonArg, episodeArg, (items, summary) -> {
+            nuvioBusy = false;
+            if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
+            nuvioStatus.setText(summary);
+            nuvioStatus.setTextColor(items.isEmpty() ? MUTED : ACCENT);
+            nuvioResults.removeAllViews();
+            if (items.isEmpty()) {
+                nuvioResults.addView(text("Belum ada link langsung yang dapat diputar. Coba scraper lain atau periksa repository dan koneksi.", 12, MUTED, false));
+                return;
+            }
+            for (JSONObject item : items) {
+                String name = item.optString("name", "Nuvio");
+                String title = item.optString("title", name);
+                String quality = item.optString("quality", "");
+                String provider = item.optString("_nuvioProvider", name);
+                String url = item.optString("url", "");
+                String label = provider + " · " + title + (quality.isEmpty() ? "" : " · " + quality);
+                TextView row = text("▶  " + label, 13, TEXT, true);
+                row.setBackground(rounded(CARD, dp(12)));
+                row.setFocusable(true);
+                row.setPadding(dp(14), dp(13), dp(14), dp(13));
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+                rp.bottomMargin = dp(6);
+                row.setLayoutParams(rp);
+                row.setOnClickListener(v -> {
+                    try {
+                        Map<String,String> headers = new HashMap<>();
+                        JSONObject h = item.optJSONObject("headers");
+                        if (h != null) {
+                            java.util.Iterator<String> keys = h.keys();
+                            while (keys.hasNext()) { String k = keys.next(); headers.put(k, h.optString(k, "")); }
+                        }
+                        boolean dash = url.toLowerCase(java.util.Locale.ROOT).contains(".mpd");
+                        startActivity(PlayerActivity.open(this, url, dash, headers, new ArrayList<String>(), t.name + " · " + title));
+                    } catch (Exception e) { toast("Link Nuvio tidak dapat dibuka: " + e.getMessage()); }
+                });
+                nuvioResults.addView(row);
+            }
+        });
     }
 
     void episodes() {
