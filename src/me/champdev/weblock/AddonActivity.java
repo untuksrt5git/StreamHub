@@ -47,6 +47,7 @@ public final class AddonActivity extends Activity {
                     App.io.execute(()->{String err=Addons.add(this,u); runOnUiThread(()->{if(isFinishing())return; if(err!=null) toast(err); load();});});
                 }).show();
         });
+        Addons.ensureDefaults(this);
         load();
     }
     int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
