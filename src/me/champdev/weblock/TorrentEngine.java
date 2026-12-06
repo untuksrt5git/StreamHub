@@ -158,7 +158,7 @@ public final class TorrentEngine {
                     while(!th.havePiece(piece) && System.currentTimeMillis()<until && !s.isClosed()) Thread.sleep(250);
                     if(!th.havePiece(piece)) throw new IOException("Menunggu potongan torrent terlalu lama");
                 }
-                int count=(int)Math.min(buffer.length,remaining);
+                long pieceRemaining=pieceLength-((torrentOffset+pos)%pieceLength);\n                int count=(int)Math.min(Math.min(buffer.length,remaining),pieceRemaining);
                 file.seek(pos);
                 int n=file.read(buffer,0,count);
                 if(n<0) throw new EOFException("Data video belum tersedia");
