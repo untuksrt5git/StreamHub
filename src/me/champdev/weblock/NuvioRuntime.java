@@ -1,0 +1,231 @@
+package me.champdev.weblock;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Nuvio-compatible local scraper runner. Plugin code is isolated in a WebView JS context;
+ * the only native bridge exposed to it is bounded HTTP fetch and result capture.
+ */
+final class NuvioRuntime {
+    interface Callback { void onComplete(List<JSONObject> streams, String summary); }
+    private static final int MAX_SCRIPT = 5 * 1024 * 1024;
+    private static final int MAX_BODY = 1024 * 1024;
+    private static final long PLUGIN_TIMEOUT = 45000L;
+    private final Activity activity;
+    private final Callback callback;
+    private final List<NuvioRepos.Provider> providers = new ArrayList<>();
+    private final List<JSONObject> streams = new ArrayList<>();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private WebView web;
+    private FrameLayout host;
+    private int index, completed, failed;
+    private boolean done, waiting;
+
+    static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
+                       int season, int episode, Callback callback) {
+        NuvioRuntime runner = new NuvioRuntime(activity, parent, tmdbId, mediaType, season, episode, callback);
+        runner.start();
+    }
+
+    private final ViewGroup parent;
+    private final String tmdbId, mediaType;
+    private final int season, episode;
+
+    private NuvioRuntime(Activity a, ViewGroup p, String id, String type, int s, int e, Callback cb) {
+        activity=a; parent=p; tmdbId=id; mediaType=type; season=s; episode=e; callback=cb;
+    }
+
+    private void start() {
+        String type = mediaType == null ? "movie" : mediaType.toLowerCase(java.util.Locale.ROOT);
+        for (NuvioRepos.Provider p : NuvioRepos.providers()) {
+            if (!p.enabled || p.scriptUrl == null || p.scriptUrl.isEmpty()) continue;
+            boolean supports = p.types.length == 0;
+            for (String t : p.types) if (t.equalsIgnoreCase(type) || (type.equals("tv") && t.equalsIgnoreCase("series"))) supports=true;
+            if (supports) providers.add(p);
+        }
+        if (providers.isEmpty()) { finish("Tidak ada scraper Nuvio aktif yang mendukung " + type + "."); return; }
+        host = new FrameLayout(activity);
+        host.setBackgroundColor(Color.TRANSPARENT);
+        web = new WebView(activity);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        web.setBackgroundColor(Color.TRANSPARENT);
+        web.setWebChromeClient(new WebChromeClient());
+        web.addJavascriptInterface(new Bridge(), "StreamHubNative");
+        host.addView(web, new FrameLayout.LayoutParams(1,1));
+        parent.addView(host, new ViewGroup.LayoutParams(1,1));
+        web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) { runNext(); }
+        });
+        web.loadDataWithBaseURL("https://streamhub.invalid/", "<!doctype html><html><head><meta charset=utf-8></head><body></body></html>", "text/html", "UTF-8", null);
+    }
+
+    private void runNext() {
+        if (done || waiting) return;
+        if (index >= providers.size()) { finish("Selesai: " + completed + " scraper, " + streams.size() + " link, " + failed + " gagal."); return; }
+        NuvioRepos.Provider provider = providers.get(index++);
+        waiting = true;
+        App.io.execute(() -> {
+            String code = null, error = null;
+            try { code = NuvioRepos.downloadScript(provider.scriptUrl, MAX_SCRIPT); }
+            catch (Exception e) { error = e.getMessage(); }
+            final String source = code, problem = error;
+            main.post(() -> {
+                if (done || activity.isFinishing()) return;
+                if (problem != null || source == null) { failed++; waiting=false; runNext(); return; }
+                execute(provider, source);
+            });
+        });
+    }
+
+    private void execute(NuvioRepos.Provider provider, String code) {
+        final boolean[] returned = {false};
+        Runnable timeout = () -> {
+            if (returned[0] || done) return;
+            returned[0]=true; failed++; waiting=false; runNext();
+        };
+        main.postDelayed(timeout, PLUGIN_TIMEOUT);
+        String wrapper = "(function(){try{" +
+            "var __module={exports:{}};var __exports=__module.exports;" +
+            "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;" +
+            "if(n==='crypto-js')throw new Error('crypto-js belum tersedia di runtime StreamHub');throw new Error('Module '+n+' tidak tersedia di StreamHub');};" +
+            "var __code=" + JSONObject.quote(code) + ";" +
+            "(new Function('module','exports','require',__code))(__module,__exports,__require);" +
+            "var __fn=__module.exports&&__module.exports.getStreams;" +
+            "if(typeof __fn!=='function'&&typeof window.getStreams==='function')__fn=window.getStreams;" +
+            "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
+            "Promise.resolve(__fn(" + JSONObject.quote(tmdbId == null ? "" : tmdbId) + "," +
+            JSONObject.quote(mediaType) + "," + season + "," + episode + ")).then(function(v){StreamHubNative.complete(" +
+            JSONObject.quote(provider.id) + ",JSON.stringify(v||[]));}).catch(function(e){StreamHubNative.fail(" +
+            JSONObject.quote(provider.id) + ",String(e&&e.message||e));});" +
+            "}catch(e){StreamHubNative.fail(" + JSONObject.quote(provider.id) + ",String(e&&e.message||e));}})();";
+        String bootstrap = bootstrapJs();
+        web.evaluateJavascript(bootstrap + wrapper, null);
+        main.postDelayed(() -> {
+            if (!returned[0] && !done) {
+                returned[0]=true; failed++; waiting=false; runNext();
+            }
+        }, PLUGIN_TIMEOUT + 500L);
+        activeProvider = provider;
+        activeReturned = returned;
+    }
+
+    private NuvioRepos.Provider activeProvider;
+    private boolean[] activeReturned;
+
+    private final class Bridge {
+        @JavascriptInterface public String fetch(String url, String method, String headers, String body) {
+            try { return fetchJson(url, method, headers, body); }
+            catch (Exception e) {
+                JSONObject out=new JSONObject();
+                try { out.put("ok",false);out.put("status",0);out.put("body","");out.put("error",e.getMessage());out.put("headers",new JSONObject()); } catch(Exception ignored){}
+                return out.toString();
+            }
+        }
+        @JavascriptInterface public void complete(String id, String json) {
+            main.post(() -> {
+                if (done || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
+                activeReturned[0]=true; completed++;
+                try {
+                    JSONArray a=new JSONArray(json);
+                    for(int i=0;i<a.length();i++){
+                        JSONObject item=a.optJSONObject(i); if(item==null)continue;
+                        String url=item.optString("url","").trim();
+                        if(!url.matches("(?i)^https?://.+"))continue;
+                        item.put("_nuvioProvider",activeProvider.name);
+                        if(item.optString("name","").isEmpty())item.put("name",activeProvider.name);
+                        if(item.optString("title","").isEmpty())item.put("title",item.optString("name",activeProvider.name));
+                        streams.add(item);
+                    }
+                }catch(Exception ignored){}
+                waiting=false; runNext();
+            });
+        }
+        @JavascriptInterface public void fail(String id, String message) {
+            main.post(() -> {
+                if (done || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
+                activeReturned[0]=true; failed++; waiting=false; runNext();
+            });
+        }
+    }
+
+    private String fetchJson(String address, String method, String headersJson, String body) throws Exception {
+        URL u=new URL(address);
+        if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
+        HttpURLConnection c=(HttpURLConnection)u.openConnection();
+        c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(true);
+        c.setRequestMethod(method==null||method.isEmpty()?"GET":method.toUpperCase(java.util.Locale.ROOT));
+        c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+        if(headersJson!=null&&!headersJson.isEmpty()){
+            JSONObject h=new JSONObject(headersJson);Iterator<String> keys=h.keys();
+            while(keys.hasNext()){String k=keys.next();String v=h.optString(k,"");if(!k.equalsIgnoreCase("Host")&&!k.equalsIgnoreCase("Content-Length"))c.setRequestProperty(k,v);}
+        }
+        if(body!=null&&!body.isEmpty()&&!"GET".equalsIgnoreCase(c.getRequestMethod())&&!"HEAD".equalsIgnoreCase(c.getRequestMethod())){
+            c.setDoOutput(true);byte[] bytes=body.getBytes(StandardCharsets.UTF_8);c.getOutputStream().write(bytes);
+        }
+        int status=c.getResponseCode();InputStream in=status>=400?c.getErrorStream():c.getInputStream();
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        if(in!=null){try(InputStream stream=in){byte[] b=new byte[8192];int n,total=0;while((n=stream.read(b))!=-1){total+=n;if(total>MAX_BODY)throw new Exception("Respons scraper melebihi 1 MB");out.write(b,0,n);}}}
+        JSONObject result=new JSONObject();JSONObject responseHeaders=new JSONObject();
+        Map<String,List<String>> fields=c.getHeaderFields();if(fields!=null)for(Map.Entry<String,List<String>> e:fields.entrySet())if(e.getKey()!=null&&!e.getValue().isEmpty())responseHeaders.put(e.getKey().toLowerCase(java.util.Locale.ROOT),e.getValue().get(0));
+        result.put("ok",status>=200&&status<300);result.put("status",status);result.put("body",new String(out.toByteArray(),StandardCharsets.UTF_8));result.put("headers",responseHeaders);
+        c.disconnect();return result.toString();
+    }
+
+    private String bootstrapJs() {
+        return "window.fetch=async function(u,o){o=o||{};var r=JSON.parse(StreamHubNative.fetch(String(u),o.method||'GET',JSON.stringify(o.headers||{}),o.body||''));return {ok:r.ok,status:r.status,headers:{get:function(n){return r.headers[String(n).toLowerCase()]||null;}},text:function(){return Promise.resolve(r.body||'');},json:function(){try{return Promise.resolve(JSON.parse(r.body));}catch(e){return Promise.resolve(null);}}};};" +
+        "window.__streamhubCheerio={load:function(html){var doc=new DOMParser().parseFromString(String(html||''),'text/html');" +
+        "function C(nodes){this.nodes=nodes||[];this.length=this.nodes.length;}" +
+        "C.prototype.each=function(fn){this.nodes.forEach(function(n,i){fn.call(n,i,n);});return this;};" +
+        "C.prototype.get=function(i){return i===undefined?this.nodes:this.nodes[i<0?this.nodes.length+i:i];};" +
+        "C.prototype.toArray=function(){return this.nodes.slice();};" +
+        "C.prototype.eq=function(i){var n=this.get(i);return new C(n?[n]:[]);};C.prototype.first=function(){return this.eq(0);};C.prototype.last=function(){return this.eq(-1);};" +
+        "C.prototype.text=function(){return this.nodes.map(function(n){return n.textContent||'';}).join('');};" +
+        "C.prototype.html=function(){return this.nodes.length?this.nodes[0].innerHTML:null;};" +
+        "C.prototype.attr=function(k){return this.nodes.length?this.nodes[0].getAttribute(k):undefined;};" +
+        "C.prototype.find=function(s){var a=[];this.nodes.forEach(function(n){a=a.concat(Array.from(n.querySelectorAll(s)));});return new C(a);};" +
+        "C.prototype.children=function(){var a=[];this.nodes.forEach(function(n){a=a.concat(Array.from(n.children||[]));});return new C(a);};" +
+        "C.prototype.parent=function(){var a=[];this.nodes.forEach(function(n){if(n.parentElement&&a.indexOf(n.parentElement)<0)a.push(n.parentElement);});return new C(a);};" +
+        "C.prototype.next=function(){return new C(this.nodes.map(function(n){return n.nextElementSibling;}).filter(Boolean));};C.prototype.prev=function(){return new C(this.nodes.map(function(n){return n.previousElementSibling;}).filter(Boolean));};" +
+        "C.prototype.filter=function(fn){return new C(this.nodes.filter(function(n,i){return fn.call(n,i,n);}));};" +
+        "C.prototype.map=function(fn){var a=this.nodes.map(function(n,i){return fn.call(n,i,n);});return {get:function(){return a;},toArray:function(){return a;}};};" +
+        "function $(s){if(s instanceof C)return s;if(s&&s.nodeType)return new C([s]);if(typeof s!=='string')return new C([]);" +
+        "var m=s.match(/^(.*?)\\s*:contains\\((['\"])(.*?)\\2\\)\\s*$/);var q=m?m[1]:s;var a=Array.from(doc.querySelectorAll(q||'*'));if(m)a=a.filter(function(n){return (n.textContent||'').indexOf(m[3])>=0;});return new C(a);}" +
+        "$.html=function(n){return n?n.outerHTML:doc.documentElement.outerHTML;};return $;}};";
+    }
+
+    private void finish(String summary) {
+        if(done)return;done=true;
+        if(web!=null){web.stopLoading();web.removeJavascriptInterface("StreamHubNative");web.destroy();web=null;}
+        if(host!=null&&host.getParent() instanceof ViewGroup)((ViewGroup)host.getParent()).removeView(host);
+        if(callback!=null)callback.onComplete(streams,summary);
+    }
+}
