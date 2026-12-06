@@ -300,20 +300,20 @@ public final class AddonActivity extends Activity {
         });
     }
 
-    /** Starts the embedded torrent server, creates/reuses the engine, then hands its HTTP stream to Media3. */
+    /** Starts the in-process libtorrent engine and hands its loopback HTTP Range URL to Media3. */
     void playTorrent(String hash,String fileIndex,String title,JSONArray trackers){
         if(hash==null||!hash.matches("(?i)[0-9a-f]{40}")){
             toast("InfoHash torrent tidak valid.");return;
         }
-        if(fileIndex==null||!fileIndex.matches("-1|[0-9]+"))fileIndex="-1";
-        final String idx=fileIndex;
-        loading("Menyiapkan mesin torrent lokal...");
+        int selected=-1;
+        try{selected=Integer.parseInt(fileIndex);}catch(Exception ignored){}
+        final int index=selected;
+        final JSONArray sources=trackers==null?new JSONArray():new JSONArray(trackers.toString());
+        loading("Menghubungkan peer dan menyiapkan torrent...");
         App.io.execute(()->{
             String error=null, streamUrl=null;
             try{
-                String base=com.stremio.mobile.server.JniStreamingServerController.start(getApplicationContext(),11470);
-                requestTorrentServer(base+"/"+hash.toLowerCase(java.util.Locale.ROOT)+"/create",trackers);
-                streamUrl=base+"/stream/"+hash.toLowerCase(java.util.Locale.ROOT)+"/"+idx;
+                streamUrl=TorrentEngine.startStream(getApplicationContext(),hash,index,sources);
             }catch(Throwable e){
                 error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
             }
@@ -331,38 +331,4 @@ public final class AddonActivity extends Activity {
         });
     }
 
-    /** A successful HTTP response is required before playback; server JSON errors are surfaced to the user. */
-    static void requestTorrentServer(String address,JSONArray trackers) throws Exception {
-        java.net.HttpURLConnection connection=null;
-        try{
-            JSONObject peerSearch=new JSONObject();
-            peerSearch.put("sources",trackers==null?new JSONArray():trackers);
-            JSONObject payload=new JSONObject();
-            payload.put("peerSearch",peerSearch);
-            byte[] request=payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            connection=(java.net.HttpURLConnection)new java.net.URL(address).openConnection();
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setConnectTimeout(15000);
-            connection.setReadTimeout(60000);
-            connection.setRequestProperty("Accept","application/json");
-            connection.setRequestProperty("Content-Type","application/json; charset=utf-8");
-            connection.setFixedLengthStreamingMode(request.length);
-            java.io.OutputStream output=connection.getOutputStream();
-            output.write(request);output.flush();output.close();
-            int status=connection.getResponseCode();
-            java.io.InputStream in=status>=200&&status<400?connection.getInputStream():connection.getErrorStream();
-            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
-            if(in!=null){byte[] buffer=new byte[4096];int n;while((n=in.read(buffer))!=-1)bytes.write(buffer,0,n);in.close();}
-            String body=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
-            if(status<200||status>=300)throw new Exception("Server torrent HTTP "+status+(body.isEmpty()?"":": "+body));
-            if(!body.isEmpty()){
-                JSONObject result=new JSONObject(body);
-                String serverError=result.optString("error","");
-                if(!serverError.isEmpty())throw new Exception(serverError);
-            }
-        }finally{if(connection!=null)connection.disconnect();}
-    }
-
-    void openExternal(String u){try{startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(u)));}catch(Exception e){toast("Tautan tidak dapat dibuka");}}
 }
