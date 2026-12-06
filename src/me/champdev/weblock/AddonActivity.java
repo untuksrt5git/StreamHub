@@ -32,6 +32,9 @@ public final class AddonActivity extends Activity {
     ScrollView scroll;
     EditText query;
     boolean busy;
+    // Keep detached view trees so Back restores the exact previous screen without refetching.
+    final ArrayList<ArrayList<View>> pageStack = new ArrayList<>();
+    final ArrayList<Integer> pageScrollStack = new ArrayList<>();
     final Handler torrentProgressHandler = new Handler(Looper.getMainLooper());
     Runnable torrentProgressRunnable;
 
@@ -70,6 +73,32 @@ public final class AddonActivity extends Activity {
         TextView t=text(s,14,Color.WHITE,true);t.setGravity(Gravity.CENTER);t.setBackgroundColor(0xFF174A72);
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(8);list.addView(t,p);
         t.setFocusable(true);t.setOnClickListener(v->r.run());
+    }
+    void saveCurrentPage(){
+        ArrayList<View> views=new ArrayList<>();
+        while(list.getChildCount()>0){
+            View child=list.getChildAt(0);
+            list.removeViewAt(0);
+            views.add(child);
+        }
+        pageStack.add(views);
+        pageScrollStack.add(scroll.getScrollY());
+    }
+    boolean restorePreviousPage(){
+        if(pageStack.isEmpty())return false;
+        list.removeAllViews();
+        ArrayList<View> views=pageStack.remove(pageStack.size()-1);
+        int savedY=pageScrollStack.remove(pageScrollStack.size()-1);
+        for(View child:views){
+            if(child.getParent() instanceof android.view.ViewGroup)
+                ((android.view.ViewGroup)child.getParent()).removeView(child);
+            list.addView(child);
+        }
+        scroll.post(()->scroll.scrollTo(0,savedY));
+        return true;
+    }
+    @Override public void onBackPressed(){
+        if(!restorePreviousPage())super.onBackPressed();
     }
     void loading(String s){list.removeAllViews();header("STREMIO");list.addView(text(s,14,MUTED,false));}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
@@ -147,8 +176,7 @@ public final class AddonActivity extends Activity {
                 if(found.isEmpty())list.addView(text(count==0
                     ?"Add-on aktif belum menyediakan katalog dengan fitur search. Tambahkan Cinemeta untuk pencarian film."
                     :"Tidak ditemukan hasil. Periksa koneksi atau coba judul lain.",14,MUTED,false));
-            });
-        });
+            });        });
     }
     boolean catalogSupportsSearch(JSONObject catalog){
         JSONArray extra=catalog.optJSONArray("extra");
@@ -212,6 +240,7 @@ public final class AddonActivity extends Activity {
         });
     }
     void openTitle(Addons.Entry e,String type,String id,String name,JSONObject preview){
+        saveCurrentPage();
         loading("Mengambil detail: "+name);
         App.io.execute(()->{
             JSONObject meta=null; String error=null;
@@ -219,7 +248,7 @@ public final class AddonActivity extends Activity {
             final JSONObject detail=meta;final String err=error;
             runOnUiThread(()->{
                 if(err!=null)toast("Detail gagal: "+err);
-                list.removeAllViews();header(name);action("← KEMBALI",this::load);
+                list.removeAllViews();header(name);action("← KEMBALI",()->restorePreviousPage());
                 JSONArray videos=detail==null?null:detail.optJSONArray("videos");
                 if(videos!=null&&videos.length()>0){
                     list.addView(text("PILIH EPISODE",14,MUTED,true));
@@ -229,7 +258,7 @@ public final class AddonActivity extends Activity {
                         String epType=ep.optString("type",type);
                         action(epName,()->fetchStreams(e,epType,epId,epName));
                     }
-                }else fetchStreams(e,type,id,name);
+                }else fetchStreams(e,type,id,name,false);
             });
         });
     }
@@ -286,6 +315,10 @@ public final class AddonActivity extends Activity {
     }
 
     void fetchStreams(Addons.Entry selectedAddon,String type,String id,String name){
+        fetchStreams(selectedAddon,type,id,name,true);
+    }
+    void fetchStreams(Addons.Entry selectedAddon,String type,String id,String name,boolean preserveCurrentPage){
+        if(preserveCurrentPage)saveCurrentPage();
         loading("Mencari sumber streaming: "+name);
         App.io.execute(()->{
             List<JSONObject> results=new ArrayList<>();
@@ -297,8 +330,7 @@ public final class AddonActivity extends Activity {
             java.util.LinkedHashMap<String,Integer> providerCounts=new java.util.LinkedHashMap<>();
             int checked=0, subtitleProvidersChecked=0;
             for(Addons.Entry provider:Addons.list(this)){
-                if(!provider.enabled)continue;
-                try{
+                if(!provider.enabled)continue;                try{
                     if(!addonSupportsStream(provider,type,id)){
                         if(addonDeclaresResource(provider,"stream"))
                             skippedProviders.add(provider.name+" tidak mendukung tipe/ID "+type+"/"+id);
@@ -352,7 +384,7 @@ public final class AddonActivity extends Activity {
             runOnUiThread(()->{
                 if(isFinishing())return;
                 list.removeAllViews();header(name);
-                action("← KEMBALI",()->openTitle(selectedAddon,type,id,name,new JSONObject()));
+                action("← KEMBALI",()->restorePreviousPage());
                 int direct=0,p2p=0,external=0;
                 for(JSONObject st:results){
                     String url=st.optString("url","").trim(), ext=st.optString("externalUrl","").trim(), hash=st.optString("infoHash","").trim();
@@ -447,8 +479,7 @@ public final class AddonActivity extends Activity {
                                 JSONObject subHeaders=sub.optJSONObject("headers");
                                 JSONObject subHints=sub.optJSONObject("behaviorHints");
                                 JSONObject subProxy=subHints==null?null:subHints.optJSONObject("proxyHeaders");
-                                JSONObject subRequest=subProxy==null?null:subProxy.optJSONObject("request");
-                                if(subRequest!=null)subHeaders=subRequest;
+                                JSONObject subRequest=subProxy==null?null:subProxy.optJSONObject("request");                                if(subRequest!=null)subHeaders=subRequest;
                                 if(subHeaders!=null)try{subtitleHeaders.put(subUrl,subHeaders);}catch(Exception ignored){}
                             }
                             if(!subtitleUrls.isEmpty()){
