@@ -91,6 +91,14 @@ public final class AddonActivity extends Activity {
                     action(title,()->loadCatalog(e,type,id,""));
                 }
                 for(Addons.Entry e:entries){
+                    TextView toggle=text((e.enabled?"● AKTIF · ":"○ NONAKTIF · ")+e.name+" (ketuk untuk "+(e.enabled?"menonaktifkan":"mengaktifkan")+")",12,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
+                    toggle.setFocusable(true);
+                    toggle.setOnClickListener(v->{
+                        Addons.setEnabled(this,e.url,!e.enabled);
+                        toast(e.name+(e.enabled?" dinonaktifkan":" diaktifkan"));
+                        load();
+                    });
+                    list.addView(toggle);
                     TextView remove=text("Hapus "+e.name,12,0xFFFF9A9A,false);
                     remove.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Hapus add-on "+e.name+"?")
                         .setNegativeButton("Batal",null).setPositiveButton("Hapus",(d,w)->{Addons.remove(this,e.url);load();}).show());
