@@ -43,7 +43,12 @@ final class Addons {
                 if (host.contains("hdhub.thevolecitor.qzz.io")) hasHdHub = true;
             }
             JSONArray next = new JSONArray();
-            for (Entry e : current) next.put(toJson(e));
+            boolean enableTorrentioForTest = !App.prefs.getBoolean("torrentio_test_enabled_v1", false);
+            for (Entry e : current) {
+                String host = e.url.toLowerCase(java.util.Locale.ROOT);
+                if (enableTorrentioForTest && host.contains("torrentio.strem.fun")) e.enabled = true;
+                next.put(toJson(e));
+            }
             if (!hasCinemeta) {
                 Entry e = new Entry();
                 e.id = "com.linvo.cinemeta"; e.name = "Cinemeta"; e.description = "Katalog dan metadata film/serial";
@@ -68,11 +73,12 @@ final class Addons {
             if (!hasTorrentio) {
                 Entry e = new Entry();
                 e.id = "com.stremio.torrentio.addon"; e.name = "Torrentio (opsional)";
-                e.description = "Sumber torrent/P2P; dapat dinonaktifkan jika tidak digunakan";
-                e.url = "https://torrentio.strem.fun/manifest.json"; e.enabled = false;
+                e.description = "Sumber torrent/P2P; uji peer dan metadata torrent";
+                e.url = "https://torrentio.strem.fun/manifest.json"; e.enabled = true;
                 next.put(toJson(e));
             }
-            App.prefs.edit().putString(PREF, next.toString()).apply();
+            App.prefs.edit().putString(PREF, next.toString())
+                .putBoolean("torrentio_test_enabled_v1", true).apply();
         }
     }
 
