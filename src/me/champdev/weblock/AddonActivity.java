@@ -228,33 +228,57 @@ public final class AddonActivity extends Activity {
         if(q.isEmpty()){toast("Masukkan judul yang dicari");return;}
         loading("Mencari: "+q);
         App.io.execute(()->{
-            List<Object[]> found=new ArrayList<>();
-            int searched=0;
-            for(Addons.Entry e:Addons.list(this))if(e.enabled)try{
-                JSONObject manifest=Addons.manifest(e.url);
-                JSONArray cats=manifest.optJSONArray("catalogs");
-                if(cats==null)continue;
-                for(int i=0;i<cats.length();i++){
-                    JSONObject c=cats.optJSONObject(i);if(c==null)continue;
-                    if(!catalogSupportsSearch(c))continue;
-                    String type=c.optString("type","movie"),id=c.optString("id","");
-                    if(id.isEmpty())continue;
-                    searched++;
-                    JSONArray a=Addons.metas(e,type,id,"search="+q);
-                    for(int j=0;j<a.length();j++){
-                        JSONObject m=a.optJSONObject(j);
-                        if(m!=null)found.add(new Object[]{e,type,m});
-                    }
+            // Search independent catalog providers concurrently; one slow server must not
+            // hold up every other provider. Keep concurrency modest for older Android devices.
+            final java.util.concurrent.ExecutorService workers=java.util.concurrent.Executors.newFixedThreadPool(4);
+            try{
+                List<Addons.Entry> providers=Addons.list(this);
+                List<java.util.concurrent.Future<List<Object[]>>> tasks=new ArrayList<>();
+                for(Addons.Entry provider:providers)if(provider.enabled){
+                    tasks.add(workers.submit(()->{
+                        List<Object[]> local=new ArrayList<>();
+                        try{
+                            JSONObject manifest=Addons.manifest(provider.url);
+                            JSONArray cats=manifest.optJSONArray("catalogs");
+                            if(cats==null)return local;
+                            for(int i=0;i<cats.length();i++){
+                                JSONObject c=cats.optJSONObject(i);if(c==null||!catalogSupportsSearch(c))continue;
+                                String type=c.optString("type","movie"),catalogId=c.optString("id","");
+                                if(catalogId.isEmpty())continue;
+                                JSONArray metas=Addons.metas(provider,type,catalogId,"search="+q);
+                                for(int j=0;j<metas.length();j++){
+                                    JSONObject m=metas.optJSONObject(j);
+                                    if(m!=null)local.add(new Object[]{provider,type,m});
+                                }
+                            }
+                        }catch(Exception ignored){}
+                        return local;
+                    }));
                 }
-            }catch(Exception ignored){}
-            final int count=searched;
-            runOnUiThread(()->{
-                if(isFinishing())return;
-                renderResults("Hasil pencarian: "+q,found);
-                if(found.isEmpty())list.addView(text(count==0
-                    ?"Add-on aktif belum menyediakan katalog dengan fitur search. Tambahkan Cinemeta untuk pencarian film."
-                    :"Tidak ditemukan hasil. Periksa koneksi atau coba judul lain.",14,MUTED,false));
-            });        });
+                java.util.LinkedHashMap<String,Object[]> unique=new java.util.LinkedHashMap<>();
+                int completed=0;
+                for(java.util.concurrent.Future<List<Object[]>> task:tasks){
+                    try{
+                        for(Object[] row:task.get()){
+                            JSONObject meta=(JSONObject)row[2];
+                            String type=(String)row[1],id=meta.optString("id","");
+                            String key=type+":"+id;
+                            if(!id.isEmpty()&&!unique.containsKey(key))unique.put(key,row);
+                        }
+                    }catch(Exception ignored){}
+                    completed++;
+                }
+                List<Object[]> found=new ArrayList<>(unique.values());
+                final int count=tasks.size();
+                runOnUiThread(()->{
+                    if(isFinishing())return;
+                    renderResults("Hasil pencarian: "+q,found);
+                    if(found.isEmpty())list.addView(text(count==0
+                        ?"Add-on aktif belum menyediakan katalog dengan fitur search. Tambahkan Cinemeta untuk pencarian film."
+                        :"Tidak ditemukan hasil. Periksa koneksi atau coba judul lain.",14,MUTED,false));
+                });
+            }finally{workers.shutdownNow();}
+        });
     }
     boolean catalogSupportsSearch(JSONObject catalog){
         JSONArray extra=catalog.optJSONArray("extra");
