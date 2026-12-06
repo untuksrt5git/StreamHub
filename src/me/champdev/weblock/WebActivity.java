@@ -771,6 +771,10 @@ public class WebActivity extends Activity {
     boolean popupIsAd(String url, long asked, String link) {
         Uri u = Uri.parse(url);
         if (!String.valueOf(u.getScheme()).matches("https?") || u.getHost() == null) return true;
+        String popupHost = u.getHost().toLowerCase(java.util.Locale.ROOT);
+        // This host is a known video handoff used by some embeds. It is cross-site by design,
+        // so do not classify it as an ad solely because it differs from the tapped page.
+        if (popupHost.equals("track.senvarasa.com") || popupHost.endsWith(".track.senvarasa.com")) return false;
         if (link != null && !sameSite(url, link)) return true;
         if (mainNavAt > asked - 800) return true;
         return AdBlock.enabled() && AdBlock.blocked(u.getHost());
