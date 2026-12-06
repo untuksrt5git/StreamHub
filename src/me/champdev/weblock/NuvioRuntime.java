@@ -32,7 +32,8 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary); }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final long PLUGIN_TIMEOUT = 45000L;
+    private static final int MAX_PROVIDERS_PER_SEARCH = 8;
+    private static final long PLUGIN_TIMEOUT = 15000L;
     private final Activity activity;
     private final Callback callback;
     private final List<NuvioRepos.Provider> providers = new ArrayList<>();
@@ -40,7 +41,7 @@ final class NuvioRuntime {
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
     private FrameLayout host;
-    private int index, completed, failed;
+    private int index, completed, failed, skipped;
     private boolean done, waiting;
 
     static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
@@ -63,7 +64,10 @@ final class NuvioRuntime {
             if (!p.enabled || p.scriptUrl == null || p.scriptUrl.isEmpty()) continue;
             boolean supports = p.types.length == 0;
             for (String t : p.types) if (t.equalsIgnoreCase(type) || (type.equals("tv") && t.equalsIgnoreCase("series"))) supports=true;
-            if (supports) providers.add(p);
+            if (supports) {
+                if (providers.size() < MAX_PROVIDERS_PER_SEARCH) providers.add(p);
+                else skipped++;
+            }
         }
         if (providers.isEmpty()) { finish("Tidak ada scraper Nuvio aktif yang mendukung " + type + "."); return; }
         host = new FrameLayout(activity);
@@ -95,7 +99,8 @@ final class NuvioRuntime {
 
     private void runNext() {
         if (done || waiting) return;
-        if (index >= providers.size()) { finish("Selesai: " + completed + " scraper, " + streams.size() + " link, " + failed + " gagal."); return; }
+        if (index >= providers.size()) { finish("Selesai: " + completed + " scraper, " + streams.size() + " link, " + failed + " gagal." +
+            (skipped > 0 ? " " + skipped + " scraper lain dilewati; nonaktifkan scraper yang tidak dipakai agar prioritas bergeser." : "")); return; }
         NuvioRepos.Provider provider = providers.get(index++);
         waiting = true;
         App.io.execute(() -> {
