@@ -440,7 +440,8 @@ public final class AddonActivity extends Activity {
                         String torrentLabel=label;
                         if(torrentLabel.equalsIgnoreCase(provider)||torrentLabel.equalsIgnoreCase("Sumber streaming"))
                             torrentLabel=(provider.isEmpty()?"Torrent":provider)+" · "+hash.substring(0,Math.min(7,hash.length()));
-                        action("▶ TORRENT P2P · "+torrentLabel,()->playTorrent(torrentHash,torrentIndex,torrentTitle,torrentSources));
+                        final String shownTorrentLabel=torrentLabel;
+                        action("▶ TORRENT P2P · "+shownTorrentLabel,()->playTorrent(torrentHash,torrentIndex,torrentTitle,torrentSources));
                     }else if(!ext.isEmpty()){final String target=ext;action("BUKA TAUTAN · "+label,()->openExternal(target));}
                     else if(!yt.isEmpty()){final String target="https://www.youtube.com/watch?v="+yt;action("YOUTUBE · "+label,()->openExternal(target));}
                 }
