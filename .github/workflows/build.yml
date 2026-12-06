@@ -32,28 +32,28 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-34" "build-tools;35.0.0" > /dev/null
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install Rust Android targets
-        run: rustup target add aarch64-linux-android armv7-linux-androideabi
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-
-      - name: Build Stremio torrent server (librqbit)
+      - name: Fetch jlibtorrent Android libraries
         run: |
-          git clone https://github.com/stremio-native/stream-server.git "$RUNNER_TEMP/stream-server"
-          cd "$RUNNER_TEMP/stream-server"
-          git checkout f585ab6eda9b1411034548c131bb0dc30c6f5f9e
-          # NNTP/Usenet TLS is part of upstream server; build its OpenSSL dependency for Android.
-          sed -i 's/^native-tls = "0.2.14"$/native-tls = { version = "0.2.14", features = ["vendored"] }/' server/Cargo.toml
-          # Upstream librqbit-only cfg path references EngineCacheConfig without importing it.
-          sed -i '1i use crate::backend::priorities::EngineCacheConfig;' enginefs/src/lib.rs
-          # enginefs enables libtorrent by default as a path dependency; disable it so librqbit is the only backend.
-          sed -i 's#enginefs = { path = "../enginefs" }#enginefs = { path = "../enginefs", default-features = false }#' server/Cargo.toml
-          grep -q 'native-tls = { version = "0.2.14", features = \["vendored"\] }' server/Cargo.toml
-          cargo ndk -t armeabi-v7a -t arm64-v8a --platform 26 -o "$GITHUB_WORKSPACE/jni" build --release -p server --no-default-features --features librqbit
+          set -e
+          VERSION=2.0.12.9
+          BASE=https://dl.frostwire.com/maven/com/frostwire
+          mkdir -p libs jni/armeabi-v7a jni/arm64-v8a
+          curl -fL "$BASE/jlibtorrent/$VERSION/jlibtorrent-$VERSION.jar" -o "libs/jlibtorrent-$VERSION.jar"
+          for ABI in arm arm64; do
+            ARTIFACT="jlibtorrent-android-$ABI"
+            curl -fL "$BASE/$ARTIFACT/$VERSION/$ARTIFACT-$VERSION.jar" -o "libs/$ARTIFACT-$VERSION.jar"
+            case "$ABI" in arm) TARGET=armeabi-v7a ;; arm64) TARGET=arm64-v8a ;; esac
+            ENTRY=$(jar tf "libs/$ARTIFACT-$VERSION.jar" | grep -E "(^|/)libjlibtorrent\\.so$" | grep "$ABI" | head -1)
+            if [ -z "$ENTRY" ]; then
+              echo "Native libjlibtorrent.so for $ABI was not found in $ARTIFACT"
+              jar tf "libs/$ARTIFACT-$VERSION.jar" | head -80
+              exit 1
+            fi
+            unzip -p "libs/$ARTIFACT-$VERSION.jar" "$ENTRY" > "jni/$TARGET/libjlibtorrent.so"
+            test -s "jni/$TARGET/libjlibtorrent.so"
+          done
+          echo "jlibtorrent native libraries:"
+          find jni -type f -ls
 
       - name: Test the WARP helper
         working-directory: warp
