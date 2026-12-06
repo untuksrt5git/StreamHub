@@ -3180,7 +3180,17 @@ public class Home extends Activity {
             String sourcePage = pageUrl.matches("(?i)^https?://.+") ? pageUrl : playUrl;
             String playbackHost = Uri.parse(sourcePage).getHost();
             if (playbackHost == null || playbackHost.isEmpty()) playbackHost = title;
-            if (isDirectMediaUrl(playUrl)) {
+            String sourceHostLower = playbackHost.toLowerCase(java.util.Locale.ROOT).replaceFirst("^www\\.", "");
+            boolean pornx11Source = sourceHostLower.equals("pornx11.com") || sourceHostLower.endsWith(".pornx11.com");
+            if (pornx11Source && !isDirectMediaUrl(playUrl)) {
+                // pornx11.com lists LuluStream in an iframe. Resolve that embed in a real
+                // WebView first so its scripts, cookies and media request headers are available.
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Referer", sourcePage);
+                String resolverUrl = playUrl.matches("(?i)^https?://.+") ? playUrl : sourcePage;
+                if (resolverUrl.equals(sourcePage)) headers.put("Origin", "https://pornx11.com");
+                startActivity(NuvioResolverActivity.open(this, resolverUrl, "", headers, title));
+            } else if (isDirectMediaUrl(playUrl)) {
                 Map<String, String> headers = new HashMap<>();
                 headers.put("Referer", sourcePage);
                 String lower = playUrl.toLowerCase(java.util.Locale.ROOT);
