@@ -2448,7 +2448,8 @@ public class PlayerActivity extends Activity {
         // Stremio inline subtitles often have extensionless URLs or require request headers.
         // Fetch them to a local UTF-8 file and detect the real format before Media3 parses them.
         if (getIntent().getBooleanExtra("addon_stream", false)) {
-            if (!getIntent().getStringArrayListExtra("subs").isEmpty()) fetchAddonSubtitleTracks(++subtitleRequest);
+            ArrayList<String> addonSubs = getIntent().getStringArrayListExtra("subs");
+            if (addonSubs != null && !addonSubs.isEmpty()) fetchAddonSubtitleTracks(++subtitleRequest);
             if (!canSearchSubs()) return;
         }
         if (!canSearchSubs()) return;
@@ -2500,8 +2501,7 @@ public class PlayerActivity extends Activity {
         App.io.execute(() -> {
             List<MediaItem.SubtitleConfiguration> local = new ArrayList<>();
             List<String> failed = new ArrayList<>();
-            String preferred = androidx.media3.common.util.Util.normalizeLanguageCode(Subs.preferred());
-            for (int i = 0; i < urls.size(); i++) {
+                for (int i = 0; i < urls.size(); i++) {
                 String address = urls.get(i);
                 String lang = languageMap.optString(address, "und");
                 String label = labelMap.optString(address, Subs.language(lang));
@@ -2541,8 +2541,7 @@ public class PlayerActivity extends Activity {
                     MediaItem.SubtitleConfiguration.Builder config = new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(fetched.file))
                         .setId("addon-local-" + i).setMimeType(mime).setLanguage(lang)
                         .setLabel(label + " · StreamHub");
-                    if (local.isEmpty() || (!preferred.isEmpty() && androidx.media3.common.util.Util.normalizeLanguageCode(lang).equals(preferred)))
-                        config.setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
+                    if (local.isEmpty()) config.setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
                     local.add(config.build());
                 } catch (Exception e) {
                     failed.add(label + ": " + (e.getMessage() == null ? "unduhan gagal" : e.getMessage()));
