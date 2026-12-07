@@ -348,8 +348,33 @@ public class TitleActivity extends Home {
                     if (resolverProvider.contains("lulu") || resolverUrl.contains("lulustream")) {
                         startActivity(NuvioResolverActivity.open(this, url, mime, headers, t.name + " · " + title));
                     } else {
-                        startActivity(PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title)
-                            .putExtra("addon_stream", true).putExtra("nuvio_stream", true));
+                        // Keep the remaining Nuvio HTTP sources with their own MIME type and
+                        // Stremio behaviorHints request headers. PlayerActivity can try the next
+                        // source automatically if this CDN answers with HTTP 403/404/5xx.
+                        org.json.JSONArray fallbacks = new org.json.JSONArray();
+                        java.util.HashSet<String> seen = new java.util.HashSet<>();
+                        seen.add(url);
+                        boolean afterSelected = false;
+                        for (JSONObject candidate : nuvioFound) {
+                            String candidateUrl = candidate.optString("url", "").trim();
+                            if (candidateUrl.isEmpty() || seen.contains(candidateUrl)) continue;
+                            seen.add(candidateUrl);
+                            Map<String,String> candidateHeaders = new HashMap<>();
+                            JSONObject candidateHints = candidate.optJSONObject("behaviorHints");
+                            JSONObject candidateProxy = candidateHints == null ? null : candidateHints.optJSONObject("proxyHeaders");
+                            copyHeaders(candidateHeaders, candidate.optJSONObject("headers"));
+                            copyHeaders(candidateHeaders, candidateProxy == null ? null : candidateProxy.optJSONObject("request"));
+                            JSONObject alternative = new JSONObject();
+                            alternative.put("url", candidateUrl);
+                            alternative.put("mime", nuvioMime(candidate, candidateUrl));
+                            alternative.put("headers", new JSONObject(candidateHeaders));
+                            alternative.put("title", candidate.optString("title", candidate.optString("name", "Nuvio")));
+                            fallbacks.put(alternative);
+                        }
+                        android.content.Intent play = PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title)
+                            .putExtra("addon_stream", true).putExtra("nuvio_stream", true);
+                        if (fallbacks.length() > 0) play.putExtra("nuvio_fallbacks", fallbacks.toString());
+                        startActivity(play);
                     }
                 } catch (Exception e) { toast("Link Nuvio tidak dapat dibuka: " + e.getMessage()); }
             });
