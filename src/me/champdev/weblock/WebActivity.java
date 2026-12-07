@@ -792,6 +792,10 @@ public class WebActivity extends Activity {
         // This host is a known video handoff used by some embeds. It is cross-site by design,
         // so do not classify it as an ad solely because it differs from the tapped page.
         if (popupHost.equals("track.senvarasa.com") || popupHost.endsWith(".track.senvarasa.com")) return false;
+        // A popup opened from a video-area tap often has no anchor URL to compare.
+        // In that case only allow it when it stays on the source site; this stops
+        // ad/pop-under destinations without blocking a real tapped link.
+        if (link == null && !sameSite(url, siteUrl)) return true;
         if (link != null && !sameSite(url, link)) return true;
         if (mainNavAt > asked - 800) return true;
         return AdBlock.enabled() && AdBlock.blocked(u.getHost());
