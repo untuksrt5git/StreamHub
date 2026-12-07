@@ -16,6 +16,7 @@ import java.util.List;
 final class NuvioRepos {
     static final String DEFAULT_MANIFEST = "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json";
     static final String DIRECT_STREAMS_MANIFEST = "https://raw.githubusercontent.com/phuanh004/direct-streams-providers/refs/heads/main/manifest.json";
+    static final String COMMUNITY_SCRAPERS_MANIFEST = "https://raw.githubusercontent.com/b0dr7/nuvio-scrapers/refs/heads/main/manifest.json";
     private static final String PREF_REPOS = "nuvio_repositories_v1";
     private static final String PREF_PROVIDERS = "nuvio_providers_v1";
     private static final int MAX_BYTES = 1024 * 1024;
@@ -33,13 +34,14 @@ final class NuvioRepos {
 
     static void ensureDefault(Context c) {
         JSONArray repos = readArray(PREF_REPOS);
-        boolean hasDefault = false, hasDirectStreams = false;
+        boolean hasDefault = false, hasDirectStreams = false, hasCommunityScrapers = false;
         for (int i=0;i<repos.length();i++) {
             JSONObject o=repos.optJSONObject(i);
             if(o==null)continue;
             String url=o.optString("manifestUrl","");
             if(DEFAULT_MANIFEST.equals(url))hasDefault=true;
             if(DIRECT_STREAMS_MANIFEST.equals(url))hasDirectStreams=true;
+            if(COMMUNITY_SCRAPERS_MANIFEST.equals(url))hasCommunityScrapers=true;
         }
         boolean changed=false;
         try {
@@ -54,6 +56,13 @@ final class NuvioRepos {
                 JSONObject o=new JSONObject();
                 o.put("name","Direct Streams Providers (7Movies + Movy)");
                 o.put("manifestUrl",DIRECT_STREAMS_MANIFEST);
+                repos.put(o);
+                changed=true;
+            }
+            if(!hasCommunityScrapers){
+                JSONObject o=new JSONObject();
+                o.put("name","Community Scrapers (HydraHD + Laroza · opsional)");
+                o.put("manifestUrl",COMMUNITY_SCRAPERS_MANIFEST);
                 repos.put(o);
                 changed=true;
             }
@@ -116,6 +125,10 @@ final class NuvioRepos {
                     // FlyStream needs a separate browser-challenge companion server; keep it
                     // disabled on first install so it cannot waste a scraper slot or time out.
                     if(DIRECT_STREAMS_MANIFEST.equals(repo.manifestUrl) && "flystream".equalsIgnoreCase(id))
+                        enabled=false;
+                    // HydraHD/Laroza can take much longer while resolving rotating embed hosts.
+                    // Keep these community scrapers opt-in until the user enables them.
+                    if(COMMUNITY_SCRAPERS_MANIFEST.equals(repo.manifestUrl))
                         enabled=false;
                     for(int k=0;k<current.length();k++){
                         JSONObject old=current.optJSONObject(k);
