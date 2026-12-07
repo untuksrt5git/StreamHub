@@ -15,6 +15,7 @@ import java.util.List;
 /** Isolated repository and scraper registry for Nuvio-style local scraper manifests. */
 final class NuvioRepos {
     static final String DEFAULT_MANIFEST = "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json";
+    static final String DIRECT_STREAMS_MANIFEST = "https://raw.githubusercontent.com/phuanh004/direct-streams-providers/refs/heads/main/manifest.json";
     private static final String PREF_REPOS = "nuvio_repositories_v1";
     private static final String PREF_PROVIDERS = "nuvio_providers_v1";
     private static final int MAX_BYTES = 1024 * 1024;
@@ -32,16 +33,31 @@ final class NuvioRepos {
 
     static void ensureDefault(Context c) {
         JSONArray repos = readArray(PREF_REPOS);
+        boolean hasDefault = false, hasDirectStreams = false;
         for (int i=0;i<repos.length();i++) {
             JSONObject o=repos.optJSONObject(i);
-            if(o!=null && DEFAULT_MANIFEST.equals(o.optString("manifestUrl"))) return;
+            if(o==null)continue;
+            String url=o.optString("manifestUrl","");
+            if(DEFAULT_MANIFEST.equals(url))hasDefault=true;
+            if(DIRECT_STREAMS_MANIFEST.equals(url))hasDirectStreams=true;
         }
+        boolean changed=false;
         try {
-            JSONObject o=new JSONObject();
-            o.put("name","All-in-One-Nuvio");
-            o.put("manifestUrl",DEFAULT_MANIFEST);
-            repos.put(o);
-            App.prefs.edit().putString(PREF_REPOS,repos.toString()).apply();
+            if(!hasDefault){
+                JSONObject o=new JSONObject();
+                o.put("name","All-in-One-Nuvio");
+                o.put("manifestUrl",DEFAULT_MANIFEST);
+                repos.put(o);
+                changed=true;
+            }
+            if(!hasDirectStreams){
+                JSONObject o=new JSONObject();
+                o.put("name","Direct Streams Providers (7Movies + Movy)");
+                o.put("manifestUrl",DIRECT_STREAMS_MANIFEST);
+                repos.put(o);
+                changed=true;
+            }
+            if(changed)App.prefs.edit().putString(PREF_REPOS,repos.toString()).commit();
         } catch(Exception ignored) {}
     }
 
@@ -97,6 +113,10 @@ final class NuvioRepos {
                     String filename=raw.optString("filename","").trim();
                     if(id.isEmpty()||filename.isEmpty())continue;
                     boolean enabled=raw.optBoolean("enabled",true);
+                    // FlyStream needs a separate browser-challenge companion server; keep it
+                    // disabled on first install so it cannot waste a scraper slot or time out.
+                    if(DIRECT_STREAMS_MANIFEST.equals(repo.manifestUrl) && "flystream".equalsIgnoreCase(id))
+                        enabled=false;
                     for(int k=0;k<current.length();k++){
                         JSONObject old=current.optJSONObject(k);
                         if(old!=null && id.equals(old.optString("id")) && repo.manifestUrl.equals(old.optString("repositoryUrl"))){
