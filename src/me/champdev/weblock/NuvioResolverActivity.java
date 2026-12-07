@@ -36,6 +36,9 @@ public final class NuvioResolverActivity extends Activity {
     private WebView web;
     private TextView status;
     private boolean handedOff;
+    private boolean directMediaFallback;
+    private View fullScreenView;
+    private WebChromeClient.CustomViewCallback fullScreenCallback;
     private String title = "StreamHub";
     private String initialUrl = "";
     private String initialMime = "";
@@ -52,11 +55,23 @@ public final class NuvioResolverActivity extends Activity {
             .putExtra("title", title == null ? "LuluStream" : title);
     }
 
+    /** In-app WebView fallback for Nuvio direct media URLs Media3 cannot sniff/read. */
+    public static android.content.Intent openDirectMedia(android.content.Context context, String url,
+                                                         Map<String,String> headers, String title) {
+        return new android.content.Intent(context, NuvioResolverActivity.class)
+            .putExtra("url", url)
+            .putExtra("mime", "")
+            .putExtra("headers", new JSONObject(headers == null ? new HashMap<String,String>() : headers).toString())
+            .putExtra("title", title == null ? "Nuvio" : title)
+            .putExtra("directMediaFallback", true);
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         initialUrl = getIntent().getStringExtra("url");
         initialMime = getIntent().getStringExtra("mime");
         title = getIntent().getStringExtra("title");
+        directMediaFallback = getIntent().getBooleanExtra("directMediaFallback", false);
         if (initialUrl == null || !initialUrl.matches("(?i)^https?://.+")) { finish(); return; }
         if (title == null) title = "StreamHub";
         try {
@@ -84,7 +99,9 @@ public final class NuvioResolverActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
 
         status = new TextView(this);
-        status.setText("StreamHub: memuat halaman dan mencari video…  •  Ketuk halaman jika perlu menekan Play");
+        status.setText(directMediaFallback
+            ? "StreamHub · mode WebView untuk link Nuvio yang tidak terbaca player native. Ketuk untuk menyembunyikan pesan."
+            : "StreamHub: memuat halaman dan mencari video…  •  Ketuk halaman jika perlu menekan Play");
         status.setTextColor(Color.WHITE);
         status.setTextSize(12);
         status.setGravity(Gravity.CENTER_VERTICAL);
@@ -95,14 +112,31 @@ public final class NuvioResolverActivity extends Activity {
         status.setOnClickListener(v -> status.setVisibility(View.GONE));
         setContentView(root);
 
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (fullScreenView != null) { callback.onCustomViewHidden(); return; }
+                fullScreenView = view;
+                fullScreenCallback = callback;
+                view.setBackgroundColor(Color.BLACK);
+                root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+                root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+            @Override public void onHideCustomView() {
+                if (fullScreenView == null) return;
+                root.removeView(fullScreenView);
+                fullScreenView = null;
+                root.setSystemUiVisibility(0);
+                if (fullScreenCallback != null) fullScreenCallback.onCustomViewHidden();
+                fullScreenCallback = null;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 pageReferer = url == null ? initialUrl : url;
             }
             @Override public void onPageFinished(WebView view, String url) {
                 pageReferer = url == null ? initialUrl : url;
-                inspectVideoElements();
+                if (!directMediaFallback) inspectVideoElements();
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
@@ -117,14 +151,14 @@ public final class NuvioResolverActivity extends Activity {
                 return u == null || (!"http".equalsIgnoreCase(u.getScheme()) && !"https".equalsIgnoreCase(u.getScheme()));
             }
             @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-                observeMedia(url, null);
+                if (!directMediaFallback) observeMedia(url, null);
                 return null;
             }
             @TargetApi(21)
             @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Map<String,String> headers = new HashMap<>();
                 try { headers.putAll(request.getRequestHeaders()); } catch (Exception ignored) { }
-                observeMedia(request.getUrl() == null ? "" : request.getUrl().toString(), headers);
+                if (!directMediaFallback) observeMedia(request.getUrl() == null ? "" : request.getUrl().toString(), headers);
                 return null;
             }
         });
@@ -229,6 +263,10 @@ public final class NuvioResolverActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (fullScreenView != null) {
+            if (web != null && web.getWebChromeClient() != null) ((WebChromeClient) web.getWebChromeClient()).onHideCustomView();
+            return;
+        }
         if (web != null && web.canGoBack() && !handedOff) web.goBack();
         else super.onBackPressed();
     }
