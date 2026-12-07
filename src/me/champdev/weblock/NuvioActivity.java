@@ -59,7 +59,7 @@ public final class NuvioActivity extends Activity {
         list.addView(text("DAFTAR SCRAPER",14,ACCENT,true));
         renderProviders("");
         list.addView(text("CARA MENGGUNAKAN",14,ACCENT,true));
-        list.addView(text("Buka tab Add-ons lalu pilih Nuvio · Katalog & Streaming untuk menjelajah film/serial, kategori, dan pencarian tanpa bergantung pada katalog StreamHub. Pilih judul lalu jalankan Cari sumber Nuvio pada halaman detail. Aktifkan scraper yang ingin dipakai di daftar ini; maksimal 8 scraper dijalankan per kelompok agar perangkat tidak macet. Jika satu kelompok tidak menemukan link, kelompok berikutnya dicoba otomatis; jika sudah ada hasil, tombol Lanjutkan tersedia untuk mencari sumber alternatif. Link HTTP/HTTPS yang ditemukan diteruskan ke StreamHub Player. Scraper yang membutuhkan API atau modul Node.js khusus mungkin belum kompatibel; hasil P2P/magnet belum ditampilkan sebagai link langsung.",12,MUTED,false));
+        list.addView(text("Buka tab Add-ons lalu pilih Nuvio · Katalog & Streaming untuk menjelajah film/serial, kategori, dan pencarian tanpa bergantung pada katalog StreamHub. Pilih judul lalu jalankan Cari sumber Nuvio pada halaman detail. Aktifkan scraper yang ingin dipakai di daftar ini; maksimal 12 scraper dijalankan per kelompok secara berurutan agar perangkat tidak macet. Jika kelompok selesai tanpa link, tekan Lanjutkan untuk mencoba kelompok berikutnya; pencarian tidak berjalan otomatis tanpa batas. Link HTTP/HTTPS yang ditemukan diteruskan ke StreamHub Player. Runtime mendukung fetch HTTP terbatas, Promise, parser HTML dasar, dan getStreams() menuju StreamHub Player. Plugin yang memerlukan Node.js, modul khusus, browser challenge, atau server pendamping mungkin belum kompatibel. Hasil P2P/magnet tidak ditampilkan sebagai link langsung.",12,MUTED,false));
         list.addView(text("KEAMANAN",14,ACCENT,true));
         list.addView(text("Kode scraper pihak ketiga dijalankan dalam konteks JavaScript terpisah dengan akses native dibatasi pada permintaan HTTP dan pengembalian hasil. Tambahkan repository hanya dari sumber yang dipercaya.",12,MUTED,false));
     }
@@ -85,7 +85,7 @@ public final class NuvioActivity extends Activity {
             TextView row=text((p.enabled?"● ":"○ ")+p.name+"  ·  v"+p.version+"\n"+p.description+"\n"+types+" · "+p.repository,12,p.enabled?0xFF8DE0B0:MUTED,false);
             row.setBackgroundColor(CARD);row.setFocusable(true);
             row.setOnClickListener(v->{
-                // Nuvio plugin JS execution is intentionally not represented as ready until a compatible runtime exists.
+                // Nuvio JavaScript runtime is available; preserve the exact repository URL when toggling a provider.
                 NuvioRepos.setEnabled(p.id,findRepositoryUrl(p),!p.enabled);
                 toast(p.name+(p.enabled?" dinonaktifkan":" diaktifkan")+" (status konfigurasi disimpan)");
                 render();
@@ -95,6 +95,7 @@ public final class NuvioActivity extends Activity {
         if(shown==0)list.addView(text(providers.isEmpty()?"Belum ada scraper. Tekan Sinkronkan Repository.":"Tidak ada scraper yang cocok.",12,MUTED,false));
     }
     private String findRepositoryUrl(NuvioRepos.Provider p){
+        if(p!=null && p.repositoryUrl!=null && !p.repositoryUrl.isEmpty())return p.repositoryUrl;
         for(NuvioRepos.Repository r:NuvioRepos.repositories())if(r.name.equals(p.repository))return r.manifestUrl;
         return NuvioRepos.DEFAULT_MANIFEST;
     }
