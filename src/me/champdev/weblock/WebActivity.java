@@ -633,6 +633,12 @@ public class WebActivity extends Activity {
         if (ref != null) hd.put("Referer", ref);
         if (origin == null && ref != null && !originOf(ref).equals(originOf(h.url))) origin = originOf(ref);
         if (origin != null) hd.put("Origin", origin);
+        // Some LuluStream CDN hosts require the session cookies that WebView sends
+        // with its media request. The sniffer records Referer / Origin, but cookies
+        // are not exposed in WebResourceRequest headers, so read them from CookieManager.
+        String streamCookie = CookieManager.getInstance().getCookie(h.url);
+        if (streamCookie != null && !streamCookie.trim().isEmpty()) hd.put("Cookie", streamCookie);
+        hd.put("Accept", "*/*");
         // Keep the page's own player quiet underneath
         web.evaluateJavascript("postMessage({fp:'pause',hold:1},'*');document.querySelectorAll('video,audio').forEach(m=>m.pause());var c=document.getElementById('fp-native');c&&c.remove()", null);
         Intent in = getIntent();
