@@ -1089,6 +1089,9 @@ public class PlayerActivity extends Activity {
     boolean debugOn;
     final long createdAt = SystemClock.elapsedRealtime();
     long readyAt;   // the first time the video was ready to play, for "opened in"
+    static final long[] RETRY_WAIT = {2000, 4000, 8000, 15000, 30000};
+    int retries;
+    long lastRetryAt;
     final Runnable debugTick = new Runnable() {
         @Override public void run() {
             if (!debugOn || player == null || isFinishing() || offScreen) return;
@@ -1461,6 +1464,7 @@ public class PlayerActivity extends Activity {
             @Override public void onCues(CueGroup group) { showCues(group); }
 
             @Override public void onPlayerError(PlaybackException e) {
+                if (reconnect(e)) return;
                 // Some Nuvio providers expose an extension-labeled endpoint whose bytes are not
                 // a valid MP4/known container. Fall back once to StreamHub's embedded WebView
                 // media controls instead of leaving the user at an unsupported-container error.
@@ -1756,6 +1760,28 @@ public class PlayerActivity extends Activity {
 
     void say(String s) {
         say(s, 1200);
+    }
+
+    /** Retry expiring IPTV/live links at the live edge. Site VOD errors are left to the page/player fallback. */
+    boolean reconnect(PlaybackException e) {
+        boolean behind = e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW;
+        if (!getIntent().hasExtra("mime") && !behind) return false;
+        if (readyAt == 0 && !behind) return false;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastRetryAt > 120000) retries = 0;
+        if (retries >= RETRY_WAIT.length || isFinishing()) return false;
+        long wait = behind ? 0 : RETRY_WAIT[retries];
+        retries++;
+        lastRetryAt = now + wait;
+        say("Koneksi terputus. Menyambungkan ulang (" + retries + "/" + RETRY_WAIT.length + ")…", wait + 3000);
+        App.main.postDelayed(() -> {
+            if (isFinishing() || player == null) return;
+            if (behind) player.seekToDefaultPosition();
+            else player.setMediaItem(mediaItem.build());
+            player.prepare();
+            player.play();
+        }, wait);
+        return true;
     }
 
     /** A notice for `ms`: a reason (why a download is not started) needs time to be read. */
