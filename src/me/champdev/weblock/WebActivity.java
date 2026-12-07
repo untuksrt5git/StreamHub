@@ -338,28 +338,28 @@ public class WebActivity extends Activity {
             wl.topMargin = h;
         }
         root.addView(web, wl);
-        // Native overlay is independent of the website DOM, so it remains available on pages
-        // (such as OMG.xxx) that delay or remove the injected in-page player chip.
+        // Keep a compact icon-only fallback action. The in-page chip already carries
+        // the player label; a wide text banner covered site controls and video content.
         nativePlayButton = new TextView(this);
-        nativePlayButton.setText("▶  PUTAR DENGAN STREAMHUB PLAYER");
+        nativePlayButton.setText("▶");
+        nativePlayButton.setContentDescription("StreamHub Player");
         nativePlayButton.setTextColor(Color.WHITE);
-        nativePlayButton.setTextSize(App.tv ? 15 : 13);
+        nativePlayButton.setTextSize(21);
         nativePlayButton.setTypeface(null, Typeface.BOLD);
         nativePlayButton.setGravity(Gravity.CENTER);
-        int playPadH = Home.dp(this, 16), playPadV = Home.dp(this, 12);
-        nativePlayButton.setPadding(playPadH, playPadV, playPadH, playPadV);
+        nativePlayButton.setPadding(0, 0, 0, 0);
         android.graphics.drawable.GradientDrawable playBg = new android.graphics.drawable.GradientDrawable();
-        playBg.setColor(Color.rgb(11, 23, 40));
-        playBg.setCornerRadius(Home.dp(this, 24));
-        playBg.setStroke(Home.dp(this, 2), Color.rgb(255, 59, 92));
+        playBg.setColor(Color.rgb(20, 75, 110));
+        playBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         nativePlayButton.setBackground(playBg);
-        nativePlayButton.setElevation(Home.dp(this, 10));
+        nativePlayButton.setElevation(Home.dp(this, 5));
         nativePlayButton.setVisibility(View.GONE);
         nativePlayButton.setOnClickListener(v -> playNative());
-        FrameLayout.LayoutParams playLp = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        playLp.bottomMargin = Home.dp(this, App.tv ? 28 : 22);
+        int playSize = Home.dp(this, 46);
+        FrameLayout.LayoutParams playLp = new FrameLayout.LayoutParams(playSize, playSize,
+            Gravity.BOTTOM | Gravity.END);
+        playLp.bottomMargin = Home.dp(this, 18);
+        playLp.rightMargin = Home.dp(this, 14);
         root.addView(nativePlayButton, playLp);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(ColorStateList.valueOf(Home.ACCENT));
