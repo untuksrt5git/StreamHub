@@ -619,9 +619,39 @@ public class WebActivity extends Activity {
     int scanGen, listsGen;   // the newest scan asked for, and the scan the Servers / Quality lists come from
     final Runnable waitedHandoff = () -> { handoffWaiting = false; if (resumed && !isFinishing() && !holdForEpisode && sniffer.best() != null) playNative(); };
 
+    // LuluStream's CDN denies ExoPlayer requests with HTTP 403, while UC Browser can
+    // play the original page using its own Chromium session and media pipeline. For
+    // tnmr.org only, hand the PAGE (not the extracted CDN URL) to UC Browser so its
+    // player can run the site's JavaScript, redirects, cookies and media setup.
+    void openLuluInUcBrowser(String pageUrl) {
+        if (pageUrl == null || !pageUrl.matches("(?i)^https?://.+")) {
+            toast("Alamat halaman LuluStream tidak valid.");
+            return;
+        }
+        Intent uc = new Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl));
+        uc.setPackage("com.UCMobile.intl");
+        try {
+            startActivity(uc);
+            toast("Membuka halaman LuluStream di UC Browser...");
+        } catch (ActivityNotFoundException missingUc) {
+            Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl));
+            try {
+                startActivity(Intent.createChooser(browser, "Buka LuluStream dengan browser"));
+            } catch (ActivityNotFoundException noBrowser) {
+                toast("Browser tidak ditemukan. Halaman tetap terbuka di StreamHub.");
+            }
+        }
+    }
+
     void playNative() {
         Sniffer.Hit h = sniffer.lastSeen();   // also the stream held back by a switch that did not happen
         if (h == null) { toast(App.t(R.string.web_no_video)); return; }
+        String mediaHost = Uri.parse(h.url).getHost();
+        if (mediaHost != null && (mediaHost.equalsIgnoreCase("tnmr.org") ||
+            mediaHost.toLowerCase(java.util.Locale.ROOT).endsWith(".tnmr.org"))) {
+            openLuluInUcBrowser(web.getUrl());
+            return; // Do not pause the working embedded player or send the CDN URL to ExoPlayer.
+        }
         if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
         sniffer.handedOff(h);
         if (fullscreen != null) chrome.onHideCustomView();
