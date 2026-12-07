@@ -310,10 +310,8 @@ public class TitleActivity extends Home {
             nuvioStatus.setText(summary);
             nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
             renderNuvioResults();
-            if (nuvioFound.isEmpty() && nextOffset < totalProviders) {
-                runNuvioBatch(nextOffset);
-            } else if (nuvioFound.isEmpty()) {
-                nuvioResults.addView(text("Semua scraper aktif sudah dicoba. Periksa repository, koneksi, atau kompatibilitas scraper.", 12, MUTED, false));
+            if (nuvioFound.isEmpty() && nextOffset >= totalProviders) {
+                nuvioResults.addView(text("Batch ini tidak menemukan link yang layak. Gunakan LANJUTKAN untuk mencoba batch berikutnya; scraper tidak dijalankan otomatis agar pencarian tidak terus memanjang.", 12, MUTED, false));
             }
         });
     }
