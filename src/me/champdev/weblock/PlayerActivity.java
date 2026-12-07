@@ -1333,13 +1333,20 @@ public class PlayerActivity extends Activity {
 
         // IPTV passes its own media type ("" = let ExoPlayer read it off the URL); pages hand over HLS, DASH or a live FLV
         String mediaPath = Sniffer.path(url).toLowerCase(Locale.ROOT);
-        String mime = getIntent().hasExtra("contentMime") ? getIntent().getStringExtra("contentMime") : getIntent().hasExtra("mime") ? getIntent().getStringExtra("mime") : getIntent().getBooleanExtra("dash", false) ? MimeTypes.APPLICATION_MPD
-            : mediaPath.endsWith(".m3u8") ? MimeTypes.APPLICATION_M3U8
+        String declaredMime = getIntent().hasExtra("contentMime") ? getIntent().getStringExtra("contentMime")
+            : getIntent().hasExtra("mime") ? getIntent().getStringExtra("mime") : "";
+        if (declaredMime == null) declaredMime = "";
+        declaredMime = declaredMime.toLowerCase(Locale.ROOT).trim();
+        // Keep explicit manifest types for playlist/container formats that need routing. For ordinary files,
+        // let Media3 sniff the actual response bytes: scraper MIME labels are often generic or wrong, and
+        // PNG-wrapped AnantPlay segments may unwrap to MPEG-TS even when the addon called them MP4.
+        String mime = getIntent().getBooleanExtra("dash", false) || declaredMime.contains("dash") || declaredMime.equals(MimeTypes.APPLICATION_MPD)
+            ? MimeTypes.APPLICATION_MPD
+            : mediaPath.endsWith(".m3u8") || declaredMime.contains("mpegurl") || declaredMime.contains("m3u8") ? MimeTypes.APPLICATION_M3U8
             : mediaPath.endsWith(".mpd") ? MimeTypes.APPLICATION_MPD
-            : mediaPath.endsWith(".flv") ? MimeTypes.VIDEO_FLV
-            : mediaPath.endsWith(".mp4") || mediaPath.endsWith(".m4v") ? MimeTypes.VIDEO_MP4
-            : mediaPath.endsWith(".mkv") || mediaPath.endsWith(".webm") ? MimeTypes.VIDEO_WEBM
-            : mediaPath.endsWith(".ts") ? MimeTypes.VIDEO_MP2T : "";
+            : mediaPath.endsWith(".flv") || declaredMime.contains("x-flv") ? MimeTypes.VIDEO_FLV
+            : mediaPath.endsWith(".ts") || declaredMime.contains("mp2t") ? MimeTypes.VIDEO_MP2T
+            : "";
         MediaItem.Builder item = mediaItem = new MediaItem.Builder().setUri(url);
         if (!mime.isEmpty()) item.setMimeType(mime);
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
