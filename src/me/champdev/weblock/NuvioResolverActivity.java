@@ -264,7 +264,12 @@ public final class NuvioResolverActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (fullScreenView != null) {
-            if (web != null && web.getWebChromeClient() != null) ((WebChromeClient) web.getWebChromeClient()).onHideCustomView();
+            if (fullScreenView.getParent() instanceof android.view.ViewGroup)
+                ((android.view.ViewGroup) fullScreenView.getParent()).removeView(fullScreenView);
+            fullScreenView = null;
+            getWindow().getDecorView().setSystemUiVisibility(0);
+            if (fullScreenCallback != null) fullScreenCallback.onCustomViewHidden();
+            fullScreenCallback = null;
             return;
         }
         if (web != null && web.canGoBack() && !handedOff) web.goBack();
