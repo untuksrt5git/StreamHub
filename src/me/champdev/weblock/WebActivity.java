@@ -596,9 +596,20 @@ public class WebActivity extends Activity {
     // Hand the stream over, but let the server scan finish first (it needs the page awake; the player pauses it), at most 3 s (a Servers menu takes a second to open)
     void onStream() {
         if (!resumed || isFinishing()) return;
-        if (nativePlayButton != null && sniffer.best() != null) nativePlayButton.setVisibility(View.VISIBLE);
+        Sniffer.Hit hit = sniffer.best();
+        if (nativePlayButton != null && hit != null) nativePlayButton.setVisibility(View.VISIBLE);
         if (!App.prefs.getBoolean("native", true)) { hideOpening(); web.evaluateJavascript(CHIP, null); return; }
         if (holdForEpisode) return;   // picking the episode on the page: its stream comes next
+        // LuluStream's tnmr.org CDN can return HTTP 403 in ExoPlayer while the exact same
+        // stream remains playable in the embed WebView. Keep that player running by default;
+        // leave the StreamHub Player action available for a manual attempt instead of
+        // automatically pausing the working page and handing off to a failing native request.
+        String host = hit == null ? "" : Uri.parse(hit.url).getHost();
+        if (host != null && (host.equalsIgnoreCase("tnmr.org") || host.toLowerCase(java.util.Locale.ROOT).endsWith(".tnmr.org"))) {
+            hideOpening();
+            web.evaluateJavascript(CHIP, null);
+            return;
+        }
         step("done", App.t(R.string.web_step_done), sorry());   // the stream is found: the player is next
         if (scanDone) playNative(); else { handoffWaiting = true; App.main.postDelayed(waitedHandoff, 3000); }
     }
@@ -1012,7 +1023,11 @@ public class WebActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (req == REQ_PLAY) {
-            // Back from the player: offer the way back (a server switch keeps the page going, it is about to load the new stream)
+            // Back from the player: restore the native Android action as well as the in-page chip.
+            // playNative() hides this overlay before launching; without restoring it, a failed
+            // CDN request (e.g. HTTP 403) leaves the embedded site's working player with no
+            // visible way to retry StreamHub Player.
+            if (sniffer.has() && nativePlayButton != null) nativePlayButton.setVisibility(View.VISIBLE);
             // The episode the catalog opened may not be the one picked on the site from here on
             if (pendingEpisode == null) {
                 getIntent().removeExtra("season");
