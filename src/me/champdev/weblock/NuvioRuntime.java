@@ -33,7 +33,7 @@ final class NuvioRuntime {
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
     private static final int MAX_PROVIDERS_PER_BATCH = 12;
-    private static final long PLUGIN_TIMEOUT = 10000L;
+    private static final long PLUGIN_TIMEOUT = 5000L;
     private final Activity activity;
     private final Callback callback;
     private final List<NuvioRepos.Provider> providers = new ArrayList<>();
@@ -170,7 +170,7 @@ final class NuvioRuntime {
                     for(int i=0;i<a.length();i++){
                         JSONObject item=a.optJSONObject(i); if(item==null)continue;
                         String url=item.optString("url","").trim();
-                        if(!url.matches("(?i)^https?://.+"))continue;
+                        if(!url.matches("(?i)^https?://.+") || isAdOrRedirectUrl(url))continue;
                         item.put("_nuvioProvider",activeProvider.name);
                         if(item.optString("name","").isEmpty())item.put("name",activeProvider.name);
                         if(item.optString("title","").isEmpty())item.put("title",item.optString("name",activeProvider.name));
@@ -188,11 +188,25 @@ final class NuvioRuntime {
         }
     }
 
+    /** Reject obvious advertising/interstitial URLs before exposing a scraper result as playable. */
+    private boolean isAdOrRedirectUrl(String address) {
+        try {
+            URL u = new URL(address);
+            String host = u.getHost().toLowerCase(java.util.Locale.ROOT);
+            String path = (u.getPath() == null ? "" : u.getPath()).toLowerCase(java.util.Locale.ROOT);
+            String query = (u.getQuery() == null ? "" : u.getQuery()).toLowerCase(java.util.Locale.ROOT);
+            if (host.contains("doubleclick") || host.contains("adservice") || host.contains("adserver") || host.contains("popads") || host.contains("propellerads") || host.contains("adsterra") || host.contains("trafficjunky") || host.contains("exoclick") || host.contains("adf.ly") || host.contains("linkvertise") || host.contains("shorte.st")) return true;
+            if (path.contains("/ads/") || path.contains("/redirect/") || path.contains("/out/") || path.contains("/click/") || path.contains("/go/") || path.contains("/interstitial/")) return true;
+            if (query.contains("redirect_url=") || query.contains("adurl=") || query.contains("destination=") || query.contains("click=")) return true;
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
         HttpURLConnection c=(HttpURLConnection)u.openConnection();
-        c.setConnectTimeout(7000);c.setReadTimeout(9000);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
+        c.setConnectTimeout(5000);c.setReadTimeout(6000);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
         c.setRequestMethod(method==null||method.isEmpty()?"GET":method.toUpperCase(java.util.Locale.ROOT));
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
