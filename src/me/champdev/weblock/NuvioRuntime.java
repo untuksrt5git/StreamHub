@@ -142,11 +142,13 @@ final class NuvioRuntime {
         activeReturned = returned;
         String bootstrap = bootstrapJs();
         web.evaluateJavascript(bootstrap + wrapper, null);
+        long providerBudget = NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
+                ? 9000L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
             if (!returned[0] && !done) {
                 returned[0]=true; failed++; waiting=false; runNext();
             }
-        }, PLUGIN_TIMEOUT + 500L);
+        }, providerBudget + 500L);
     }
 
     private NuvioRepos.Provider activeProvider;
