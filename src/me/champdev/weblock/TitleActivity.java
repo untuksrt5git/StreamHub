@@ -389,11 +389,21 @@ public class TitleActivity extends Home {
         if (declared.equals("dash") || declared.equals("mpd")) return androidx.media3.common.MimeTypes.APPLICATION_MPD;
         if (declared.equals("mp4")) return androidx.media3.common.MimeTypes.VIDEO_MP4;
         if (declared.equals("webm") || declared.equals("mkv")) return androidx.media3.common.MimeTypes.VIDEO_WEBM;
-        String lower = url.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains(".m3u8")) return androidx.media3.common.MimeTypes.APPLICATION_M3U8;
-        if (lower.contains(".mpd")) return androidx.media3.common.MimeTypes.APPLICATION_MPD;
-        if (lower.contains(".mp4")) return androidx.media3.common.MimeTypes.VIDEO_MP4;
-        if (lower.contains(".webm") || lower.contains(".mkv")) return androidx.media3.common.MimeTypes.VIDEO_WEBM;
+
+        // Some Nuvio/Stremio-compatible providers expose the stream format in query
+        // parameters (e.g. ?ext=m3u8) rather than in the URL path. ExoPlayer then
+        // otherwise treats the protected HLS manifest as a progressive file.
+        String lower = String.valueOf(url).toLowerCase(java.util.Locale.ROOT);
+        String hints = (item.optString("title", "") + " " + item.optString("name", "") + " "
+                + item.optString("quality", "") + " " + item.optString("description", "")).toLowerCase(java.util.Locale.ROOT);
+        if (lower.matches("(?s).*([?&](ext|format|type)=m3u8([&#].*)?|\\\\.m3u8([?#].*)?).*")
+                || hints.matches("(?s).*\\\\b(hls|m3u8)\\\\b.*"))
+            return androidx.media3.common.MimeTypes.APPLICATION_M3U8;
+        if (lower.matches("(?s).*([?&](ext|format|type)=mpd([&#].*)?|\\\\.mpd([?#].*)?).*")
+                || hints.matches("(?s).*\\\\b(dash|mpd)\\\\b.*"))
+            return androidx.media3.common.MimeTypes.APPLICATION_MPD;
+        if (lower.contains(".mp4") || hints.matches("(?s).*\\\\bmp4\\\\b.*")) return androidx.media3.common.MimeTypes.VIDEO_MP4;
+        if (lower.contains(".webm") || lower.contains(".mkv") || hints.matches("(?s).*\\\\b(webm|mkv)\\\\b.*")) return androidx.media3.common.MimeTypes.VIDEO_WEBM;
         return "";
     }
 
