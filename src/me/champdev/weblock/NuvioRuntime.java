@@ -143,9 +143,10 @@ final class NuvioRuntime {
         String bootstrap = bootstrapJs();
         web.evaluateJavascript(bootstrap + wrapper, null);
         long providerBudget = NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
-                ? 9000L
-                : NuvioRepos.COMMUNITY_SCRAPERS_MANIFEST.equals(provider.repositoryUrl)
-                    ? 14500L : PLUGIN_TIMEOUT;
+                || NuvioRepos.KASSRA_PROVIDERS_MANIFEST.equals(provider.repositoryUrl)
+                    ? 9000L
+                    : NuvioRepos.COMMUNITY_SCRAPERS_MANIFEST.equals(provider.repositoryUrl)
+                        ? 14500L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
             if (!returned[0] && !done) {
                 returned[0]=true; failed++; waiting=false; runNext();
