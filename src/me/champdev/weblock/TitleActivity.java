@@ -350,7 +350,8 @@ public class TitleActivity extends Home {
                     if (resolverProvider.contains("lulu") || resolverUrl.contains("lulustream")) {
                         startActivity(NuvioResolverActivity.open(this, url, mime, headers, t.name + " · " + title));
                     } else {
-                        startActivity(PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title));
+                        startActivity(PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title)
+                            .putExtra("addon_stream", true).putExtra("nuvio_stream", true));
                     }
                 } catch (Exception e) { toast("Link Nuvio tidak dapat dibuka: " + e.getMessage()); }
             });
