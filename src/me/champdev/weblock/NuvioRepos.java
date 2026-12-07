@@ -25,7 +25,7 @@ final class NuvioRepos {
         int providerCount;
     }
     static final class Provider {
-        String id, name, description, version, author, filename, scriptUrl, repository;
+        String id, name, description, version, author, filename, scriptUrl, repository, repositoryUrl;
         boolean enabled;
         String[] types;
     }
@@ -155,6 +155,7 @@ final class NuvioRepos {
             p.filename=o.optString("filename","");
             p.scriptUrl=o.optString("scriptUrl","");
             p.repository=o.optString("repositoryName","Nuvio Repository");
+            p.repositoryUrl=o.optString("repositoryUrl","");
             p.enabled=o.optBoolean("enabled",true);
             JSONArray types=o.optJSONArray("supportedTypes");
             p.types=new String[types==null?0:types.length()];
