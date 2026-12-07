@@ -582,14 +582,32 @@ public class WebActivity extends Activity {
 
     // A stream started on the page: hand it to the native player unless the user turned that off
     // A stream just appeared: look for the page's server list now, while the page is still awake
+    boolean isLuluCdn(Sniffer.Hit hit) {
+        if (hit == null || hit.url == null) return false;
+        String host = Uri.parse(hit.url).getHost();
+        return host != null && (host.equalsIgnoreCase("tnmr.org") || host.toLowerCase(java.util.Locale.ROOT).endsWith(".tnmr.org"));
+    }
+
+    void keepLuluPageControlsClear() {
+        if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
+        // The in-page StreamHub chip and the Android overlay can cover LuluStream's
+        // own gear/settings menu. Remove the chip and let the site's controls stay clear.
+        web.evaluateJavascript("var b=document.getElementById('fp-native');if(b)b.remove()", null);
+    }
+
     void onSeen() {
         if (!resumed || isFinishing()) return;
-        if (nativePlayButton != null && sniffer.best() != null) nativePlayButton.setVisibility(View.VISIBLE);
+        Sniffer.Hit hit = sniffer.best();
+        if (isLuluCdn(hit)) {
+            keepLuluPageControlsClear();
+        } else {
+            if (nativePlayButton != null && hit != null) nativePlayButton.setVisibility(View.VISIBLE);
+            web.evaluateJavascript(CHIP, null);
+        }
         // the lists are not emptied here: a site that starts two streams (Bingr) emptied them after the first scan answered, and the
         // second answer came after the player had paused the page. The first answer to this scan replaces them instead (Bridge.servers)
         scanDone = false;
         scanGen++;
-        web.evaluateJavascript(CHIP, null);   // a stream is here: the button stays until the player takes it, or for you to press
         web.evaluateJavascript("postMessage({fp:'servers',gen:" + scanGen + "},'*')", null);
     }
 
@@ -597,19 +615,14 @@ public class WebActivity extends Activity {
     void onStream() {
         if (!resumed || isFinishing()) return;
         Sniffer.Hit hit = sniffer.best();
+        if (isLuluCdn(hit)) {
+            keepLuluPageControlsClear();
+            hideOpening();
+            return;
+        }
         if (nativePlayButton != null && hit != null) nativePlayButton.setVisibility(View.VISIBLE);
         if (!App.prefs.getBoolean("native", true)) { hideOpening(); web.evaluateJavascript(CHIP, null); return; }
         if (holdForEpisode) return;   // picking the episode on the page: its stream comes next
-        // LuluStream's tnmr.org CDN can return HTTP 403 in ExoPlayer while the exact same
-        // stream remains playable in the embed WebView. Keep that player running by default;
-        // leave the StreamHub Player action available for a manual attempt instead of
-        // automatically pausing the working page and handing off to a failing native request.
-        String host = hit == null ? "" : Uri.parse(hit.url).getHost();
-        if (host != null && (host.equalsIgnoreCase("tnmr.org") || host.toLowerCase(java.util.Locale.ROOT).endsWith(".tnmr.org"))) {
-            hideOpening();
-            web.evaluateJavascript(CHIP, null);
-            return;
-        }
         step("done", App.t(R.string.web_step_done), sorry());   // the stream is found: the player is next
         if (scanDone) playNative(); else { handoffWaiting = true; App.main.postDelayed(waitedHandoff, 3000); }
     }
@@ -622,15 +635,11 @@ public class WebActivity extends Activity {
     void playNative() {
         Sniffer.Hit h = sniffer.lastSeen();   // also the stream held back by a switch that did not happen
         if (h == null) { toast(App.t(R.string.web_no_video)); return; }
-        String mediaHost = Uri.parse(h.url).getHost();
-        if (mediaHost != null && (mediaHost.equalsIgnoreCase("tnmr.org") ||
-            mediaHost.toLowerCase(java.util.Locale.ROOT).endsWith(".tnmr.org"))) {
-            // Keep LuluStream inside StreamHub. Its embedded WebView player is the
-            // only route currently known to work; do not launch an external browser
-            // and do not hand the protected CDN URL to ExoPlayer (HTTP 403).
+        if (isLuluCdn(h)) {
+            // Do not place any StreamHub overlay over LuluStream's own controls.
+            keepLuluPageControlsClear();
             hideOpening();
-            web.evaluateJavascript(CHIP, null);
-            toast("LuluStream tetap diputar melalui halaman website di StreamHub.");
+            toast("Gunakan tombol dan pengaturan player LuluStream di halaman ini.");
             return;
         }
         if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
