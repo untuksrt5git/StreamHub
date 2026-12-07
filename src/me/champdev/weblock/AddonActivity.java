@@ -37,6 +37,7 @@ public final class AddonActivity extends Activity {
     boolean busy;
     String activeAddonTab="FILM";
     String selectedCatalogAddonUrl="";
+    final java.util.Map<String,String> addonHealth = new java.util.LinkedHashMap<>();
     static final String[] COUNTRY_CODES={"AUTO","ID","KR","JP","CN","TH","TW","US","GB","IN","PH","MY","SG"};
     static final String[] COUNTRY_NAMES={"Default add-on","Indonesia","Korea Selatan","Jepang","China","Thailand","Taiwan","Amerika Serikat","Inggris","India","Filipina","Malaysia","Singapura"};
     TextView scrollTopButton;
@@ -220,10 +221,21 @@ public final class AddonActivity extends Activity {
             List<Addons.Entry> entries=Addons.list(this);
             java.util.Map<String,JSONObject> manifests=new java.util.LinkedHashMap<>();
             java.util.Map<String,JSONArray> catalogsByAddon=new java.util.LinkedHashMap<>();
-            for(Addons.Entry e:entries)if(e.enabled)try{
-                JSONObject m=Addons.manifest(e.url);manifests.put(e.url,m);
-                JSONArray cats=m.optJSONArray("catalogs");if(cats!=null)catalogsByAddon.put(e.url,cats);
-            }catch(Exception ignored){}
+            addonHealth.clear();
+            for(Addons.Entry e:entries){
+                if(!e.enabled){addonHealth.put(e.url,"NONAKTIF · dilewati");continue;}
+                try{
+                    JSONObject m=Addons.manifest(e.url);
+                    if(m==null||m.optString("id","").trim().isEmpty())
+                        throw new Exception("Manifest tidak memiliki ID");
+                    manifests.put(e.url,m);
+                    JSONArray cats=m.optJSONArray("catalogs");if(cats!=null)catalogsByAddon.put(e.url,cats);
+                    addonHealth.put(e.url,"SEHAT · manifest terbaca");
+                }catch(Exception error){
+                    String message=error.getMessage();
+                    addonHealth.put(e.url,"GAGAL · "+(message==null?error.getClass().getSimpleName():message));
+                }
+            }
             runOnUiThread(()->{
                 if(isFinishing())return;
                 renderAddonCenter(entries,manifests,catalogsByAddon,activeAddonTab);
@@ -400,11 +412,16 @@ public final class AddonActivity extends Activity {
                 TextView name=text(shortAddonName(e.name),14,TEXT,true);
                 name.setPadding(dp(4),dp(5),dp(4),dp(2));
                 TextView state=text(e.enabled?"AKTIF":"NONAKTIF",11,e.enabled?0xFF8DE0B0:0xFFFFC078,false);
+                String health=addonHealth.get(e.url);
+                if(health==null)health=e.enabled?"BELUM DIPERIKSA":"NONAKTIF · dilewati";
+                int healthColor=health.startsWith("SEHAT")?0xFF8DE0B0:health.startsWith("GAGAL")?0xFFFF8D8D:MUTED;
+                TextView healthView=text("Pemeriksaan: "+health,10,healthColor,false);
+                healthView.setPadding(dp(4),0,dp(4),dp(5));
                 TextView country=text("Negara katalog: "+countryName(e.countryCode)+" · UBAH",11,ACCENT,true);
                 country.setPadding(dp(4),dp(2),dp(4),dp(5));
                 country.setOnClickListener(v->chooseAddonCountry(e,()->load()));
                 state.setPadding(dp(4),0,dp(4),dp(5));
-                info.addView(name);info.addView(state);info.addView(country);
+                info.addView(name);info.addView(state);info.addView(healthView);info.addView(country);
                 row.addView(info,new LinearLayout.LayoutParams(0,-2,1));
                 Switch toggle=new Switch(this);
                 toggle.setTextOn("AKTIF");toggle.setTextOff("NONAKTIF");
