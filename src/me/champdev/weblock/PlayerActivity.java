@@ -1430,6 +1430,44 @@ public class PlayerActivity extends Activity {
                         Log.w(TAG, "Nuvio WebView fallback failed", fallbackError);
                     }
                 }
+                // Stremio-like source failover: a valid-looking scraper URL can still be
+                // rejected by its CDN (403/404/5xx). Try the next distinct HTTP source
+                // returned for this title, preserving that source's own headers and MIME.
+                if (getIntent().getBooleanExtra("nuvio_stream", false)
+                    && "ERROR_CODE_IO_BAD_HTTP_STATUS".equals(e.getErrorCodeName())) {
+                    try {
+                        org.json.JSONArray alternatives = new org.json.JSONArray(
+                            getIntent().getStringExtra("nuvio_fallbacks"));
+                        if (alternatives.length() > 0) {
+                            JSONObject next = alternatives.getJSONObject(0);
+                            org.json.JSONArray remaining = new org.json.JSONArray();
+                            for (int n = 1; n < alternatives.length(); n++) remaining.put(alternatives.getJSONObject(n));
+                            JSONObject nextHeaders = next.optJSONObject("headers");
+                            Map<String,String> requestHeaders = new HashMap<>();
+                            if (nextHeaders != null) {
+                                for (java.util.Iterator<String> it = nextHeaders.keys(); it.hasNext();) {
+                                    String key = it.next();
+                                    requestHeaders.put(key, nextHeaders.optString(key, ""));
+                                }
+                            }
+                            String nextUrl = next.optString("url", "");
+                            if (!nextUrl.isEmpty()) {
+                                String nextTitle = next.optString("title", "Sumber Nuvio berikutnya");
+                                android.content.Intent retry = PlayerActivity.open(PlayerActivity.this,
+                                    nextUrl, next.optString("mime", ""), requestHeaders,
+                                    new ArrayList<String>(), nextTitle)
+                                    .putExtra("addon_stream", true).putExtra("nuvio_stream", true)
+                                    .putExtra("nuvio_fallbacks", remaining.toString());
+                                Toast.makeText(PlayerActivity.this, "Sumber ditolak server. Mencoba sumber Nuvio berikutnya…", Toast.LENGTH_LONG).show();
+                                startActivity(retry);
+                                finish();
+                                return;
+                            }
+                        }
+                    } catch (Exception fallbackError) {
+                        Log.w(TAG, "Nuvio source failover unavailable", fallbackError);
+                    }
+                }
                 Log.w(TAG, "playback error code=" + e.getErrorCodeName() + " addon=" + getIntent().getBooleanExtra("addon_stream", false), e);
                 // which request failed and how: the answer's status, its address and what was sent with it
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
