@@ -1409,6 +1409,27 @@ public class PlayerActivity extends Activity {
             @Override public void onCues(CueGroup group) { showCues(group); }
 
             @Override public void onPlayerError(PlaybackException e) {
+                // Some Nuvio providers expose an extension-labeled endpoint whose bytes are not
+                // a valid MP4/known container. Fall back once to StreamHub's embedded WebView
+                // media controls instead of leaving the user at an unsupported-container error.
+                if ("ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED".equals(e.getErrorCodeName())
+                    && getIntent().getBooleanExtra("nuvio_stream", false)
+                    && !getIntent().getBooleanExtra("nuvio_web_fallback", false)) {
+                    try {
+                        Map<String,String> fallbackHeaders = new HashMap<>();
+                        JSONObject h = new JSONObject(getIntent().getStringExtra("headers"));
+                        for (java.util.Iterator<String> it = h.keys(); it.hasNext();) {
+                            String k = it.next();
+                            fallbackHeaders.put(k, h.optString(k, ""));
+                        }
+                        startActivity(NuvioResolverActivity.openDirectMedia(PlayerActivity.this,
+                            getIntent().getStringExtra("url"), fallbackHeaders, String.valueOf(title.getText())));
+                        finish();
+                        return;
+                    } catch (Exception fallbackError) {
+                        Log.w(TAG, "Nuvio WebView fallback failed", fallbackError);
+                    }
+                }
                 Log.w(TAG, "playback error code=" + e.getErrorCodeName() + " addon=" + getIntent().getBooleanExtra("addon_stream", false), e);
                 // which request failed and how: the answer's status, its address and what was sent with it
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
