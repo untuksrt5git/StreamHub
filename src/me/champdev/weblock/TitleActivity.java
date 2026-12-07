@@ -353,12 +353,24 @@ public class TitleActivity extends Home {
                         // source automatically if this CDN answers with HTTP 403/404/5xx.
                         org.json.JSONArray fallbacks = new org.json.JSONArray();
                         java.util.HashSet<String> seen = new java.util.HashSet<>();
+                        java.util.HashSet<String> seenHosts = new java.util.HashSet<>();
                         seen.add(url);
-                        boolean afterSelected = false;
+                        String selectedHost = android.net.Uri.parse(url).getHost();
+                        if (selectedHost != null) seenHosts.add(selectedHost.toLowerCase(java.util.Locale.ROOT));
                         for (JSONObject candidate : nuvioFound) {
                             String candidateUrl = candidate.optString("url", "").trim();
                             if (candidateUrl.isEmpty() || seen.contains(candidateUrl)) continue;
+                            android.net.Uri candidateUri = android.net.Uri.parse(candidateUrl);
+                            String scheme = candidateUri.getScheme();
+                            String candidateHost = candidateUri.getHost();
+                            if (candidateHost == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) continue;
+                            // Movy often returns several quality labels for the exact same
+                            // protected CDN. Retrying another quality on that host just repeats
+                            // the same 403, so fail over only to a genuinely different host.
+                            String hostKey = candidateHost.toLowerCase(java.util.Locale.ROOT);
+                            if (seenHosts.contains(hostKey)) continue;
                             seen.add(candidateUrl);
+                            seenHosts.add(hostKey);
                             Map<String,String> candidateHeaders = new HashMap<>();
                             JSONObject candidateHints = candidate.optJSONObject("behaviorHints");
                             JSONObject candidateProxy = candidateHints == null ? null : candidateHints.optJSONObject("proxyHeaders");
