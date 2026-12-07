@@ -628,6 +628,21 @@ public class WebActivity extends Activity {
         // The CDN trusts the page that embedded the player, so replay what the WebView sent for the stream (Referer, Origin)
         Map<String, String> hd = new HashMap<>();
         hd.put("User-Agent", web.getSettings().getUserAgentString());
+        // Reuse the browser-like headers observed on the actual manifest request.
+        // Some CDN/WAF configurations reject a bare ExoPlayer request even when
+        // Referer and cookies are present. Only copy ordinary representation and
+        // Fetch Metadata headers; never forward hop-by-hop or browser-controlled headers.
+        if (h.headers != null) for (Map.Entry<String, String> entry : h.headers.entrySet()) {
+            String key = entry.getKey(), value = entry.getValue();
+            if (key == null || value == null) continue;
+            String lower = key.toLowerCase(java.util.Locale.ROOT);
+            if (lower.equals("accept") || lower.equals("accept-language") ||
+                lower.equals("sec-fetch-dest") || lower.equals("sec-fetch-mode") ||
+                lower.equals("sec-fetch-site") || lower.equals("sec-fetch-user") ||
+                lower.equals("cache-control") || lower.equals("pragma")) {
+                hd.put(key, value);
+            }
+        }
         String ref = header(h.headers, "Referer"), origin = header(h.headers, "Origin");
         if (ref == null) ref = web.getUrl();
         if (ref != null) hd.put("Referer", ref);
