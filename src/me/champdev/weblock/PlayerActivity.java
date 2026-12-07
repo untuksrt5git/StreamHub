@@ -1262,6 +1262,50 @@ public class PlayerActivity extends Activity {
         });
     }
 
+    static final class Unwrapped implements DataSource {
+        final DataSource up;
+        byte[] buf = new byte[0];   // the answer's first bytes, or the whole unpacked piece
+        int pos;
+        boolean whole;
+
+        Unwrapped(DataSource up) { this.up = up; }
+
+        @Override public long open(androidx.media3.datasource.DataSpec spec) throws IOException {
+            long length = up.open(spec);
+            byte[] head = new byte[Unpng.SIG.length];
+            int got = 0;
+            for (int r; got < head.length && (r = up.read(head, got, head.length - got)) > 0; ) got += r;
+            pos = 0;
+            whole = false;
+            buf = java.util.Arrays.copyOf(head, got);
+            if (!Unpng.png(head, got)) return length;
+            java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream(1 << 21);
+            all.write(head, 0, got);
+            byte[] chunk = new byte[1 << 16];
+            for (int r; all.size() < Unpng.MAX && (r = up.read(chunk, 0, chunk.length)) > 0; ) all.write(chunk, 0, r);
+            byte[] stream = Unpng.unwrap(all.toByteArray());
+            buf = stream != null ? stream : all.toByteArray();   // a real picture stays what it was
+            whole = true;
+            return buf.length;
+        }
+
+        @Override public int read(byte[] to, int offset, int length) throws IOException {
+            if (pos < buf.length) {
+                int n = Math.min(length, buf.length - pos);
+                System.arraycopy(buf, pos, to, offset, n);
+                pos += n;
+                return n;
+            }
+            return whole ? C.RESULT_END_OF_INPUT : up.read(to, offset, length);
+        }
+
+        @Override public void addTransferListener(androidx.media3.datasource.TransferListener l) { up.addTransferListener(l); }
+        @Override public android.net.Uri getUri() { return up.getUri(); }
+        @Override public Map<String, List<String>> getResponseHeaders() { return up.getResponseHeaders(); }
+        @Override public void close() throws IOException { buf = new byte[0]; up.close(); }
+    }
+
+
     void startPlayer(String url) {
         Log.i(TAG, "stream " + url + " headers " + getIntent().getStringExtra("headers"));
         Map<String, String> headers = new HashMap<>();
@@ -1274,13 +1318,21 @@ public class PlayerActivity extends Activity {
             }
         } catch (Exception ignored) { }
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(30000).setDefaultRequestProperties(headers);
+            .setConnectTimeoutMs(15000).setReadTimeoutMs(30000).setDefaultRequestProperties(headers)
+            .setTransferListener(new androidx.media3.datasource.TransferListener() {
+                @Override public void onTransferInitializing(DataSource src, androidx.media3.datasource.DataSpec spec, boolean net) { }
+                @Override public void onTransferStart(DataSource src, androidx.media3.datasource.DataSpec spec, boolean net) { }
+                @Override public void onBytesTransferred(DataSource src, androidx.media3.datasource.DataSpec spec, boolean net, int n) { netBytes.addAndGet(n); }
+                @Override public void onTransferEnd(DataSource src, androidx.media3.datasource.DataSpec spec, boolean net) { }
+            });
         // The WebView's cookie for each request's own host, never one site's session sent to another
         DataSource.Factory web = new ResolvingDataSource.Factory(http, spec -> {
             String cookie = CookieManager.getInstance().getCookie(spec.uri.toString());
             return cookie == null || cookie.isEmpty() ? spec : spec.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
         });
-        DataSource.Factory data = new androidx.media3.datasource.DefaultDataSource.Factory(this, web);   // downloaded subtitles are local files
+        // Keep AnantPlay's Unpng transport compatibility: some sites wrap video chunks as PNG images.
+        DataSource.Factory pieces = () -> new Unwrapped(web.createDataSource());
+        DataSource.Factory data = new androidx.media3.datasource.DefaultDataSource.Factory(this, pieces);   // downloaded subtitles are local files
 
         // IPTV passes its own media type ("" = let ExoPlayer read it off the URL); pages hand over HLS, DASH or a live FLV
         String mediaPath = Sniffer.path(url).toLowerCase(Locale.ROOT);
