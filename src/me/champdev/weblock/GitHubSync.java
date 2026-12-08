@@ -57,9 +57,8 @@ final class GitHubSync {
             "Hapus token dari HP",
             "Buka repo di browser"
         };
-        new AlertDialog.Builder(a).setTitle("Backup Website GitHub")
-            .setMessage(state + "\n\nRepo tujuan: " + OWNER + "/" + REPO +
-                "\nIzin token: Contents — Read and write.\n\nEdit websites.json dari PC, lalu pilih Pulihkan di HP.")
+        Toast.makeText(a, state + " Repo tujuan: " + OWNER + "/" + REPO, Toast.LENGTH_LONG).show();
+        new AlertDialog.Builder(a).setTitle("Backup Website GitHub" + (hasToken ? " — Terhubung" : " — Belum terhubung"))
             .setItems(actions, (d, which) -> {
                 if (which == 0) {
                     tokenDialog(a);
