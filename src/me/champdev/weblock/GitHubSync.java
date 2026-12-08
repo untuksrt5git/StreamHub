@@ -46,31 +46,54 @@ final class GitHubSync {
     static boolean connected(Context c) { return !token(c).isEmpty(); }
 
     static void panel(Activity a) {
-        String state = connected(a) ? "Token tersimpan di perangkat ini." :
-            "Belum terhubung. Buat Fine-grained Personal Access Token untuk repo " + REPO + ".";
-        String[] actions = connected(a)
-            ? new String[]{"Backup HP → GitHub", "Pulihkan GitHub → HP", "Ganti token GitHub", "Hapus token dari HP", "Buka repo di browser"}
-            : new String[]{"Hubungkan GitHub", "Buka repo di browser"};
+        boolean hasToken = connected(a);
+        String state = hasToken ? "Token tersimpan di perangkat ini." :
+            "Status: belum terhubung. Pilih Masukkan/Ganti token GitHub untuk menempelkan token yang sudah dibuat.";
+        String[] actions = new String[]{
+            "Masukkan/Ganti token GitHub",
+            "Tes koneksi GitHub",
+            "Backup HP → GitHub",
+            "Pulihkan GitHub → HP",
+            "Hapus token dari HP",
+            "Buka repo di browser"
+        };
         new AlertDialog.Builder(a).setTitle("Backup Website GitHub")
-            .setMessage(state + "\n\nGitHub menjadi daftar pusat. Edit websites.json dari PC, lalu pilih Pulihkan di HP.")
+            .setMessage(state + "\n\nRepo tujuan: " + OWNER + "/" + REPO +
+                "\nIzin token: Contents — Read and write.\n\nEdit websites.json dari PC, lalu pilih Pulihkan di HP.")
             .setItems(actions, (d, which) -> {
-                if (!connected(a)) {
-                    if (which == 0) tokenDialog(a);
-                    else openRepo(a);
-                    return;
+                if (which == 0) {
+                    tokenDialog(a);
+                } else if (which == 1) {
+                    if (!connected(a)) {
+                        new AlertDialog.Builder(a).setTitle("Token belum dimasukkan")
+                            .setMessage("Pilih Masukkan/Ganti token GitHub terlebih dahulu.")
+                            .setPositiveButton("OK", null).show();
+                        return;
+                    }
+                    Toast.makeText(a, "Menguji koneksi GitHub…", Toast.LENGTH_SHORT).show();
+                    App.io.execute(() -> {
+                        String error = test(a);
+                        a.runOnUiThread(() -> {
+                            if (a.isFinishing()) return;
+                            new AlertDialog.Builder(a).setTitle(error == null ? "GitHub terhubung" : "Tes koneksi gagal")
+                                .setMessage(error == null ? "Token valid dan repo " + REPO + " dapat diakses." : error)
+                                .setPositiveButton("OK", null).show();
+                        });
+                    });
+                } else if (which == 2) {
+                    run(a, true);
+                } else if (which == 3) {
+                    run(a, false);
+                } else if (which == 4) {
+                    new AlertDialog.Builder(a).setTitle("Hapus token?")
+                        .setMessage("Daftar website lokal tidak dihapus. Hanya token GitHub yang dihapus dari perangkat.")
+                        .setPositiveButton("Hapus", (x, y) -> {
+                            App.prefs.edit().remove(PREF_TOKEN).apply();
+                            Toast.makeText(a, "Token dihapus dari perangkat.", Toast.LENGTH_SHORT).show();
+                        }).setNegativeButton("Batal", null).show();
+                } else {
+                    openRepo(a);
                 }
-                if (which == 0) run(a, true);
-                else if (which == 1) run(a, false);
-                else if (which == 2) tokenDialog(a);
-                else if (which == 3) new AlertDialog.Builder(a).setTitle("Hapus token?")
-                    .setMessage("Daftar website lokal tidak dihapus. Hanya token GitHub yang dihapus dari perangkat.")
-                    .setPositiveButton("Hapus", (x, y) -> {
-                        a.getSharedPreferences("app", Context.MODE_PRIVATE).edit().remove(PREF_TOKEN).apply();
-                        // App uses its own shared preference file; remove from the actual preference instance too.
-                        App.prefs.edit().remove(PREF_TOKEN).apply();
-                        Toast.makeText(a, "Token dihapus dari perangkat.", Toast.LENGTH_SHORT).show();
-                    }).setNegativeButton("Batal", null).show();
-                else openRepo(a);
             }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
