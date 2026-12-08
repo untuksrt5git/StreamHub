@@ -3426,8 +3426,14 @@ public class Home extends Activity {
             sp(13, 12), MUTED, false);
         help.setPadding(dp(4), dp(4), dp(4), dp(10));
         list.addView(help);
+        // A ScrollView is required here: with many websites the plain LinearLayout
+        // was clipped by AlertDialog, hiding entries near the bottom of the list.
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.addView(list, new android.widget.ScrollView.LayoutParams(-1, -2));
         final AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Kelola website")
-            .setView(list)
+            .setView(scroll)
             .setNeutralButton(App.prefs.getBoolean("showAdultSites", false) ? "Hide Adult" : "Tampilkan Adult", (d, w) -> {
                 App.prefs.edit().putBoolean("showAdultSites", !App.prefs.getBoolean("showAdultSites", false)).apply();
                 build();
