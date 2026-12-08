@@ -311,9 +311,14 @@ final class GitHubSync {
             // Recreate a local deterministic index filename rather than trusting a path edited on GitHub.
             item.put("indexFile", WebsiteIndexer.fileName(CustomSites.id(url)));
             item.put("autoUpdate", item.optBoolean("autoUpdate", true));
+            JSONArray categories = item.optJSONArray("categories");
+            if (categories == null || categories.length() == 0) categories = categoriesFromTvTypes(item.optJSONArray("tvTypes"));
+            if (categories.length() == 0 && !item.optString("category").isEmpty()) categories.put(item.optString("category"));
+            item.put("categories", categories);
+            if (item.optString("category").isEmpty() && categories.length() > 0) item.put("category", categories.optString(0));
             favorites.put(new JSONObject().put("name", name).put("url", url)
                 .put("currentUrl", item.optString("currentUrl")).put("indexFile", item.optString("indexFile"))
-                .put("tags", tagsText(item.optJSONArray("tags"))));
+                .put("tags", tagsText(item.optJSONArray("tags"))).put("categories", categories));
             int pos = remote.optInt("order", i);
             order.put(new JSONObject().put("url", url).put("order", pos));
             visibility.put(url, !remote.optBoolean("visible", true));
@@ -346,6 +351,29 @@ final class GitHubSync {
         JSONArray a = new JSONArray();
         for (int i=0;i<sites.length();i++) a.put(sites.getJSONObject(i).optString("url"));
         return a;
+    }
+
+    /** Cloudstream tvTypes -> StreamHub category slugs. A plugin can belong to several categories. */
+    private static JSONArray categoriesFromTvTypes(JSONArray types) {
+        JSONArray out = new JSONArray();
+        for (int i = 0; types != null && i < types.length(); i++) {
+            String t = types.optString(i).trim().toLowerCase(java.util.Locale.ROOT);
+            String c = null;
+            if (t.equals("anime") || t.equals("animemovie") || t.equals("ova")) c = "anime";
+            else if (t.equals("movie")) c = "movie";
+            else if (t.equals("tvseries") || t.equals("series")) c = "series";
+            else if (t.equals("asiandrama")) c = "drama";
+            else if (t.equals("live")) c = "live";
+            else if (t.equals("cartoon")) c = "cartoon";
+            else if (t.equals("nsfw")) c = "adult";
+            if (c != null && !contains(out, c)) out.put(c);
+        }
+        return out;
+    }
+
+    private static boolean contains(JSONArray a, String value) {
+        for (int i = 0; i < a.length(); i++) if (value.equalsIgnoreCase(a.optString(i))) return true;
+        return false;
     }
 
     private static String tagsText(JSONArray tags) {
