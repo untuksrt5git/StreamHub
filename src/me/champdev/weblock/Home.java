@@ -541,9 +541,9 @@ public class Home extends Activity {
             col.addView(websiteGrid, new LinearLayout.LayoutParams(-1, -2));
             int widthDp = winW() / Math.max(1, (int) getResources().getDisplayMetrics().density);
             final int columns = App.tv ? (widthDp >= 1100 ? 6 : 5) : (widthDp >= 600 ? 4 : (widthDp >= 360 ? 3 : 2));
-            cardW = Math.max(92, (widthDp - 2 * side / Math.max(1, dp(1)) - gapDp * (columns - 1)) / columns);
             cardH = App.tv ? 88 : 66;
             final Grid grid = new Grid(websiteGrid, columns);
+            cardW = grid.cell;
             Runnable[] render = new Runnable[1];
             render[0] = () -> {
                 websiteGrid.removeAllViews();
@@ -2801,20 +2801,32 @@ public class Home extends Activity {
         name.setPadding(compactSiteCard ? dp(5) : u(10, 8), 0, 0, 0);
         if (!markFavorite) {
             name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-            TextView grip = text("⠿", sp(19, 17), MUTED, true);
-            grip.setGravity(Gravity.CENTER);
-            grip.setContentDescription("Tekan dan tahan untuk mengatur urutan website");
-            grip.setPadding(compactSiteCard ? dp(2) : dp(5), 0, 0, 0);
             top.addView(name);
-            top.addView(grip, new LinearLayout.LayoutParams(compactSiteCard ? dp(18) : dp(28), dp(30)));
-            grip.setOnLongClickListener(v -> {
-                android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
-                if (android.os.Build.VERSION.SDK_INT >= 24)
-                    v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
-                else
-                    v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
-                return true;
-            });
+            if (compactSiteCard) {
+                // On a narrow grid, long-press the whole card to reorder; keep the title readable.
+                card.setOnLongClickListener(v -> {
+                    android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
+                    if (android.os.Build.VERSION.SDK_INT >= 24)
+                        v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
+                    else
+                        v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
+                    return true;
+                });
+            } else {
+                TextView grip = text("⠿", sp(19, 17), MUTED, true);
+                grip.setGravity(Gravity.CENTER);
+                grip.setContentDescription("Tekan dan tahan untuk mengatur urutan website");
+                grip.setPadding(dp(5), 0, 0, 0);
+                top.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(30)));
+                grip.setOnLongClickListener(v -> {
+                    android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
+                    if (android.os.Build.VERSION.SDK_INT >= 24)
+                        v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
+                    else
+                        v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
+                    return true;
+                });
+            }
         } else {
             top.addView(name);
         }
