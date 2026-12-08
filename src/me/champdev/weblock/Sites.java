@@ -21,8 +21,9 @@ final class Sites {
     static final int ROW_MAX = 14;
 
     static final class Site {
-        String name, url, tags = "", group = "", currentUrl = "", indexFile = "";   // group = the section of its list it came from
+        String name, url, tags = "", group = "", currentUrl = "", indexFile = "";
         List<String> tagList = new ArrayList<>();
+        List<String> categories = new ArrayList<>();
         final List<String> mirrors = new ArrayList<>();
         boolean pick, index;
 
@@ -234,6 +235,9 @@ final class Sites {
                 s.currentUrl = a.getJSONObject(i).optString("currentUrl");
                 s.indexFile = a.getJSONObject(i).optString("indexFile");
                 s.tags = a.getJSONObject(i).optString("tags");
+                JSONArray cats = a.getJSONObject(i).optJSONArray("categories");
+                for (int j = 0; cats != null && j < cats.length(); j++) if (!cats.optString(j).isEmpty()) s.categories.add(cats.optString(j));
+                if (s.categories.isEmpty()) { String cat = a.getJSONObject(i).optString("category", ""); if (!cat.isEmpty()) s.categories.add(cat); }
                 out.add(s);
             }
         } catch (JSONException ignored) { }
@@ -258,7 +262,7 @@ final class Sites {
                 if (a.getJSONObject(i).getString("url").equals(site.url)) removed = true;
                 else kept.put(a.get(i));
             }
-            if (!removed) kept.put(new JSONObject().put("name", site.name).put("url", site.url).put("currentUrl", site.currentUrl).put("indexFile", site.indexFile).put("tags", site.tags));
+            if (!removed) kept.put(new JSONObject().put("name", site.name).put("url", site.url).put("currentUrl", site.currentUrl).put("indexFile", site.indexFile).put("tags", site.tags).put("categories", new JSONArray(site.categories)));
             App.prefs.edit().putString("favs", kept.toString()).apply();
         } catch (JSONException ignored) { }
     }
