@@ -502,6 +502,16 @@ public class Home extends Activity {
         manageNuvio.setOnClickListener(v -> startActivity(new Intent(this, NuvioActivity.class)));
         col.addView(manageNuvio);
         col.addView(note("Katalog Nuvio terpisah dari StreamHub dan Stremio. Pilih film/serial, cari judul, buka detail, lalu jalankan scraper aktif ke StreamHub Player."));
+        TextView cloudstream = text("CLOUDSTREAM · REPOSITORY PLUGINS", sp(16, 14), Color.WHITE, true);
+        cloudstream.setGravity(Gravity.CENTER);
+        cloudstream.setPadding(dp(16), dp(18), dp(16), dp(18));
+        cloudstream.setBackground(rounded(0xFF6750A4, dp(14)));
+        focusable(cloudstream, dp(14));
+        cloudstream.setOnClickListener(v -> startActivity(new Intent(this, CloudStreamActivity.class)));
+        LinearLayout.LayoutParams cloudstreamLp = new LinearLayout.LayoutParams(-1, -2);
+        cloudstreamLp.topMargin = dp(10);
+        col.addView(cloudstream, cloudstreamLp);
+        col.addView(note("Repository CloudStream dan metadata .cs3 dikelola pada tab terpisah. Tahap awal membaca plugins.json; runtime provider akan dikembangkan tanpa mengubah Stremio, Nuvio, atau player."));
     }
 
 
