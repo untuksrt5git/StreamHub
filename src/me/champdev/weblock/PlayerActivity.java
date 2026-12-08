@@ -1566,12 +1566,34 @@ public class PlayerActivity extends Activity {
                         setResult(RESULT_CANCELED);
                         finish();
                     })
-                    .setNeutralButton("Salin kode", (dialog, which) -> {
+                    .setNegativeButton("Salin kode", (dialog, which) -> {
                         android.content.ClipboardManager clipboard =
                             (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                         if (clipboard != null) clipboard.setPrimaryClip(
                             android.content.ClipData.newPlainText("StreamHub playback error", detail.toString()));
                         Toast.makeText(PlayerActivity.this, "Kode error disalin", Toast.LENGTH_SHORT).show();
+                        setResult(RESULT_CANCELED);
+                        finish();
+                    })
+                    .setNeutralButton(getIntent().getStringExtra("pageUrl") != null
+                        && !getIntent().getStringExtra("pageUrl").trim().isEmpty()
+                        ? "Buka player situs" : "Salin kode", (dialog, which) -> {
+                        String page = getIntent().getStringExtra("pageUrl");
+                        if (page != null && !page.trim().isEmpty()) {
+                            try {
+                                startActivity(WebActivity.open(PlayerActivity.this,
+                                    getIntent().getStringExtra("site"),
+                                    getIntent().getStringExtra("siteUrl"), page));
+                            } catch (Exception browserError) {
+                                Log.w(TAG, "Could not reopen source page in StreamHub browser", browserError);
+                            }
+                        } else {
+                            android.content.ClipboardManager clipboard =
+                                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                            if (clipboard != null) clipboard.setPrimaryClip(
+                                android.content.ClipData.newPlainText("StreamHub playback error", detail.toString()));
+                            Toast.makeText(PlayerActivity.this, "Kode error disalin", Toast.LENGTH_SHORT).show();
+                        }
                         setResult(RESULT_CANCELED);
                         finish();
                     })
