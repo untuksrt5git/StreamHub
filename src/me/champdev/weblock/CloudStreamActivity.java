@@ -138,8 +138,12 @@ public final class CloudStreamActivity extends Activity {
         b.append("\n\n").append(p.optString("description",""));
         b.append("\n\nURL paket: ").append(p.optString("url",""));
         b.append("\n\nHash: ").append(p.optString("fileHash","tidak tersedia"));
-        b.append("\n\nStatus: metadata berhasil dibaca; provider belum dijalankan oleh StreamHub.");
-        new AlertDialog.Builder(this).setTitle(name).setMessage(b.toString()).setPositiveButton("Tutup",null).show();
+        b.append("\n\nStatus: metadata berhasil dibaca.");
+        File installed=pluginFile(p);
+        b.append(installed.isFile()?"\n\nPaket .cs3 tersimpan dan lolos validasi. Runtime eksekusi provider belum tersedia.":"\n\nPaket .cs3 belum diunduh.");
+        new AlertDialog.Builder(this).setTitle(name).setMessage(b.toString())
+            .setNeutralButton(installed.isFile()?"UNDUH ULANG & VALIDASI":"UNDUH & VALIDASI .CS3",(d,w)->downloadAndValidate(p))
+            .setPositiveButton("Tutup",null).show();
     }
 
     private File pluginFile(JSONObject p) {
