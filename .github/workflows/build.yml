@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, feature/streamhub-foundation]
+    branches: [main, feature/streamhub-foundation, feature/github-website-sync]
   pull_request:
   workflow_dispatch:
 
