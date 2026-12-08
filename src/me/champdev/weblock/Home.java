@@ -545,7 +545,6 @@ public class Home extends Activity {
             LinearLayout websiteGrid = new LinearLayout(this);
             websiteGrid.setOrientation(LinearLayout.VERTICAL);
             websiteGrid.setClipChildren(false);
-            col.addView(websiteGrid, new LinearLayout.LayoutParams(-1, -2));
             int widthDp = winW() / Math.max(1, (int) getResources().getDisplayMetrics().density);
             final int columns = App.tv ? (widthDp >= 1100 ? 6 : 5) : (widthDp >= 600 ? 4 : (widthDp >= 360 ? 3 : 2));
             cardH = App.tv ? 88 : 66;
@@ -572,6 +571,7 @@ public class Home extends Activity {
                 categoryChips.addView(chip);
             }
             col.addView(categoryScroll);
+            col.addView(websiteGrid, new LinearLayout.LayoutParams(-1, -2));
             Runnable[] render = new Runnable[1];
             render[0] = () -> {
                 websiteGrid.removeAllViews();
