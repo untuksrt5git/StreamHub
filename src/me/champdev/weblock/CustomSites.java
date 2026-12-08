@@ -20,7 +20,9 @@ final class CustomSites {
     interface Callback { void done(String message); }
     private CustomSites() { }
 
-    static void add(Context context, String raw, Callback callback) {
+    static void add(Context context, String raw, Callback callback) { add(context, raw, "", callback); }
+
+    static void add(Context context, String raw, String preferredName, Callback callback) {
         final String address;
         try {
             String value = raw.trim();
@@ -37,6 +39,9 @@ final class CustomSites {
         Context app = context.getApplicationContext();
         App.io.execute(() -> {
             JSONObject item = metadata(address);
+            if (preferredName != null && !preferredName.trim().isEmpty()) {
+                try { item.put("name", preferredName.trim()); } catch (Exception ignored) { }
+            }
             JSONObject scan = WebsiteIndexer.scan(app, item.optString("id"), item.optString("currentUrl", address));
             try {
                 item.put("indexFile", WebsiteIndexer.fileName(item.optString("id")))
