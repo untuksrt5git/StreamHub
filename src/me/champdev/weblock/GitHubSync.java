@@ -32,7 +32,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Manual, private GitHub backup for the user's website list. The repository is the portable source of truth. */
+/** Public GitHub website-list restore; token is required only to upload edits. */
 final class GitHubSync {
     private static final String OWNER = "untuksrt5git";
     private static final String REPO = "streamhub-websites";
@@ -47,13 +47,13 @@ final class GitHubSync {
 
     static void panel(Activity a) {
         boolean hasToken = connected(a);
-        String state = hasToken ? "Token tersimpan di perangkat ini." :
-            "Status: belum terhubung. Pilih Masukkan/Ganti token GitHub untuk menempelkan token yang sudah dibuat.";
+        String state = hasToken ? "Token tersimpan di perangkat ini. Backup ke GitHub tersedia." :
+            "Repo website bersifat publik: Pulihkan GitHub → HP bisa tanpa token. Token hanya dibutuhkan untuk Backup HP → GitHub.";
         String[] actions = new String[]{
             "Masukkan/Ganti token GitHub",
             "Tes koneksi GitHub",
-            "Backup HP → GitHub",
-            "Pulihkan GitHub → HP",
+            "Backup HP → GitHub (perlu token)",
+            "Pulihkan GitHub → HP (tanpa token)",
             "Hapus token dari HP",
             "Buka repo di browser"
         };
@@ -158,7 +158,7 @@ final class GitHubSync {
             h.disconnect();
             if (code == 200) return null;
             if (code == 401 || code == 403) return "GitHub menolak token. Periksa izin Contents: Read and write dan akses repo.";
-            if (code == 404) return "Repo atau file belum ditemukan. Pastikan token diberi akses ke repo Private " + REPO + ".";
+            if (code == 404) return "Repo atau file belum ditemukan. Periksa akses token ke repo " + REPO + ".";
             return "GitHub HTTP " + code + ": " + safe(body);
         } catch (Exception e) { return safe(e.getMessage()); }
     }
@@ -190,18 +190,20 @@ final class GitHubSync {
     }
 
     private static void download(Context c) throws Exception {
-        String access = token(c);
-        if (access.isEmpty()) throw new Exception("Token GitHub belum disimpan.");
-        HttpURLConnection get = request("GET", access);
+        // The repository is public: restore directly from raw.githubusercontent.com without PAT.
+        String rawUrl = "https://raw.githubusercontent.com/" + OWNER + "/" + REPO + "/main/" + PATH;
+        HttpURLConnection get = (HttpURLConnection) new URL(rawUrl).openConnection();
+        get.setRequestMethod("GET");
+        get.setConnectTimeout(12000);
+        get.setReadTimeout(15000);
+        get.setRequestProperty("Accept", "application/json");
+        get.setRequestProperty("User-Agent", "StreamHub-Website-Sync");
         int code = get.getResponseCode();
         String body = read(get);
         get.disconnect();
-        if (code == 404) throw new Exception("websites.json belum ada. Lakukan Backup HP → GitHub terlebih dahulu atau buat file tersebut dari PC.");
+        if (code == 404) throw new Exception("websites.json belum ada di repository publik.");
         if (code != 200) throw new Exception("GitHub HTTP " + code + ": " + safe(body));
-        JSONObject file = new JSONObject(body);
-        String encoded = file.optString("content").replace("\n", "").trim();
-        if (encoded.isEmpty()) throw new Exception("Isi websites.json kosong atau format GitHub tidak valid.");
-        JSONObject data = new JSONObject(new String(Base64.decode(encoded, Base64.DEFAULT), StandardCharsets.UTF_8));
+        JSONObject data = new JSONObject(body);
         if (data.optInt("version", 0) < 1 || data.optJSONArray("sites") == null)
             throw new Exception("Format websites.json tidak dikenal. Dibutuhkan version: 1 dan sites: [].");
         importLocal(c, data);
