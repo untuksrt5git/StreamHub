@@ -513,16 +513,63 @@ public class Home extends Activity {
         // StreamHub starts with the websites the viewer chose, not a pre-filled catalog from another app.
         List<Sites.Site> sites = WebsiteManager.ordered(Sites.favorites());
         sites.removeIf(site -> !WebsiteManager.visible(site));
-        col.addView(heading("WEBSITE SAYA"));
+        col.addView(heading("WEBSITE SAYA  ·  " + sites.size()));
         if (sites.isEmpty()) {
             TextView empty = text("Belum ada website. Tekan Tambah Website untuk memasukkan alamat situs streaming pilihan Anda.",
                 sp(14, 12), MUTED, false);
             empty.setPadding(0, dp(2), 0, dp(12));
             col.addView(empty);
+        } else {
+            // Search filters the local list immediately; cards are laid out in a responsive vertical grid.
+            EditText search = new EditText(this);
+            search.setSingleLine(true);
+            search.setTextSize(sp(14, 12));
+            search.setTextColor(TEXT);
+            search.setHintTextColor(MUTED);
+            search.setHint("Cari nama atau alamat website…");
+            search.setCompoundDrawablePadding(dp(8));
+            search.setPadding(dp(14), dp(8), dp(14), dp(8));
+            search.setBackground(rounded(CARD, dp(12)));
+            search.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+            LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, dp(46));
+            searchLp.bottomMargin = dp(10);
+            col.addView(search, searchLp);
+
+            LinearLayout websiteGrid = new LinearLayout(this);
+            websiteGrid.setOrientation(LinearLayout.VERTICAL);
+            websiteGrid.setClipChildren(false);
+            col.addView(websiteGrid, new LinearLayout.LayoutParams(-1, -2));
+            int widthDp = winW() / Math.max(1, (int) getResources().getDisplayMetrics().density);
+            final int columns = App.tv ? (widthDp >= 1100 ? 6 : 5) : (widthDp >= 600 ? 4 : (widthDp >= 360 ? 3 : 2));
+            cardW = Math.max(92, (widthDp - 2 * side / Math.max(1, dp(1)) - gapDp * (columns - 1)) / columns);
+            cardH = App.tv ? 88 : 66;
+            final Grid grid = new Grid(websiteGrid, columns);
+            Runnable[] render = new Runnable[1];
+            render[0] = () -> {
+                websiteGrid.removeAllViews();
+                grid.breakRow();
+                String q = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+                int shown = 0;
+                for (Sites.Site site : sites) {
+                    String haystack = (site.name + " " + site.url).toLowerCase(java.util.Locale.ROOT);
+                    if (!q.isEmpty() && !haystack.contains(q)) continue;
+                    grid.add(siteCard(site, false));
+                    shown++;
+                }
+                grid.add(addCard());
+                if (shown == 0) {
+                    TextView none = text("Website tidak ditemukan.", sp(13, 12), MUTED, false);
+                    none.setPadding(0, dp(8), 0, dp(12));
+                    websiteGrid.addView(none);
+                }
+            };
+            search.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) { render[0].run(); }
+                @Override public void afterTextChanged(android.text.Editable s) { }
+            });
+            render[0].run();
         }
-        LinearLayout siteRow = row();
-        for (Sites.Site site : sites) siteRow.addView(siteCard(site, false));
-        siteRow.addView(addCard());
 
         List<Catalog.Title> mine = Catalog.mine();
         if (!mine.isEmpty()) {
@@ -2728,6 +2775,7 @@ public class Home extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setLayoutParams(cardParams(cardW, cardH));
+        boolean compactSiteCard = !markFavorite && cardW <= 130;
         card.setPadding(u(16, 10), u(10, 6), u(16, 10), u(10, 6));
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -2741,8 +2789,8 @@ public class Home extends Activity {
         String host = String.valueOf(Uri.parse(s.url).getHost());
         tile.addView(icon, new FrameLayout.LayoutParams(-1, -1));
         loadImage(icon, "https://www.google.com/s2/favicons?domain=" + host + "&sz=64", letter);
-        top.addView(tile, new LinearLayout.LayoutParams(u(26, 22), u(26, 22)));
-        TextView name = text(s.name, sp(17, 15), TEXT, true);
+        top.addView(tile, new LinearLayout.LayoutParams(compactSiteCard ? dp(22) : u(26, 22), compactSiteCard ? dp(22) : u(26, 22)));
+        TextView name = text(s.name, compactSiteCard ? sp(13, 11) : sp(17, 15), TEXT, true);
         if (markFavorite && Sites.isFavorite(s.url)) {
             android.text.SpannableString star = new android.text.SpannableString("\u2665  " + s.name);
             star.setSpan(new android.text.style.ForegroundColorSpan(ACCENT), 0, 1, 0);
@@ -2750,15 +2798,15 @@ public class Home extends Activity {
         }
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setPadding(u(10, 8), 0, 0, 0);
+        name.setPadding(compactSiteCard ? dp(5) : u(10, 8), 0, 0, 0);
         if (!markFavorite) {
             name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
             TextView grip = text("⠿", sp(19, 17), MUTED, true);
             grip.setGravity(Gravity.CENTER);
             grip.setContentDescription("Tekan dan tahan untuk mengatur urutan website");
-            grip.setPadding(dp(5), 0, 0, 0);
+            grip.setPadding(compactSiteCard ? dp(2) : dp(5), 0, 0, 0);
             top.addView(name);
-            top.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(30)));
+            top.addView(grip, new LinearLayout.LayoutParams(compactSiteCard ? dp(18) : dp(28), dp(30)));
             grip.setOnLongClickListener(v -> {
                 android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
                 if (android.os.Build.VERSION.SDK_INT >= 24)
@@ -2772,7 +2820,7 @@ public class Home extends Activity {
         }
         card.addView(top);
         String siteHint = !s.indexFile.isEmpty() ? "Indeks lokal siap · " + host : (s.tags.isEmpty() ? host : s.tags);
-        TextView tags = text(siteHint, sp(12, 11), MUTED, false);
+        TextView tags = text(siteHint, compactSiteCard ? sp(10, 9) : sp(12, 11), MUTED, false);
         tags.setSingleLine();
         tags.setEllipsize(TextUtils.TruncateAt.END);
         tags.setPadding(0, u(6, 2), 0, 0);
