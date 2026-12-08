@@ -224,6 +224,24 @@ final class Sites {
         if (!isFavorite(s.url)) toggleFavorite(s);
     }
 
+    /** Keep the home screen to six broad categories; older website JSON values are folded into Website. */
+    private static List<String> normalizeCategories(List<String> input) {
+        List<String> out = new ArrayList<>();
+        for (String raw : input) {
+            String value = raw == null ? "" : raw.trim().toLowerCase(java.util.Locale.ROOT);
+            String category;
+            if (value.equals("movie") || value.equals("film")) category = "movie";
+            else if (value.equals("series") || value.equals("tvseries")) category = "series";
+            else if (value.equals("anime")) category = "anime";
+            else if (value.equals("drama") || value.equals("asiandrama") || value.equals("shortdrama") || value.equals("dramashort") || value.equals("short-drama") || value.equals("drama-short")) category = "drama";
+            else if (value.equals("adult") || value.equals("nsfw")) category = "adult";
+            else category = "website";
+            if (!out.contains(category)) out.add(category);
+        }
+        if (out.isEmpty()) out.add("website");
+        return out;
+    }
+
     static List<Site> favorites() {
         List<Site> out = new ArrayList<>();
         try {
@@ -238,6 +256,7 @@ final class Sites {
                 JSONArray cats = a.getJSONObject(i).optJSONArray("categories");
                 for (int j = 0; cats != null && j < cats.length(); j++) if (!cats.optString(j).isEmpty()) s.categories.add(cats.optString(j));
                 if (s.categories.isEmpty()) { String cat = a.getJSONObject(i).optString("category", "website"); s.categories.add(cat.isEmpty() ? "website" : cat); }
+                s.categories = normalizeCategories(s.categories);
                 out.add(s);
             }
         } catch (JSONException ignored) { }
