@@ -17,6 +17,11 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.security.MessageDigest;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipEntry;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -135,6 +140,84 @@ public final class CloudStreamActivity extends Activity {
         b.append("\n\nHash: ").append(p.optString("fileHash","tidak tersedia"));
         b.append("\n\nStatus: metadata berhasil dibaca; provider belum dijalankan oleh StreamHub.");
         new AlertDialog.Builder(this).setTitle(name).setMessage(b.toString()).setPositiveButton("Tutup",null).show();
+    }
+
+    private File pluginFile(JSONObject p) {
+        String internal=p.optString("internalName",p.optString("name","plugin"));
+        String repository=p.optString("repositoryUrl",repo());
+        String safe=internal.replaceAll("[^A-Za-z0-9._-]","_");
+        String key=Integer.toHexString(repository.hashCode());
+        File dir=new File(getFilesDir(),"cloudstream/plugins/"+key);
+        return new File(dir,safe+".cs3");
+    }
+
+    /** Downloads a plugin package into private app storage and verifies its repository SHA-256.
+     * This deliberately does NOT load classes.dex or execute third-party code.
+     */
+    private void downloadAndValidate(JSONObject p) {
+        String url=p.optString("url","");
+        String expected=p.optString("fileHash","");
+        if(!url.startsWith("https://")){toast("URL paket tidak aman: diperlukan HTTPS.");return;}
+        if(expected.isEmpty()){toast("Plugin tidak memiliki fileHash; StreamHub menolak pemasangan tanpa verifikasi.");return;}
+        File target=pluginFile(p), dir=target.getParentFile();
+        if(!dir.exists()&&!dir.mkdirs()){toast("Tidak dapat membuat penyimpanan plugin.");return;}
+        File temp=new File(dir,target.getName()+".part");
+        toast("Mengunduh dan memverifikasi "+p.optString("name","plugin")+"...");
+        App.io.execute(()->{
+            HttpURLConnection conn=null; String error=null; JSONObject manifest=null;
+            try {
+                conn=(HttpURLConnection)new URL(url).openConnection();
+                conn.setConnectTimeout(15000);conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent","StreamHub/CloudStreamPackage");
+                int code=conn.getResponseCode();
+                if(code<200||code>=300)throw new Exception("HTTP "+code);
+                long declared=p.optLong("fileSize",0), total=0;
+                if(declared>50L*1024*1024)throw new Exception("Paket melebihi batas 50 MB");
+                MessageDigest digest=MessageDigest.getInstance("SHA-256");
+                try(InputStream in=conn.getInputStream();FileOutputStream out=new FileOutputStream(temp)){
+                    byte[] buf=new byte[16384];int n;
+                    while((n=in.read(buf))!=-1){
+                        total+=n;if(total>50L*1024*1024)throw new Exception("Paket melebihi batas 50 MB");
+                        digest.update(buf,0,n);out.write(buf,0,n);
+                    }
+                    out.flush();
+                }
+                String wanted=expected.startsWith("sha256-")?expected.substring(7):expected;
+                byte[] hash=digest.digest();
+                StringBuilder hex=new StringBuilder();for(byte v:hash)hex.append(String.format(java.util.Locale.ROOT,"%02x",v&255));
+                String b64=android.util.Base64.encodeToString(hash,android.util.Base64.NO_WRAP);
+                if(!wanted.equalsIgnoreCase(hex.toString())&&!wanted.replace("=","").equals(b64.replace("=","")))
+                    throw new Exception("SHA-256 tidak cocok. File ditolak.");
+                if(declared>0&&total!=declared)throw new Exception("Ukuran paket berbeda dari metadata repository.");
+                try(ZipFile zip=new ZipFile(temp)){
+                    ZipEntry me=zip.getEntry("manifest.json"), dex=zip.getEntry("classes.dex");
+                    if(me==null||dex==null)throw new Exception("Paket bukan plugin CloudStream: manifest.json/classes.dex tidak ditemukan.");
+                    if(me.getSize()>256*1024)throw new Exception("Manifest plugin terlalu besar.");
+                    try(InputStream in=zip.getInputStream(me);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                        byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>256*1024)throw new Exception("Manifest plugin terlalu besar.");}
+                        manifest=new JSONObject(new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    if(manifest.optString("pluginClassName","").trim().isEmpty())
+                        throw new Exception("pluginClassName tidak ditemukan dalam manifest.");
+                }
+                if(target.exists()&&!target.delete())throw new Exception("Tidak dapat mengganti paket lama.");
+                if(!temp.renameTo(target))throw new Exception("Tidak dapat menyimpan paket terverifikasi.");
+            }catch(Exception e){error=e.getMessage()==null?"Validasi paket gagal":e.getMessage();}
+            finally{if(conn!=null)conn.disconnect();if(temp.exists())temp.delete();}
+            final String result=error;final JSONObject meta=manifest;
+            runOnUiThread(()->{
+                if(isFinishing())return;
+                if(result==null){
+                    toast("Paket "+p.optString("name","plugin")+" berhasil diunduh dan lolos SHA-256/ZIP.");
+                    new AlertDialog.Builder(this).setTitle("Paket tersimpan")
+                        .setMessage("Plugin: "+p.optString("name","")+
+                            "\nKelas: "+meta.optString("pluginClassName","")+
+                            "\n\nPaket sudah diverifikasi dan disimpan di penyimpanan privat StreamHub.\n\nBelum dijalankan: StreamHub masih memerlukan CloudStream API/runtime yang kompatibel. Tidak ada kode plugin yang dieksekusi.")
+                        .setPositiveButton("Mengerti",null).show();
+                }else toast("Gagal memasang paket: "+result);
+            });
+        });
     }
 
     private String repo(){return App.prefs.getString(PREF_REPO,DEFAULT_REPO);}
