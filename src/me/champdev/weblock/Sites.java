@@ -256,6 +256,7 @@ final class Sites {
                 JSONArray cats = a.getJSONObject(i).optJSONArray("categories");
                 for (int j = 0; cats != null && j < cats.length(); j++) if (!cats.optString(j).isEmpty()) s.categories.add(cats.optString(j));
                 if (s.categories.isEmpty()) { String cat = a.getJSONObject(i).optString("category", "website"); s.categories.add(cat.isEmpty() ? "website" : cat); }
+                if (a.getJSONObject(i).optBoolean("adult", false) && !s.categories.contains("adult")) s.categories.add("adult");
                 s.categories = normalizeCategories(s.categories);
                 out.add(s);
             }
