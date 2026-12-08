@@ -535,6 +535,13 @@ public class Home extends Activity {
             searchLp.bottomMargin = dp(10);
             col.addView(search, searchLp);
 
+            final String[] selectedCategory = {"all"};
+            HorizontalScrollView categoryScroll = new HorizontalScrollView(this);
+            categoryScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout categoryChips = new LinearLayout(this);
+            categoryChips.setGravity(Gravity.CENTER_VERTICAL);
+            categoryChips.setPadding(0, 0, 0, dp(8));
+            categoryScroll.addView(categoryChips);
             LinearLayout websiteGrid = new LinearLayout(this);
             websiteGrid.setOrientation(LinearLayout.VERTICAL);
             websiteGrid.setClipChildren(false);
@@ -544,6 +551,26 @@ public class Home extends Activity {
             cardH = App.tv ? 88 : 66;
             final Grid grid = new Grid(websiteGrid, columns);
             cardW = grid.cell;
+            java.util.LinkedHashMap<String, String> categoryLabels = new java.util.LinkedHashMap<>();
+            categoryLabels.put("movie", "Film"); categoryLabels.put("series", "Serial TV");
+            categoryLabels.put("anime", "Anime"); categoryLabels.put("drama", "Drama Asia");
+            categoryLabels.put("live", "Live TV"); categoryLabels.put("cartoon", "Kartun");
+            categoryLabels.put("adult", "Adult"); categoryLabels.put("website", "Website");
+            java.util.LinkedHashSet<String> availableCategories = new java.util.LinkedHashSet<>();
+            for (Sites.Site site : sites) availableCategories.addAll(site.categories);
+            if (availableCategories.isEmpty()) availableCategories.add("website");
+            TextView allChip = categoryChip("Semua", true);
+            allChip.setOnClickListener(v -> { selectedCategory[0] = "all"; updateCategoryChips(categoryChips, categoryLabels, selectedCategory[0]); renderLater[0].run(); });
+            categoryChips.addView(allChip);
+            for (String category : categoryLabels.keySet()) {
+                if (!availableCategories.contains(category)) continue;
+                TextView chip = categoryChip(categoryLabels.get(category), false);
+                chip.setTag(category);
+                chip.setOnClickListener(v -> { selectedCategory[0] = category; updateCategoryChips(categoryChips, categoryLabels, selectedCategory[0]); renderLater[0].run(); });
+                categoryChips.addView(chip);
+            }
+            col.addView(categoryScroll);
+            Runnable[] renderLater = new Runnable[1];
             Runnable[] render = new Runnable[1];
             render[0] = () -> {
                 websiteGrid.removeAllViews();
@@ -553,6 +580,7 @@ public class Home extends Activity {
                 for (Sites.Site site : sites) {
                     String haystack = (site.name + " " + site.url).toLowerCase(java.util.Locale.ROOT);
                     if (!q.isEmpty() && !haystack.contains(q)) continue;
+                    if (!"all".equals(selectedCategory[0]) && !site.categories.contains(selectedCategory[0])) continue;
                     grid.add(siteCard(site, false));
                     shown++;
                 }
@@ -563,6 +591,7 @@ public class Home extends Activity {
                     websiteGrid.addView(none);
                 }
             };
+            renderLater[0] = render[0];
             search.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) { render[0].run(); }
@@ -575,6 +604,26 @@ public class Home extends Activity {
         if (!mine.isEmpty()) {
             col.addView(heading(App.t(R.string.home_my_list)));
             posterRow(row(), App.t(R.string.home_my_list), mine);
+        }
+    }
+
+    TextView categoryChip(String label, boolean active) {
+        TextView chip = text(label, sp(12, 11), active ? Color.WHITE : MUTED, true);
+        chip.setGravity(Gravity.CENTER); chip.setPadding(dp(13), dp(8), dp(13), dp(8));
+        chip.setBackground(rounded(active ? ACCENT : CARD, dp(20)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.setMargins(0, 0, dp(7), 0); chip.setLayoutParams(lp);
+        return chip;
+    }
+
+    void updateCategoryChips(LinearLayout row, Map<String, String> labels, String selected) {
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View v = row.getChildAt(i);
+            String key = v.getTag() instanceof String ? (String) v.getTag() : "all";
+            boolean active = key.equals(selected);
+            if (v instanceof TextView) {
+                TextView t = (TextView) v; t.setTextColor(active ? Color.WHITE : MUTED);
+                t.setBackground(rounded(active ? ACCENT : CARD, dp(20)));
+            }
         }
     }
 
