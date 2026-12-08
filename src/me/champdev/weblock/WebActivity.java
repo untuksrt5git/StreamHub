@@ -1079,7 +1079,16 @@ public class WebActivity extends Activity {
                 getIntent().removeExtra("episode");
             }
             web.evaluateJavascript(CHIP, null);
-            if (pendingServer == null) web.evaluateJavascript("postMessage({fp:'pause'},'*')", null);
+            boolean resumeSitePlayer = data != null && data.getBooleanExtra("streamhub_browser_resume", false);
+            if (pendingServer == null) {
+                if (resumeSitePlayer) {
+                    // frame.js releases its hold and runs the site's normal Play-button discovery.
+                    web.evaluateJavascript("postMessage({fp:'play'},'*')", null);
+                    toast("Mencoba melanjutkan video melalui player situs.");
+                } else {
+                    web.evaluateJavascript("postMessage({fp:'pause'},'*')", null);
+                }
+            }
             return;
         }
         if (req != REQ_FILE || fileCb == null) return;
