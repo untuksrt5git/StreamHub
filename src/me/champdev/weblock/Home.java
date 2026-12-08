@@ -551,10 +551,9 @@ public class Home extends Activity {
             final Grid grid = new Grid(websiteGrid, columns);
             cardW = grid.cell;
             java.util.LinkedHashMap<String, String> categoryLabels = new java.util.LinkedHashMap<>();
-            categoryLabels.put("movie", "Film"); categoryLabels.put("series", "Serial TV");
-            categoryLabels.put("anime", "Anime"); categoryLabels.put("drama", "Drama Asia");
-            categoryLabels.put("live", "Live TV"); categoryLabels.put("cartoon", "Kartun");
-            categoryLabels.put("adult", "Adult"); categoryLabels.put("website", "Website");
+            categoryLabels.put("website", "Website"); categoryLabels.put("movie", "Film");
+            categoryLabels.put("series", "Serial TV"); categoryLabels.put("drama", "Drama");
+            categoryLabels.put("anime", "Anime"); categoryLabels.put("adult", "Adult");
             java.util.LinkedHashSet<String> availableCategories = new java.util.LinkedHashSet<>();
             for (Sites.Site site : sites) availableCategories.addAll(site.categories);
             if (availableCategories.isEmpty()) availableCategories.add("website");
