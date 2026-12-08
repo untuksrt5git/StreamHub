@@ -45,18 +45,92 @@ final class CloudstreamImport {
             .setMessage("Masukkan URL plugins.json. StreamHub akan mengambil domain dari iconUrl dan menampilkan daftar website yang bisa dipilih. File .cs3 tidak dijalankan.")
             .setView(WebActivity.box(home, input))
             .setPositiveButton("Baca daftar", null)
+            .setNeutralButton("Pilih repo tersimpan", null)
             .setNegativeButton(android.R.string.cancel, null)
             .create();
-        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
-            String manifest = input.getText().toString().trim();
-            if (!manifest.matches("(?i)^https?://.+")) {
-                input.setError("Masukkan URL manifest HTTP/HTTPS");
-                return;
-            }
-            dialog.dismiss();
-            load(home, manifest);
-        }));
+        dialog.setOnShowListener(v -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                String manifest = input.getText().toString().trim();
+                if (!manifest.matches("(?i)^https?://.+")) {
+                    input.setError("Masukkan URL manifest HTTP/HTTPS");
+                    return;
+                }
+                dialog.dismiss();
+                load(home, manifest);
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(button -> {
+                dialog.dismiss();
+                chooseConfiguredRepo(home);
+            });
+        });
         dialog.show();
+    }
+
+
+    private static final String REPO_REGISTRY =
+        "https://raw.githubusercontent.com/untuksrt5git/streamhub-websites/main/cloudstream-repos.json";
+
+    private static void chooseConfiguredRepo(Home home) {
+        Toast.makeText(home, "Memuat CloudstreamRepo tersimpan…", Toast.LENGTH_SHORT).show();
+        App.io.execute(() -> {
+            List<Repo> repos = new ArrayList<>();
+            String problem = null;
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(REPO_REGISTRY + "?t=" + System.currentTimeMillis()).openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(15000);
+                c.setRequestProperty("Accept", "application/json");
+                int code = c.getResponseCode();
+                if (code < 200 || code >= 300) throw new Exception("Registry HTTP " + code);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] b = new byte[4096]; int n, total = 0;
+                    while ((n = in.read(b)) > 0) {
+                        total += n;
+                        if (total > 512 * 1024) throw new Exception("File daftar repo terlalu besar.");
+                        out.write(b, 0, n);
+                    }
+                }
+                JSONObject root = new JSONObject(out.toString("UTF-8"));
+                JSONArray array = root.optJSONArray("repos");
+                if (array != null) for (int i = 0; i < array.length(); i++) {
+                    JSONObject item = array.optJSONObject(i);
+                    if (item == null || !item.optBoolean("enabled", true)) continue;
+                    String url = item.optString("url", "").trim();
+                    if (!url.matches("(?i)^https?://.+")) continue;
+                    String name = item.optString("name", url).trim();
+                    repos.add(new Repo(name.isEmpty() ? url : name, url));
+                }
+            } catch (Exception e) { problem = e.getMessage(); }
+            finally { if (c != null) c.disconnect(); }
+            final List<Repo> result = repos;
+            final String error = problem;
+            home.runOnUiThread(() -> {
+                if (home.isFinishing()) return;
+                if (error != null) {
+                    new AlertDialog.Builder(home).setTitle("Gagal memuat CloudstreamRepo")
+                        .setMessage(error).setPositiveButton("OK", null).show();
+                    return;
+                }
+                if (result.isEmpty()) {
+                    new AlertDialog.Builder(home).setTitle("Belum ada repo aktif")
+                        .setMessage("Tambahkan repository dan aktifkan dari website-manager.html terlebih dahulu.")
+                        .setPositiveButton("OK", null).show();
+                    return;
+                }
+                String[] labels = new String[result.size()];
+                for (int i = 0; i < result.size(); i++) labels[i] = result.get(i).name + "\\n" + result.get(i).url;
+                new AlertDialog.Builder(home).setTitle("Pilih CloudstreamRepo")
+                    .setItems(labels, (d, which) -> load(home, result.get(which).url))
+                    .setNegativeButton("Batal", null).show();
+            });
+        });
+    }
+
+    private static final class Repo {
+        final String name, url;
+        Repo(String name, String url) { this.name = name; this.url = url; }
     }
 
     private static void load(Home home, String manifest) {
