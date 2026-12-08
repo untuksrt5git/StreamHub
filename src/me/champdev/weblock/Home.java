@@ -2084,6 +2084,7 @@ public class Home extends Activity {
         section(App.t(R.string.home_sites), R.drawable.ic_language);
         secBox.addView(settingRow(R.drawable.ic_add, App.t(R.string.home_add_site), App.t(R.string.home_add_site_help), null, v -> addSiteDialog()));
         secBox.addView(settingRow(R.drawable.ic_folder, "Kelola website", "Sembunyikan website, atur urutan, dan kendalikan kategori adult.", null, v -> manageWebsites()));
+        secBox.addView(settingRow(R.drawable.ic_code, "Backup website ke GitHub", "Sinkronkan daftar website antara HP dan PC melalui repo Private streamhub-websites.", null, v -> GitHubSync.panel(this)));
         TextView catsValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_movie, App.t(R.string.home_loading_screen), App.t(R.string.home_loading_screen_help), catsValue, v -> {
             App.prefs.edit().putBoolean("cats", !App.prefs.getBoolean("cats", false)).apply();
