@@ -559,7 +559,9 @@ public class Home extends Activity {
             java.util.LinkedHashSet<String> availableCategories = new java.util.LinkedHashSet<>();
             for (Sites.Site site : sites) availableCategories.addAll(site.categories);
             if (availableCategories.isEmpty()) availableCategories.add("website");
+            Runnable[] renderLater = new Runnable[1];
             TextView allChip = categoryChip("Semua", true);
+            allChip.setTag("all");
             allChip.setOnClickListener(v -> { selectedCategory[0] = "all"; updateCategoryChips(categoryChips, categoryLabels, selectedCategory[0]); renderLater[0].run(); });
             categoryChips.addView(allChip);
             for (String category : categoryLabels.keySet()) {
@@ -570,7 +572,6 @@ public class Home extends Activity {
                 categoryChips.addView(chip);
             }
             col.addView(categoryScroll);
-            Runnable[] renderLater = new Runnable[1];
             Runnable[] render = new Runnable[1];
             render[0] = () -> {
                 websiteGrid.removeAllViews();
