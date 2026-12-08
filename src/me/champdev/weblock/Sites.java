@@ -237,7 +237,7 @@ final class Sites {
                 s.tags = a.getJSONObject(i).optString("tags");
                 JSONArray cats = a.getJSONObject(i).optJSONArray("categories");
                 for (int j = 0; cats != null && j < cats.length(); j++) if (!cats.optString(j).isEmpty()) s.categories.add(cats.optString(j));
-                if (s.categories.isEmpty()) { String cat = a.getJSONObject(i).optString("category", ""); if (!cat.isEmpty()) s.categories.add(cat); }
+                if (s.categories.isEmpty()) { String cat = a.getJSONObject(i).optString("category", "website"); s.categories.add(cat.isEmpty() ? "website" : cat); }
                 out.add(s);
             }
         } catch (JSONException ignored) { }
