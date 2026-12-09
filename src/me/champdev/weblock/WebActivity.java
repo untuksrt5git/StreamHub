@@ -970,7 +970,7 @@ public class WebActivity extends Activity {
             if (url == null || !url.matches("(?i)https?://.+")) return;
             String clean = url.toLowerCase(java.util.Locale.ROOT);
             if (!clean.contains(".mp4")) return;
-            Map<String, String> h = new HashMap<>();
+            Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
             if (page != null && !page.isEmpty()) {
                 h.put("Referer", page);
                 try {
@@ -1271,7 +1271,7 @@ public class WebActivity extends Activity {
             startActivity(scan);
         });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
-        lp.setMargins(0, Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height), Home.dp(this, 62), 0);
+        lp.setMargins(0, Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height), Home.dp(this, 154), 0);
         root.addView(b, lp);
         FloatingButtonDrag.attach(b, root, "catalog_scan");
     }
