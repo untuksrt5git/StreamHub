@@ -677,7 +677,13 @@ public class WebActivity extends Activity {
         // Keep the page's own player quiet underneath
         web.evaluateJavascript("postMessage({fp:'pause',hold:1},'*');document.querySelectorAll('video,audio').forEach(m=>m.pause());var c=document.getElementById('fp-native');c&&c.remove()", null);
         Intent in = getIntent();
-        startActivityForResult(PlayerActivity.open(this, h.url, h.dash, hd, sniffer.subtitles(), String.valueOf(web.getTitle()))
+        String streamPath = Sniffer.path(h.url);
+        // HLS.js/FV Player can expose a valid HLS playlist through extensionless PHP endpoints
+        // (for example stream-loader.php?stream_loader=...); the URL suffix alone is not enough.
+        String streamMime = h.dash ? androidx.media3.common.MimeTypes.APPLICATION_MPD
+            : streamPath.endsWith(".flv") ? androidx.media3.common.MimeTypes.VIDEO_FLV
+            : streamPath.endsWith(".mp4") ? "" : androidx.media3.common.MimeTypes.APPLICATION_M3U8;
+        startActivityForResult(PlayerActivity.open(this, h.url, streamMime, hd, sniffer.subtitles(), String.valueOf(web.getTitle()))
             .putExtra("subLabels", new JSONObject(sniffer.subLabels).toString())
             .putExtra("subHeaders", new JSONObject(sniffer.subHeaders).toString())
             .putExtra("pageTitle", String.valueOf(web.getTitle())).putExtra("pageUrl", String.valueOf(web.getUrl())).putExtra("site", site)
