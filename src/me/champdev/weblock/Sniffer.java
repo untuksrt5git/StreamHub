@@ -107,8 +107,16 @@ final class Sniffer {
     // A site's own clip before the video (one site's 12 s "/promo/" bumper): never the stream to hand over
     static final java.util.regex.Pattern PROMO = java.util.regex.Pattern.compile("/(promo|promos|preroll|pre-roll|bumper|bumpers)/");
 
+    private final Map<String, Map<String, String>> mediaHeaders = new java.util.concurrent.ConcurrentHashMap<>();
+
+    Map<String, String> headersFor(String url) {
+        Map<String, String> h = mediaHeaders.get(url);
+        return h == null ? Collections.emptyMap() : new HashMap<>(h);
+    }
+
     void request(String url, Map<String, String> headers) {
         String p = path(url);
+        if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
         boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
         if (hls || dash || flv) manifest(url, dash, headers);
         else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> { if (wholeMovie(url, headers)) manifest(url, false, headers); });
