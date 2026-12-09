@@ -1320,12 +1320,21 @@ public class PlayerActivity extends Activity {
                 if (k.equalsIgnoreCase("User-Agent")) ua = h.getString(k); else headers.put(k, h.getString(k));
             }
         } catch (Exception ignored) { }
+        // Cookies must be looked up for EACH HLS resource host. An HLS playlist can live on
+        // virtuavixen.com while its .ts segments live on vv-video.b-cdn.net; sending the
+        // playlist host's Cookie header to the CDN can make it return an HTML/WAF response
+        // instead of MPEG-TS (Media3 then reports "Cannot find sync byte").
+        for (String key : new ArrayList<>(headers.keySet())) {
+            if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
+        }
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(30000).setDefaultRequestProperties(headers);
-        // The WebView's cookie for each request's own host, never one site's session sent to another
+        // Resolve cookies against the final URL being requested (manifest, key, init map or segment),
+        // never reuse another host's session cookie. This also applies to redirected CDN resources.
         DataSource.Factory web = new ResolvingDataSource.Factory(http, spec -> {
             String cookie = CookieManager.getInstance().getCookie(spec.uri.toString());
-            return cookie == null || cookie.isEmpty() ? spec : spec.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
+            return cookie == null || cookie.isEmpty()
+                ? spec : spec.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
         });
         // Keep AnantPlay's Unpng transport compatibility: some sites wrap video chunks as PNG images.
         DataSource.Factory pieces = () -> new Unwrapped(web.createDataSource());
