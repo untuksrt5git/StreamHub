@@ -762,6 +762,39 @@
   const t = setInterval(() => { try { sweep(); } catch (e) { } if (++n > 30) clearInterval(t); }, 1000);
   // Subtitles a page's player has but has not downloaded (most load a file only once captions are turned on in them): its <track>
   // elements and the .vtt / .srt addresses in its settings, with their labels, go to the app so its own player offers them (issue #37)
+  // HTML5 progressive video: capture the actual source selected by the browser (including signed CDN URLs).
+  // Do not infer a stream from poster images or preload hints; require a real <video> source and MP4 type/path.
+  const html5Seen = new Set();
+  const harvestHtml5 = () => {
+    if (!window.AnantPlay || !AnantPlay.html5) return;
+    for (const v of document.querySelectorAll('video')) {
+      let raw = v.currentSrc || v.src || '';
+      let sourceType = '';
+      if (!raw) {
+        const source = [...v.querySelectorAll('source[src]')].find(s => /video\/mp4/i.test(s.type || '') || /\.mp4(?:[?#]|$)/i.test(s.src || ''));
+        if (source) { raw = source.src; sourceType = source.type || ''; }
+      }
+      if (!raw) continue;
+      let u;
+      try { u = new URL(raw, location.href).href; } catch (e) { continue; }
+      if (!/^https?:/i.test(u) || html5Seen.has(u)) continue;
+      const path = u.split(/[?#]/)[0];
+      const type = sourceType || v.getAttribute('type') || '';
+      if (!/\.mp4$/i.test(path) && !/video\/mp4/i.test(type)) continue;
+      html5Seen.add(u);
+      AnantPlay.html5(u, type || 'video/mp4', location.href);
+      if (html5Seen.size >= 8) break;
+    }
+  };
+  document.addEventListener('loadedmetadata', () => { try { harvestHtml5(); } catch (e) { } }, true);
+  document.addEventListener('play', () => { try { harvestHtml5(); } catch (e) { } }, true);
+  document.addEventListener('error', e => { if (e.target instanceof HTMLMediaElement) try { harvestHtml5(); } catch (x) { } }, true);
+  let html5Ticks = 0;
+  const html5Timer = setInterval(() => {
+    try { harvestHtml5(); } catch (e) { }
+    if (++html5Ticks >= 90) clearInterval(html5Timer);
+  }, 1000);
+
   const subsSeen = new Set();
   const harvest = () => {
     if (!window.AnantPlay || !AnantPlay.subtitle) return;
