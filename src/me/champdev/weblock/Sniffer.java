@@ -58,6 +58,7 @@ final class Sniffer {
     /** Forget what was seen and watch for the next stream (new page, or another server picked). */
     void fresh() {
         manifests.clear();
+        since = 0;
         subs.clear();
         subLabels.clear();
         subHeaders.clear();
@@ -91,7 +92,12 @@ final class Sniffer {
         stale.clear();
         armed = false;
         handed = folder(h.url);
+        since = manifests.size();
     }
+
+    // Only streams requested after the last hand-off belong to the next page selection
+    // (Shorts and single-page players often reuse the same URL and WebView).
+    private volatile int since;
 
     // Same host and one folder inside the other = the same stream's playlists; anything else is another server
     private static boolean related(String a, String b) {
@@ -191,21 +197,6 @@ final class Sniffer {
         }
     }
 
-    /** Select the HTML5 element the user is watching now (e.g. the next vertical Shorts clip). */
-    void selectActive(String url, boolean dash, Map<String, String> headers) {
-        if (url == null || !url.matches("(?i)https?://.+")) return;
-        String host = Uri.parse(url).getHost();
-        if (host == null || AdBlock.blocked(host)) return;
-        Hit h = new Hit(url, dash, headers);
-        last = h;
-        stale.clear();
-        manifests.clear();
-        manifests.add(h);
-        armed = true;
-        pending = false;
-        handed = "";
-    }
-
     boolean has() {
         return !manifests.isEmpty();
     }
@@ -228,13 +219,18 @@ final class Sniffer {
 
     /** HLS before DASH; among HLS the newest master playlist, else the first one asked for. */
     Hit best() {
-        Hit first = null, master = null, dash = null;
-        for (Hit h : manifests) {
-            if (h.dash) { if (dash == null) dash = h; continue; }
-            if (first == null) first = h;
-            if (h.master) master = h;
+        Hit latestHls = null, latestDash = null;
+        Hit[] all = manifests.toArray(new Hit[0]);
+        int start = since < all.length ? since : 0;
+        // A pre-roll can request its own playlist first. The page's content playlist is
+        // requested later, so prefer the newest HLS source in the current hand-off window.
+        // Keep HLS ahead of DASH, as the player supports both but HLS is the safer default.
+        for (int i = start; i < all.length; i++) {
+            Hit h = all[i];
+            if (h.dash) latestDash = h;
+            else latestHls = h;
         }
-        return master != null ? master : first != null ? first : dash;
+        return latestHls != null ? latestHls : latestDash;
     }
 
     List<String> subtitles() {
