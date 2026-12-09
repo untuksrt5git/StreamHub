@@ -622,10 +622,14 @@ public class WebActivity extends Activity {
             return;
         }
         if (nativePlayButton != null && hit != null) nativePlayButton.setVisibility(View.VISIBLE);
-        if (!App.prefs.getBoolean("native", true)) { hideOpening(); web.evaluateJavascript(CHIP, null); return; }
+        // Do not auto-handoff the first detected stream: many sites play a pre-roll ad
+        // through the same player before replacing it with the actual movie. Keep the page
+        // alive, let Sniffer observe the post-ad source, and let the user tap StreamHub Player.
+        handoffWaiting = false;
+        App.main.removeCallbacks(waitedHandoff);
         if (holdForEpisode) return;   // picking the episode on the page: its stream comes next
-        step("done", App.t(R.string.web_step_done), sorry());   // the stream is found: the player is next
-        if (scanDone) playNative(); else { handoffWaiting = true; App.main.postDelayed(waitedHandoff, 3000); }
+        hideOpening();
+        web.evaluateJavascript(CHIP, null);
     }
 
     // (not Handler.hasCallbacks: it needs Android 10 and the app runs on 8 and 9)
