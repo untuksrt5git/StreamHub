@@ -59,6 +59,9 @@ final class Sniffer {
     void fresh() {
         manifests.clear();
         since = 0;
+        last = null;
+        requestSerial = 0;
+        handedSerial = -1;
         subs.clear();
         subLabels.clear();
         subHeaders.clear();
@@ -93,11 +96,15 @@ final class Sniffer {
         armed = false;
         handed = folder(h.url);
         since = manifests.size();
+        handedSerial = requestSerial;
     }
 
-    // Only streams requested after the last hand-off belong to the next page selection
-    // (Shorts and single-page players often reuse the same URL and WebView).
+    // Only streams requested after the last hand-off belong to the next page selection.
+    // Keep a request serial too: a repeated URL can be requested again without adding
+    // another entry to manifests, while an old cached stream must never be reused.
     private volatile int since;
+    private volatile long requestSerial;
+    private volatile long handedSerial = -1;
 
     // Same host and one folder inside the other = the same stream's playlists; anything else is another server
     private static boolean related(String a, String b) {
@@ -180,12 +187,17 @@ final class Sniffer {
         if (PROMO.matcher(path(url)).find()) return;
         String host = Uri.parse(url).getHost();
         if (host == null || AdBlock.blocked(host) || manifests.size() >= 20) return;
-        last = new Hit(url, dash, headers);
         if (isStale(url)) return;
-        for (Hit h : manifests) if (h.url.equals(url)) return;
-        // After Back, a stream from somewhere else (the user picked another server on the page) goes native again
+        // After Back, a stream from somewhere else (the user picked another server on the page) goes native again.
+        // Reset first, then record this request as the first stream of the new hand-off window.
         if (!armed && !handed.isEmpty() && !related(handed, folder(url))) fresh();
-        manifests.add(new Hit(url, dash, headers));
+        Hit hit = new Hit(url, dash, headers);
+        last = hit;
+        requestSerial++;
+        // A repeated URL may be requested again for a new Shorts clip; refresh last/serial even
+        // when the URL is already in the unique manifest list.
+        for (Hit h : manifests) if (h.url.equals(url)) return;
+        manifests.add(hit);
         // Wait a moment: a master playlist usually follows the variant that was asked for first
         if (armed && !pending) {
             pending = true;
@@ -206,7 +218,9 @@ final class Sniffer {
     /** What the page plays right now, also when it was held back (a switch that did not happen): for the AnantPlayer button. */
     Hit lastSeen() {
         Hit b = best();
-        return b != null ? b : last;
+        if (b != null) return b;
+        // Do not hand the previous clip back when no new request has appeared since hand-off.
+        return requestSerial > handedSerial ? last : null;
     }
 
     /** A switch that did not happen: the stream the page still plays is the one to hand over again. */
@@ -219,18 +233,22 @@ final class Sniffer {
 
     /** HLS before DASH; among HLS the newest master playlist, else the first one asked for. */
     Hit best() {
-        Hit latestHls = null, latestDash = null;
+        Hit firstHls = null, masterHls = null, firstDash = null;
         Hit[] all = manifests.toArray(new Hit[0]);
-        int start = since < all.length ? since : 0;
-        // A pre-roll can request its own playlist first. The page's content playlist is
-        // requested later, so prefer the newest HLS source in the current hand-off window.
-        // Keep HLS ahead of DASH, as the player supports both but HLS is the safer default.
+        // An empty window means there is no new stream yet. Never fall back to the
+        // previous window: that is how a Shorts page can replay the first clip forever.
+        int start = Math.max(0, Math.min(since, all.length));
         for (int i = start; i < all.length; i++) {
             Hit h = all[i];
-            if (h.dash) latestDash = h;
-            else latestHls = h;
+            if (h.dash) {
+                if (firstDash == null) firstDash = h;
+                continue;
+            }
+            if (firstHls == null) firstHls = h;
+            if (h.master) masterHls = h;
         }
-        return latestHls != null ? latestHls : latestDash;
+        // Match AnantPlay: the latest master HLS, otherwise the first HLS, otherwise DASH.
+        return masterHls != null ? masterHls : firstHls != null ? firstHls : firstDash;
     }
 
     List<String> subtitles() {
