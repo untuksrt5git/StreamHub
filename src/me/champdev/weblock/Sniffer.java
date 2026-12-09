@@ -191,6 +191,21 @@ final class Sniffer {
         }
     }
 
+    /** Select the HTML5 element the user is watching now (e.g. the next vertical Shorts clip). */
+    void selectActive(String url, boolean dash, Map<String, String> headers) {
+        if (url == null || !url.matches("(?i)https?://.+")) return;
+        String host = Uri.parse(url).getHost();
+        if (host == null || AdBlock.blocked(host)) return;
+        Hit h = new Hit(url, dash, headers);
+        last = h;
+        stale.clear();
+        manifests.clear();
+        manifests.add(h);
+        armed = true;
+        pending = false;
+        handed = "";
+    }
+
     boolean has() {
         return !manifests.isEmpty();
     }
