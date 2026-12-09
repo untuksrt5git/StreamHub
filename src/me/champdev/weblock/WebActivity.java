@@ -964,6 +964,22 @@ public class WebActivity extends Activity {
             sniffer.subtitle(url, label, h);
         }
 
+        // A real HTML5 <video> element selected this MP4 source. Preserve the signed URL and page origin.
+        @JavascriptInterface public void html5(String url, String type, String page) {
+            if (url == null || !url.matches("(?i)https?://.+")) return;
+            String clean = url.toLowerCase(java.util.Locale.ROOT);
+            if (!clean.contains(".mp4")) return;
+            Map<String, String> h = new HashMap<>();
+            if (page != null && !page.isEmpty()) {
+                h.put("Referer", page);
+                try {
+                    android.net.Uri p = android.net.Uri.parse(page);
+                    if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
+                } catch (Exception ignored) { }
+            }
+            sniffer.manifest(url, false, h);
+        }
+
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
             Map<String, String> h = new HashMap<>();
