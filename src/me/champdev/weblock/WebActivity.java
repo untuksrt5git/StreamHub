@@ -1012,7 +1012,34 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public void openNative() {
-            runOnUiThread(WebActivity.this::playNative);
+            runOnUiThread(() -> {
+                // Shorts/reels often reuse one WebView and replace only the <video> source.
+                // Refresh the native hand-off from the visible, currently playing element at tap time.
+                String js = "(()=>{const a=[...document.querySelectorAll('video')].filter(v=>{const r=v.getBoundingClientRect();return (v.currentSrc||v.src)&&r.width>=80&&r.height>=80&&r.bottom>0&&r.top<innerHeight});"
+                    + "a.sort((x,y)=>((!x.paused?1000000000:0)+x.getBoundingClientRect().width*x.getBoundingClientRect().height)-((!y.paused?1000000000:0)+y.getBoundingClientRect().width*y.getBoundingClientRect().height));"
+                    + "const v=a[a.length-1];if(!v)return 0;const u=v.currentSrc||v.src;const s=[...v.querySelectorAll('source[src]')].find(x=>x.src===u);"
+                    + "AnantPlay.activeHtml5(u,(s&&s.type)||v.getAttribute('type')||'',location.href);return 1})()";
+                web.evaluateJavascript(js, ignored -> playNative());
+            });
+        }
+
+        /** The source currently selected by the visible HTML5 video, not a URL cached from an earlier short. */
+        @JavascriptInterface public void activeHtml5(String url, String type, String page) {
+            if (url == null || !url.matches("(?i)https?://.+")) return;
+            String clean = url.toLowerCase(java.util.Locale.ROOT);
+            boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
+                || clean.contains("stream-loader.php") && clean.contains("pl=2")
+                || clean.contains("stream_optim=") || clean.matches(".*\\.m3u8(?:[?#].*)?$");
+            if (!clean.contains(".mp4") && !hls) return;
+            Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
+            if (page != null && !page.isEmpty()) {
+                h.put("Referer", page);
+                try {
+                    android.net.Uri p = android.net.Uri.parse(page);
+                    if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
+                } catch (Exception ignored) { }
+            }
+            sniffer.selectActive(url, false, h);
         }
 
         @JavascriptInterface public void searched() {
