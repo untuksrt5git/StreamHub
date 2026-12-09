@@ -1352,7 +1352,7 @@ public class WebActivity extends Activity {
         b.setOnClickListener(v -> {
             if (web == null) return;
             hideOpening();
-            sniffer.reset();
+            sniffer.fresh();
             web.stopLoading();
             web.reload();
         });
