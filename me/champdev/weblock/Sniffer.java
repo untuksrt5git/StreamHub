@@ -1,0 +1,279 @@
+package me.champdev.weblock;
+
+import android.net.Uri;
+
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/** Spots the video stream a page starts (HLS/DASH manifest, subtitle files) from the WebView's requests, so it can play natively. */
+final class Sniffer {
+    static final class Hit {
+        final String url;
+        final boolean dash, master;
+        final Map<String, String> headers;
+
+        Hit(String url, boolean dash, Map<String, String> headers) {
+            this.url = url;
+            this.dash = dash;
+            // by the file's name, not the whole address: a show called "MasterChef" in the folder made every quality a "master"
+            String p = path(url);
+            this.master = !dash && p.substring(p.lastIndexOf('/') + 1).contains("master");
+            this.headers = headers == null ? Collections.emptyMap() : new HashMap<>(headers);
+        }
+    }
+
+    private final List<Hit> manifests = new CopyOnWriteArrayList<>();
+    private final List<String> subs = new CopyOnWriteArrayList<>();
+    final Map<String, String> subLabels = new java.util.concurrent.ConcurrentHashMap<>();
+    // Request headers are keyed by the exact subtitle URL; they stay scoped to that host/track.
+    final Map<String, Map<String, String>> subHeaders = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Runnable onSeen, onFound;
+    private volatile boolean armed = true, pending;
+    private volatile String handed = "";   // folder of the stream last given to the player
+    private String key = "";
+    // The stream being left behind when another episode is picked: its requests must not be mistaken for the new one
+    private final List<String> stale = new CopyOnWriteArrayList<>();
+    private volatile long staleAt;
+
+    /** @param onSeen runs on the main thread when a stream first shows up; @param onFound runs there shortly after, to hand it over */
+    Sniffer(Runnable onSeen, Runnable onFound) {
+        this.onSeen = onSeen;
+        this.onFound = onFound;
+    }
+
+    /**
+     * A new page (host or path changed) starts over; the same page keeps what it has. Main thread.
+     * After a hand-off the site's player is still alive while the next episode loads, so the stream just watched stays ignored until a different one shows up.
+     */
+    void page(String url) {
+        String k = path(url);
+        if (k.equals(key)) return;
+        key = k;
+        if (handed.isEmpty()) fresh(); else switching();
+    }
+
+    /** Forget what was seen and watch for the next stream (new page, or another server picked). */
+    void fresh() {
+        manifests.clear();
+        subs.clear();
+        subLabels.clear();
+        subHeaders.clear();
+        armed = true;
+        handed = "";
+    }
+
+    /** Another episode is coming: forget the current stream but ignore it (its playlists, its folder) until a different one shows up. */
+    void switching() {
+        stale.clear();
+        for (Hit h : manifests) stale.add(path(h.url));
+        if (!handed.isEmpty()) stale.add(handed);
+        staleAt = System.currentTimeMillis();
+        fresh();
+    }
+
+    private boolean isStale(String url) {
+        if (stale.isEmpty()) return false;
+        if (System.currentTimeMillis() - staleAt > 90000) { stale.clear(); return false; }
+        String p = path(url);
+        for (String s : stale) {
+            if (!s.endsWith("/")) { if (s.equals(p)) return true; }
+            // a folder counts only when it is a directory or more below the host (a host root would block every stream there)
+            else if (p.startsWith(s) && s.indexOf('/', s.indexOf("//") + 2) < s.length() - 1) return true;
+        }
+        return false;
+    }
+
+    /** This stream went to the player: stay quiet about it (and its own variants) until a different one shows up. */
+    void handedOff(Hit h) {
+        stale.clear();
+        armed = false;
+        handed = folder(h.url);
+    }
+
+    // Same host and one folder inside the other = the same stream's playlists; anything else is another server
+    private static boolean related(String a, String b) {
+        return a.startsWith(b) || b.startsWith(a);
+    }
+
+    static String folder(String url) {
+        String p = path(url);
+        return p.substring(0, p.lastIndexOf('/') + 1);
+    }
+
+    /** Any WebView thread. */
+    // A site's own clip before the video (one site's 12 s "/promo/" bumper): never the stream to hand over
+    static final java.util.regex.Pattern PROMO = java.util.regex.Pattern.compile("/(promo|promos|preroll|pre-roll|bumper|bumpers)/");
+
+    private final Map<String, Map<String, String>> mediaHeaders = new java.util.concurrent.ConcurrentHashMap<>();
+
+    Map<String, String> headersFor(String url) {
+        Map<String, String> h = mediaHeaders.get(url);
+        return h == null ? Collections.emptyMap() : new HashMap<>(h);
+    }
+
+    void request(String url, Map<String, String> headers) {
+        String p = path(url);
+        if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
+        boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
+        if (hls || dash || flv) manifest(url, dash, headers);
+        else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> { if (wholeMovie(url, headers)) manifest(url, false, headers); });
+        else if (p.endsWith(".vtt") || p.endsWith(".srt")) subtitle(url, null, headers);
+    }
+
+    private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+    /**
+     * Some servers give the page's player a plain MP4 (".../video.mp4"), so no playlist goes by to hand over. A whole movie
+     * (over 100 MB, by the size its server reports) goes to the player; a short ad does not.
+     */
+    static boolean wholeMovie(String url, Map<String, String> headers) {
+        java.net.HttpURLConnection c = null;
+        try {
+            c = Warp.connect(url, Warp.proxyFor(Uri.parse(url).getHost()), 8000, 8000);
+            if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
+            c.setRequestProperty("Range", "bytes=0-0");
+            c.getResponseCode();
+            String range = c.getHeaderField("Content-Range");
+            long size = range != null && range.contains("/") ? Long.parseLong(range.substring(range.lastIndexOf('/') + 1).trim()) : c.getContentLengthLong();
+            return size > 100_000_000L;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** A subtitle file exposed by the page player's own track/settings menu. Any thread. */
+    void subtitle(String url, String label) {
+        subtitle(url, label, null);
+    }
+
+    /** A subtitle exposed by a <track> element or a subtitle request. Keep its own headers for authenticated CDNs. */
+    void subtitle(String url, String label, Map<String, String> headers) {
+        if (url == null || !url.matches("(?i)https?://.+")) return;
+        if (label != null && !label.trim().isEmpty()) subLabels.put(url, label.trim());
+        if (headers != null && !headers.isEmpty()) {
+            Map<String, String> safe = new HashMap<>();
+            for (Map.Entry<String, String> h : headers.entrySet()) {
+                String key = h.getKey();
+                if (key == null || h.getValue() == null) continue;
+                if (key.equalsIgnoreCase("Host") || key.equalsIgnoreCase("Content-Length") ||
+                    key.equalsIgnoreCase("Connection") || key.equalsIgnoreCase("Accept-Encoding")) continue;
+                safe.put(key, h.getValue());
+            }
+            if (!safe.isEmpty()) subHeaders.put(url, safe);
+        }
+        if (subs.size() < 12 && !subs.contains(url)) subs.add(url);
+    }
+
+    /** A playlist the page downloaded under a URL with no .m3u8 in it (found by its first bytes). Any thread. */
+    void manifest(String url, boolean dash, Map<String, String> headers) {
+        if (PROMO.matcher(path(url)).find()) return;
+        String host = Uri.parse(url).getHost();
+        if (host == null || AdBlock.blocked(host) || manifests.size() >= 20) return;
+        last = new Hit(url, dash, headers);
+        if (isStale(url)) return;
+        for (Hit h : manifests) if (h.url.equals(url)) return;
+        // After Back, a stream from somewhere else (the user picked another server on the page) goes native again
+        if (!armed && !handed.isEmpty() && !related(handed, folder(url))) fresh();
+        manifests.add(new Hit(url, dash, headers));
+        // Wait a moment: a master playlist usually follows the variant that was asked for first
+        if (armed && !pending) {
+            pending = true;
+            App.main.post(onSeen);
+            App.main.postDelayed(() -> {
+                pending = false;
+                if (armed) onFound.run();
+            }, 700);
+        }
+    }
+
+    /** Select the HTML5 element the user is watching now (e.g. the next vertical Shorts clip). */
+    void selectActive(String url, boolean dash, Map<String, String> headers) {
+        if (url == null || !url.matches("(?i)https?://.+")) return;
+        String host = Uri.parse(url).getHost();
+        if (host == null || AdBlock.blocked(host)) return;
+        Hit h = new Hit(url, dash, headers);
+        last = h;
+        stale.clear();
+        manifests.clear();
+        manifests.add(h);
+        armed = true;
+        pending = false;
+        handed = "";
+    }
+
+    boolean has() {
+        return !manifests.isEmpty();
+    }
+
+    private volatile Hit last;   // the newest stream the page asked for, even one held back as the old one
+
+    /** What the page plays right now, also when it was held back (a switch that did not happen): for the AnantPlayer button. */
+    Hit lastSeen() {
+        Hit b = best();
+        return b != null ? b : last;
+    }
+
+    /** A switch that did not happen: the stream the page still plays is the one to hand over again. */
+    void unswitch() {
+        stale.clear();
+        Hit h = last;
+        fresh();
+        if (h != null) manifest(h.url, h.dash, h.headers);
+    }
+
+    /** Prefer the newest HLS source: pre-roll playlists are commonly requested first,
+     * then the actual movie playlist arrives after the ad. Prefer a master only when it
+     * is at least as recent as the selected media playlist; never keep choosing the first
+     * manifest merely because it was detected before the content started.
+     */
+    Hit best() {
+        Hit newestHls = null, newestMaster = null, newestDash = null;
+        for (Hit h : manifests) {
+            if (h.dash) {
+                newestDash = h;
+                continue;
+            }
+            newestHls = h;
+            if (h.master) newestMaster = h;
+        }
+        // A later content playlist must beat an earlier pre-roll master.
+        if (newestHls != null) return newestHls;
+        return newestDash;
+    }
+
+    List<String> subtitles() {
+        return subs;
+    }
+
+    // A proxy carries the real address in its query (/proxy/hls?url=https%3A%2F%2Fcdn/.../master.m3u8): that address is the stream
+    static final java.util.regex.Pattern CARRIED = java.util.regex.Pattern.compile("[?&][^=&]+=(https?(?::|%3A)[^&]+)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("(?i)\\.(m3u8|mpd|flv|vtt|srt)$");
+
+    static String path(String url) {
+        java.util.regex.Matcher m = CARRIED.matcher(url);
+        // not when the address itself is the stream (master.m3u8?ref=https://site): that query only says where it was asked from
+        if (!MEDIA.matcher(plain(url)).find() && m.find()) {
+            try {
+                String inner = java.net.URLDecoder.decode(m.group(1), "UTF-8");
+                if (inner.startsWith("http")) url = inner;
+            } catch (Exception ignored) { }
+        }
+        return plain(url).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** The address without its query and fragment. */
+    static String plain(String url) {
+        int q = url.length();
+        for (char c : new char[]{'?', '#'}) {
+            int i = url.indexOf(c);
+            if (i >= 0 && i < q) q = i;
+        }
+        return url.substring(0, q);
+    }
+}
