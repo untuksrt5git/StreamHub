@@ -771,7 +771,7 @@
       let raw = v.currentSrc || v.src || '';
       let sourceType = '';
       if (!raw) {
-        const source = [...v.querySelectorAll('source[src]')].find(s => /video\/mp4/i.test(s.type || '') || /\.mp4(?:[?#]|$)/i.test(s.src || ''));
+        const source = [...v.querySelectorAll('source[src]')].find(s => /(?:video\/mp4|application\/x-mpegURL|application\/vnd\.apple\.mpegurl)/i.test(s.type || '') || /\.mp4(?:[?#]|$)|stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=/i.test(s.src || ''));
         if (source) { raw = source.src; sourceType = source.type || ''; }
       }
       if (!raw) continue;
@@ -780,9 +780,11 @@
       if (!/^https?:/i.test(u) || html5Seen.has(u)) continue;
       const path = u.split(/[?#]/)[0];
       const type = sourceType || v.getAttribute('type') || '';
-      if (!/\.mp4$/i.test(path) && !/video\/mp4/i.test(type)) continue;
+      const hlsType = /(?:application\/x-mpegURL|application\/vnd\.apple\.mpegurl|application\/mpegurl)/i.test(type);
+      const hlsEndpoint = /(?:stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=)/i.test(u);
+      if (!/\.mp4$/i.test(path) && !/video\/mp4/i.test(type) && !hlsType && !hlsEndpoint) continue;
       html5Seen.add(u);
-      AnantPlay.html5(u, type || 'video/mp4', location.href);
+      AnantPlay.html5(u, hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
       if (html5Seen.size >= 8) break;
     }
   };
