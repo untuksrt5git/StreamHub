@@ -969,7 +969,10 @@ public class WebActivity extends Activity {
         @JavascriptInterface public void html5(String url, String type, String page) {
             if (url == null || !url.matches("(?i)https?://.+")) return;
             String clean = url.toLowerCase(java.util.Locale.ROOT);
-            if (!clean.contains(".mp4")) return;
+            boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
+                || clean.contains("stream-loader.php") && clean.contains("pl=2")
+                || clean.contains("stream_optim=");
+            if (!clean.contains(".mp4") && !hls) return;
             Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
             if (page != null && !page.isEmpty()) {
                 h.put("Referer", page);
