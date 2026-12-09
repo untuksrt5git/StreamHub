@@ -414,6 +414,7 @@ public class WebActivity extends Activity {
             step(App.t(Warp.state == Warp.State.CONNECTING ? R.string.web_connecting_warp : R.string.web_step_loading), null);
         if (!App.tv) {
             addHomeButton(root);   // top right, where the player has it too
+            addRefreshButton(root); // reload the current website page
             addCatalogScanButton(root);   // scan the currently open website page into its local catalog
             addCurrentPageButton(root);   // add the directly opened movie page as a website source
         }
@@ -1333,6 +1334,32 @@ public class WebActivity extends Activity {
         lp.setMargins(0, Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height), Home.dp(this, 16), 0);
         root.addView(b, lp);
         FloatingButtonDrag.attach(b, root, "home");
+    }
+
+    void addRefreshButton(FrameLayout root) {
+        int size = Home.dp(this, 40);
+        TextView b = new TextView(this);
+        b.setText("↻");
+        b.setTextColor(Home.ACCENT);
+        b.setTextSize(29);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(0x99000000);
+        b.setBackground(bg);
+        b.setContentDescription("Muat ulang halaman");
+        b.setOnClickListener(v -> {
+            if (web == null) return;
+            hideOpening();
+            sniffer.reset();
+            web.stopLoading();
+            web.reload();
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
+        lp.setMargins(0, Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height), Home.dp(this, 62), 0);
+        root.addView(b, lp);
+        FloatingButtonDrag.attach(b, root, "refresh");
     }
 
     // An open pop-up on the page gets closed first (the page script knows); otherwise Back leaves as usual.
