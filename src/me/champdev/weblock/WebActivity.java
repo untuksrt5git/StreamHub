@@ -361,6 +361,9 @@ public class WebActivity extends Activity {
         playLp.bottomMargin = Home.dp(this, 18);
         playLp.rightMargin = Home.dp(this, 14);
         root.addView(nativePlayButton, playLp);
+        // Let the user move the StreamHub Player shortcut away from website controls
+        // (notably the embedded player's fullscreen button); persist its position.
+        FloatingButtonDrag.attach(nativePlayButton, root, "streamhub_player");
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(ColorStateList.valueOf(Home.ACCENT));
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-1, Home.dp(this, 4), Gravity.TOP);
