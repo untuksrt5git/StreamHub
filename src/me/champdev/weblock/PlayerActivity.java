@@ -1092,6 +1092,9 @@ public class PlayerActivity extends Activity {
     static final long[] RETRY_WAIT = {2000, 4000, 8000, 15000, 30000};
     int retries;
     long lastRetryAt;
+    // A single cautious retry for transient network failures on website streams only.
+    // HTTP status errors (especially 403/404), parser errors and addon streams keep their existing handling.
+    int transientSiteRetries;
     final Runnable debugTick = new Runnable() {
         @Override public void run() {
             if (!debugOn || player == null || isFinishing() || offScreen) return;
@@ -1475,6 +1478,7 @@ public class PlayerActivity extends Activity {
 
             @Override public void onPlayerError(PlaybackException e) {
                 if (reconnect(e)) return;
+                if (retryTransientSiteError(e)) return;
                 // Some Nuvio providers expose an extension-labeled endpoint whose bytes are not
                 // a valid MP4/known container. Fall back once to StreamHub's embedded WebView
                 // media controls instead of leaving the user at an unsupported-container error.
@@ -1811,6 +1815,32 @@ public class PlayerActivity extends Activity {
             player.prepare();
             player.play();
         }, wait);
+        return true;
+    }
+
+    /**
+     * Website VOD only: retry once for a short-lived connection failure.
+     * Do not retry HTTP status errors (403/404 often mean a signed URL expired),
+     * parsing errors, IPTV, or addon sources; those have separate recovery flows.
+     */
+    boolean retryTransientSiteError(PlaybackException e) {
+        if (isFinishing() || player == null || mediaItem == null) return false;
+        if (getIntent().hasExtra("mime")
+            || getIntent().getBooleanExtra("nuvio_stream", false)
+            || getIntent().getBooleanExtra("addon_stream", false)) return false;
+        String code = e.getErrorCodeName();
+        if (!"ERROR_CODE_IO_NETWORK_CONNECTION_FAILED".equals(code)
+            && !"ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT".equals(code)) return false;
+        if (transientSiteRetries >= 1) return false;
+        transientSiteRetries++;
+        final long position = Math.max(0, player.getCurrentPosition());
+        say("Koneksi terputus sementara. Mencoba ulang sekali…", 5000);
+        App.main.postDelayed(() -> {
+            if (isFinishing() || player == null || mediaItem == null) return;
+            player.setMediaItem(mediaItem.build(), position);
+            player.prepare();
+            player.play();
+        }, 2000);
         return true;
     }
 
