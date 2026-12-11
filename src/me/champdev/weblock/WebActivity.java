@@ -460,8 +460,11 @@ public class WebActivity extends Activity {
         // Dark pages: API 29-32 force dark, 33+ algorithmic darkening (needs the dark AppTheme on the WebView's context, see below)
         if (android.os.Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(true);
         else if (android.os.Build.VERSION.SDK_INT >= 29) s.setForceDark(WebSettings.FORCE_DARK_ON);
-        // Look like plain Chrome so sites don't block the embedded browser
-        s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace(" Version/4.0", ""));
+        // Keep Android WebView's truthful default User-Agent. Removing the `wv` marker can
+        // make the UA claim to be Chrome while the embedded browser lacks Chrome's full
+        // capabilities; some anti-bot checks may treat that mismatch as suspicious.
+        // This is intentionally limited to the in-app website WebView; no player or Sniffer changes.
+        // s.setUserAgentString(...) is deliberately not overridden.
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
         web.setWebViewClient(new WebViewClient() {
