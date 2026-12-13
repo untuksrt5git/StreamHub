@@ -95,7 +95,7 @@ public final class NuvioActivity extends Activity {
                 toast(p.name+(p.enabled?" dinonaktifkan":" diaktifkan")+" (status konfigurasi disimpan)");
                 render();
             });
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);list.addView(row,lp);shown++;
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);list.addView(row,start++,lp);shown++;
         }
         if(shown==0)list.addView(text(providers.isEmpty()?"Belum ada scraper. Tekan Sinkronkan Repository.":"Tidak ada scraper yang cocok.",12,MUTED,false));
     }
