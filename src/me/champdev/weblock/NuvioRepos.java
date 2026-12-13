@@ -148,7 +148,7 @@ final class NuvioRepos {
                     for(int k=0;k<current.length();k++){
                         JSONObject old=current.optJSONObject(k);
                         if(old!=null && id.equals(old.optString("id")) && repo.manifestUrl.equals(old.optString("repositoryUrl"))){
-                            enabled=old.optBoolean("enabled",enabled);break;
+                            if(!requiresSetup)enabled=old.optBoolean("enabled",enabled);break;
                         }
                     }
                     JSONObject item=new JSONObject(raw.toString());
