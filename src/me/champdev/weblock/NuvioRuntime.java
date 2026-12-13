@@ -198,14 +198,14 @@ final class NuvioRuntime {
     }
 
     private void execute(NuvioRepos.Provider provider, String code) {
-        code = adaptYoruMovieBoxMatcher(provider, code);
+        final String runtimeCode = adaptYoruMovieBoxMatcher(provider, code);
         lastHttpFailure = "";
         providerConsoleLog = "";
         // Nuvio's standard getStreams(id, type, season, episode, settings) contract
         // is provider-specific: several providers require a numeric TMDB ID while others
         // accept IMDb IDs or search by title. Resolve TMDB once only for providers that
         // demonstrably consume TMDB API IDs; never force it on every scraper.
-        if (requiresNumericTmdbId(provider, code)
+        if (requiresNumericTmdbId(provider, runtimeCode)
                 && !(tmdbId != null && tmdbId.matches("\\d+"))) {
             App.io.execute(() -> {
                 String resolved = resolveProviderTmdbId();
@@ -221,7 +221,7 @@ final class NuvioRuntime {
                         runNext();
                         return;
                     }
-                    executeResolved(provider, code, resolved);
+                    executeResolved(provider, runtimeCode, resolved);
                 });
             });
             return;
@@ -236,7 +236,7 @@ final class NuvioRuntime {
             runNext();
             return;
         }
-        executeResolved(provider, code, "");
+        executeResolved(provider, runtimeCode, "");
     }
 
     /**
