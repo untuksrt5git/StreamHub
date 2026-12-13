@@ -57,20 +57,25 @@ final class NuvioRuntime {
         search(activity, parent, tmdbId, mediaType, "", "", season, episode, offset, callback);
     }
 
-    static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
+    static void search(Activity activity, ViewGroup parent, String mediaId, String mediaType,
                        String title, String year, int season, int episode, int offset, Callback callback) {
-        NuvioRuntime runner = new NuvioRuntime(activity, parent, tmdbId, mediaType, title, year, season, episode, offset, callback);
+        search(activity, parent, mediaId, "", mediaType, title, year, season, episode, offset, callback);
+    }
+
+    static void search(Activity activity, ViewGroup parent, String mediaId, String tmdbId, String mediaType,
+                       String title, String year, int season, int episode, int offset, Callback callback) {
+        NuvioRuntime runner = new NuvioRuntime(activity, parent, mediaId, tmdbId, mediaType, title, year, season, episode, offset, callback);
         runner.start();
     }
 
     private final ViewGroup parent;
-    private final String tmdbId, mediaType, title, year;
+    private final String tmdbId, secondaryTmdbId, mediaType, title, year;
     private final int season, episode, requestedOffset;
     private int nextOffset, totalProviders;
 
-    private NuvioRuntime(Activity a, ViewGroup p, String id, String type, String title, String year,
+    private NuvioRuntime(Activity a, ViewGroup p, String id, String secondaryId, String type, String title, String year,
                          int s, int e, int offset, Callback cb) {
-        activity=a; parent=p; tmdbId=id; mediaType=type; this.title=title == null ? "" : title;
+        activity=a; parent=p; tmdbId=id; secondaryTmdbId=secondaryId == null ? "" : secondaryId; mediaType=type; this.title=title == null ? "" : title;
         this.year=year == null ? "" : year; season=s; episode=e; requestedOffset=Math.max(0,offset); callback=cb;
     }
 
@@ -194,7 +199,7 @@ final class NuvioRuntime {
         activeRunId = runId;
         lastHttpFailure = "";
         String wrapper = "(function(){try{" +
-            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";" +
+            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(!secondaryTmdbId.isEmpty() ? secondaryTmdbId : (tmdbId.startsWith("tt") ? "" : tmdbId)) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
             "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;if(n==='axios')return window.__streamhubAxios;if(n==='node-fetch')return window.fetch;" +
             "if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}','','follow'));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}" +
