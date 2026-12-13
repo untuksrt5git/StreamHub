@@ -33,7 +33,7 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} default void onCheckpoint(List<JSONObject> streams, String provider, int nextOffset, int totalProviders) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final long PLUGIN_TIMEOUT = 4500L;
+    private static final long PLUGIN_TIMEOUT = 6000L;
     private final Activity activity;
     private final Callback callback;
     private final List<NuvioRepos.Provider> providers = new ArrayList<>();
@@ -207,7 +207,9 @@ final class NuvioRuntime {
         web.evaluateJavascript(bootstrap + wrapper, null);
         // Short, bounded budgets prevent one dead host from serially blocking the whole batch.
         // The two audited keyless providers get a modest allowance above the default.
-        long providerBudget = "uhdmovies".equalsIgnoreCase(provider.id) ? 15000L
+        long providerBudget = "7movies".equalsIgnoreCase(provider.id) ? 18000L
+                : "desiflix".equalsIgnoreCase(provider.id) ? 15000L
+                : "uhdmovies".equalsIgnoreCase(provider.id) ? 15000L
                 : "yflix".equalsIgnoreCase(provider.id) ? 8500L
                 : "xpass".equalsIgnoreCase(provider.id) ? 7500L
                 : NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
