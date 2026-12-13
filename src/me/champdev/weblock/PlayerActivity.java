@@ -1499,11 +1499,16 @@ public class PlayerActivity extends Activity {
                 // Stremio-like source failover: a valid-looking scraper URL can still be
                 // rejected by its CDN (403/404/5xx). Try the next distinct HTTP source
                 // returned for this title, preserving that source's own headers and MIME.
+                String playbackErrorCode = e.getErrorCodeName();
+                boolean nuvioHttpFailure = "ERROR_CODE_IO_BAD_HTTP_STATUS".equals(playbackErrorCode);
+                boolean nuvioNetworkFailure = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED".equals(playbackErrorCode)
+                    || "ERROR_CODE_IO_UNSPECIFIED".equals(playbackErrorCode);
                 if (getIntent().getBooleanExtra("nuvio_stream", false)
-                    && "ERROR_CODE_IO_BAD_HTTP_STATUS".equals(e.getErrorCodeName())) {
+                    && (nuvioHttpFailure || nuvioNetworkFailure)) {
                     try {
                         int failedStatus = -1;
-                        String failedHost = "";
+                        boolean dnsFailure = false;
+                        String failedHost = android.net.Uri.parse(getIntent().getStringExtra("url")).getHost();
                         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
                             if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
                                 androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
@@ -1513,6 +1518,7 @@ public class PlayerActivity extends Activity {
                                     failedHost = http.dataSpec.uri.getHost();
                                 break;
                             }
+                            if (cause instanceof java.net.UnknownHostException) dnsFailure = true;
                         }
                         org.json.JSONArray alternatives = new org.json.JSONArray(
                             getIntent().getStringExtra("nuvio_fallbacks"));
@@ -1522,9 +1528,9 @@ public class PlayerActivity extends Activity {
                             JSONObject candidate = alternatives.getJSONObject(n);
                             String candidateUrl = candidate.optString("url", "");
                             String candidateHost = android.net.Uri.parse(candidateUrl).getHost();
-                            // A 429 is a server-side rate limit. Do not hammer that same host
-                            // through another quality/redirect URL; move only to another host.
-                            if (failedStatus == 429 && failedHost != null && !failedHost.isEmpty()
+                            // DNS failure means this hostname cannot currently resolve; 429 means
+                            // the host is rate-limiting us. In both cases skip alternate URLs on that host.
+                            if ((dnsFailure || failedStatus == 429) && failedHost != null && !failedHost.isEmpty()
                                 && failedHost.equalsIgnoreCase(candidateHost)) continue;
                             if (next == null) next = candidate;
                             else remaining.put(candidate);
@@ -1545,10 +1551,15 @@ public class PlayerActivity extends Activity {
                                     nextUrl, next.optString("mime", ""), requestHeaders,
                                     new ArrayList<String>(), nextTitle)
                                     .putExtra("addon_stream", true).putExtra("nuvio_stream", true)
+                                    .putExtra("nuvio_provider", next.optString("provider", "Nuvio"))
                                     .putExtra("nuvio_fallbacks", remaining.toString());
-                                String notice = failedStatus == 429
-                                    ? "Server membatasi sumber ini (HTTP 429). Mencoba host lain…"
-                                    : "Sumber ditolak server. Mencoba sumber Nuvio berikutnya…";
+                                String notice = dnsFailure
+                                    ? "DNS host sumber gagal. Mencoba host sumber lain…"
+                                    : failedStatus == 429
+                                        ? "Server membatasi sumber ini (HTTP 429). Mencoba host lain…"
+                                        : nuvioHttpFailure
+                                            ? "Sumber ditolak server. Mencoba sumber Nuvio berikutnya…"
+                                            : "Koneksi sumber gagal. Mencoba host Nuvio lain…";
                                 Toast.makeText(PlayerActivity.this, notice, Toast.LENGTH_LONG).show();
                                 startActivity(retry);
                                 finish();
