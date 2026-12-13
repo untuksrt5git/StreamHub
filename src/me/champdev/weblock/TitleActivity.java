@@ -403,7 +403,7 @@ public class TitleActivity extends Home {
     void searchNuvio(int requestedSeason, int requestedEpisode) {
         if (nuvioBusy) return;
         if (nuvioResults == null || nuvioStatus == null) return;
-        String id = !t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id;
+        String id = t.id != null && t.id.startsWith("tt") ? t.id : (!t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id);
         if (id == null || id.trim().isEmpty()) { toast("TMDB/IMDb ID belum tersedia untuk pencarian Nuvio."); return; }
         int useSeason = t.series() ? requestedSeason : 0;
         int useEpisode = t.series() ? requestedEpisode : 0;
