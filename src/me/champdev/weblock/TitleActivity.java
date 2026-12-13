@@ -88,12 +88,12 @@ public class TitleActivity extends Home {
         t.anime = getIntent().getBooleanExtra("anime", false);
         if (getIntent().getStringExtra("tmdb") != null) t.tmdb = getIntent().getStringExtra("tmdb");
         if (t.name == null) t.name = "";
-        restoreNuvioState();
         super.onCreate(state);
         App.io.execute(() -> {
             Catalog.fill(t);
             // An animated title from the movie / TV catalog (or search, My list) that the anime databases know: show anime sites
             runOnUiThread(() -> {
+                restoreNuvioState(); // Catalog.fill may resolve the canonical TMDB ID used by Nuvio.
                 if (t.series() && Catalog.seasons(t) > 0 && season > Catalog.seasons(t)) season = 1;
                 refocus = true;
                 build();
