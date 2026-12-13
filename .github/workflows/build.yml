@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, feature/streamhub-foundation, feature/github-website-sync]
+    branches: [main, feature/streamhub-foundation, feature/github-website-sync, experiment/nuvio-keyless-universal-providers]
   pull_request:
   workflow_dispatch:
 
