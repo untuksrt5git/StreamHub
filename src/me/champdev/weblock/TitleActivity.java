@@ -56,7 +56,7 @@ public class TitleActivity extends Home {
 
     private void restoreNuvioState() {
         try {
-            String id = !t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id;
+            String id = t.id != null && t.id.startsWith("tt") ? t.id : (!t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id);
             if (id == null || id.isEmpty()) return;
             String key = "title_" + id.replaceAll("[^A-Za-z0-9_.-]", "_");
             android.content.SharedPreferences prefs = getSharedPreferences("nuvio_search_state", MODE_PRIVATE);
@@ -330,7 +330,24 @@ public class TitleActivity extends Home {
             .setNegativeButton("Batal", null)
             .setPositiveButton("Cari", (dialog, which) -> {
                 String q = query.getText().toString().trim();
-                if (q.length() < 2) { toast("Masukkan minimal 2 karakter."); return; }
+                if (q.length() < 2) { toast("Masukkan minimal 2 karakter atau ID TMDB."); return; }
+                java.util.regex.Matcher tmdbUrl = java.util.regex.Pattern.compile("(?:themoviedb\\.org/movie/|tmdb:)?(\\d{3,})(?:-[^/?#]*)?", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(q);
+                if (tmdbUrl.find() && (q.contains("themoviedb.org") || q.startsWith("tmdb:") || q.matches("\\d{3,}"))) {
+                    String tmdbId = tmdbUrl.group(1);
+                    toast("Mengambil metadata TMDB " + tmdbId + "…");
+                    App.io.execute(() -> {
+                        Catalog.Title direct = Catalog.tmdbById(tmdbId, "movie");
+                        runOnUiThread(() -> {
+                            if (isFinishing()) return;
+                            if (direct == null) {
+                                toast("ID TMDB dikenali, tetapi metadata publik belum berhasil diambil. Coba judul manual.");
+                                return;
+                            }
+                            openTitle(direct);
+                        });
+                    });
+                    return;
+                }
                 toast("Mencari judul: " + q);
                 App.io.execute(() -> {
                     String encoded = "search=" + android.net.Uri.encode(q);
@@ -421,7 +438,7 @@ public class TitleActivity extends Home {
         nuvioStatus.setText("Menjalankan semua scraper aktif…");
         nuvioStatus.setTextColor(ACCENT);
         if (nuvioContinue != null) { nuvioResults.removeView(nuvioContinue); nuvioContinue = null; }
-        NuvioRuntime.search(this, col, nuvioSearchId, t.series() ? "tv" : "movie",
+        NuvioRuntime.search(this, col, nuvioSearchId, t.tmdb, t.series() ? "tv" : "movie",
                 t.name, t.year, nuvioSearchSeason, nuvioSearchEpisode, offset, new NuvioRuntime.Callback() {
             private void merge(List<JSONObject> items) {
                 for (JSONObject item : items) {
