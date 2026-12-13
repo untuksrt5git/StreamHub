@@ -41,6 +41,8 @@ final class NuvioRuntime {
     private WebView web;
     private FrameLayout host;
     private int index, completed, failed, skipped, runSerial, activeRunId;
+    private final List<String> failureDetails = new ArrayList<>();
+    private volatile String lastHttpFailure = "";
     private boolean done, waiting;
 
     static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
@@ -111,7 +113,7 @@ final class NuvioRuntime {
     private void runNext() {
         if (done || waiting) return;
         if (index >= providers.size()) { finish("Pencarian selesai: " + (completed + failed) + " scraper diperiksa, " + streams.size() + " link, " + failed + " gagal." +
-            (skipped > 0 ? " Masih ada " + skipped + " scraper aktif. Tekan Lanjutkan untuk mencari sumber lain." : " Semua scraper aktif sudah diperiksa.")); return; }
+            (skipped > 0 ? " Masih ada " + skipped + " scraper aktif. Tekan Lanjutkan untuk mencari sumber lain." : " Semua scraper aktif sudah diperiksa.") + diagnosticSummary()); return; }
         NuvioRepos.Provider provider = providers.get(index++);
         waiting = true;
         App.io.execute(() -> {
@@ -131,6 +133,7 @@ final class NuvioRuntime {
         final boolean[] returned = {false};
         final int runId = ++runSerial;
         activeRunId = runId;
+        lastHttpFailure = "";
         String wrapper = "(function(){try{" +
             "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
@@ -162,7 +165,7 @@ final class NuvioRuntime {
                             ? 7000L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
             if (activeRunId == runId && !returned[0] && !done) {
-                returned[0]=true; failed++; waiting=false; runNext();
+                returned[0]=true; failed++; addFailure(provider.name, "timeout" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure)); waiting=false; runNext();
             }
         }, providerBudget + 500L);
     }
@@ -203,7 +206,7 @@ final class NuvioRuntime {
         @JavascriptInterface public void fail(String id, String message, int runId) {
             main.post(() -> {
                 if (done || runId != activeRunId || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
-                activeReturned[0]=true; failed++; waiting=false; runNext();
+                activeReturned[0]=true; failed++; addFailure(activeProvider.name, message); waiting=false; runNext();
             });
         }
     }
@@ -236,7 +239,7 @@ final class NuvioRuntime {
         if(body!=null&&!body.isEmpty()&&!"GET".equalsIgnoreCase(c.getRequestMethod())&&!"HEAD".equalsIgnoreCase(c.getRequestMethod())){
             c.setDoOutput(true);byte[] bytes=body.getBytes(StandardCharsets.UTF_8);c.getOutputStream().write(bytes);
         }
-        int status=c.getResponseCode();InputStream in=status>=400?c.getErrorStream():c.getInputStream();
+        int status=c.getResponseCode();if(status>=400)lastHttpFailure=String.valueOf(status);InputStream in=status>=400?c.getErrorStream():c.getInputStream();
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         if(in!=null){try(InputStream stream=in){byte[] b=new byte[8192];int n,total=0;while((n=stream.read(b))!=-1){total+=n;if(total>MAX_BODY)throw new Exception("Respons scraper melebihi 1 MB");out.write(b,0,n);}}}
         JSONObject result=new JSONObject();JSONObject responseHeaders=new JSONObject();
@@ -268,6 +271,23 @@ final class NuvioRuntime {
         "var root=ctx instanceof C?(ctx.nodes[0]||doc):(ctx&&ctx.nodeType?ctx:doc);" +
         "var m=s.match(/^(.*?)\\s*:contains\\((['\"])(.*?)\\2\\)\\s*$/);var q=m?m[1]:s;var a=Array.from(root.querySelectorAll(q||'*'));if(m)a=a.filter(function(n){return (n.textContent||'').indexOf(m[3])>=0;});return new C(a);}" +
         "$.html=function(n){return n?n.outerHTML:doc.documentElement.outerHTML;};return $;}};";
+    }
+
+
+    private void addFailure(String provider, String reason) {
+        if (reason == null || reason.trim().isEmpty()) reason = "gagal tanpa detail";
+        String line = provider + ": " + reason.replace('\n', ' ').replace('\r', ' ');
+        if (failureDetails.size() < 12) failureDetails.add(line);
+    }
+
+    private String diagnosticSummary() {
+        if (failureDetails.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(" Diagnostik provider: ");
+        for (int i=0;i<failureDetails.size();i++) {
+            if (i>0) out.append(" | ");
+            out.append(failureDetails.get(i));
+        }
+        return out.toString();
     }
 
     private void finish(String summary) {
