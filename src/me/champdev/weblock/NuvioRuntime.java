@@ -199,19 +199,21 @@ final class NuvioRuntime {
     private void execute(NuvioRepos.Provider provider, String code) {
         lastHttpFailure = "";
         providerConsoleLog = "";
-        // Manual title searches may not have a catalog/TMDB ID. KissKH requires a numeric
-        // TMDB ID, so resolve it by exact title/year before invoking its own scraper.
-        if ("kisskh".equalsIgnoreCase(provider.id)
+        // Nuvio's standard getStreams(id, type, season, episode, settings) contract
+        // is provider-specific: several providers require a numeric TMDB ID while others
+        // accept IMDb IDs or search by title. Resolve TMDB once only for providers that
+        // demonstrably consume TMDB API IDs; never force it on every scraper.
+        if (requiresNumericTmdbId(provider, code)
                 && !(secondaryTmdbId != null && secondaryTmdbId.matches("\\d+"))
                 && !(tmdbId != null && tmdbId.matches("\\d+"))) {
             App.io.execute(() -> {
-                String resolved = resolveKissKhTmdbId();
+                String resolved = resolveProviderTmdbId();
                 main.post(() -> {
                     if (done || !waiting) return;
                     if (resolved == null || !resolved.matches("\\d+")) {
                         failed++;
                         addFailure(provider.name, lastHttpFailure.isEmpty()
-                                ? "TMDB ID untuk KissKH tidak berhasil dipetakan dari judul manual"
+                                ? "TMDB ID numerik untuk provider ini tidak berhasil dipetakan dari judul/tahun"
                                 : lastHttpFailure);
                         waiting = false;
                         notifyCheckpoint(provider.name);
@@ -226,7 +228,31 @@ final class NuvioRuntime {
         executeResolved(provider, code, "");
     }
 
-    private String resolveKissKhTmdbId() {
+    /**
+     * Identify providers whose source explicitly calls TMDB's v3 title endpoint using
+     * the first getStreams argument. Manifest metadata is preferred when present; the
+     * source signature is the compatibility fallback for older community manifests.
+     */
+    private boolean requiresNumericTmdbId(NuvioRepos.Provider provider, String code) {
+        if (provider == null) return false;
+        String id = provider.id == null ? "" : provider.id.toLowerCase(java.util.Locale.ROOT);
+        if (id.equals("kisskh") || id.equals("hydrahd") || id.equals("laroza")
+                || id.equals("moviesmod") || id.equals("dahmermovies")
+                || id.equals("netmirror") || id.equals("streamflix")
+                || id.equals("4khdhub") || id.equals("uhdmovies")
+                || id.equals("animepahe") || id.equals("flystream")) return true;
+        if (code == null) return false;
+        String lower = code.toLowerCase(java.util.Locale.ROOT);
+        boolean tmdbApi = lower.contains("api.themoviedb.org/3/")
+                || lower.contains("api.themoviedb.org\\/3\\/")
+                || lower.contains("tmdb_api_key") || lower.contains("tmdb_key");
+        boolean takesTmdbFirstArg = java.util.regex.Pattern.compile(
+                "(?:function\\s+getstreams\\s*\\(\\s*tmdbid\\b|(?:const|let|var)\\s+getstreams\\s*=\\s*(?:async\\s*)?\\(?\\s*tmdbid\\b)",
+                java.util.regex.Pattern.CASE_INSENSITIVE).matcher(code).find();
+        return tmdbApi && takesTmdbFirstArg;
+    }
+
+    private String resolveProviderTmdbId() {
         if (title == null || title.trim().isEmpty()) return "";
         try {
             String type = ("tv".equalsIgnoreCase(mediaType) || "series".equalsIgnoreCase(mediaType)) ? "tv" : "movie";
@@ -275,12 +301,15 @@ final class NuvioRuntime {
         final boolean[] returned = {false};
         final int runId = ++runSerial;
         activeRunId = runId;
-        // KissKH resolves its catalog item through the TMDB API and needs a numeric ID.
-        // Keep IMDb-first IDs for other providers, but pass TMDB to KissKH when available.
+        // Select the first argument according to the scraper's actual contract.
+        // TMDB-backed providers receive a numeric TMDB ID; other providers retain the
+        // canonical IMDb/TMDB ID supplied by the title record.
+        boolean needsTmdb = requiresNumericTmdbId(provider, code);
         String providerContentId = tmdbId == null ? "" : tmdbId;
-        if ("kisskh".equalsIgnoreCase(provider.id)) {
+        if (needsTmdb) {
             if (secondaryTmdbId.matches("\\d+")) providerContentId = secondaryTmdbId;
             else if (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+")) providerContentId = resolvedTmdbId;
+            else if (tmdbId.matches("\\d+")) providerContentId = tmdbId;
         }
         String wrapper = "(function(){try{" +
             "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.console={log:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(secondaryTmdbId.matches("\\d+") ? secondaryTmdbId : (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+") ? resolvedTmdbId : (tmdbId.matches("\\d+") ? tmdbId : ""))) + ";" +
@@ -292,8 +321,11 @@ final class NuvioRuntime {
             "var __globalFn=(new Function('module','exports','require',__code+';return typeof getStreams===\\'function\\'?getStreams:null;'))(__module,__exports,__require);" +
             "var __exp=__module.exports;var __fn=typeof __exp==='function'?__exp:(__exp&&(__exp.getStreams||(__exp.default&&(__exp.default.getStreams||__exp.default)))||__globalFn);" +
             "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
+            // Nuvio's provider ABI uses settings as argument five. Title/year are
+            // exposed through SCRAPER_TITLE/SCRAPER_YEAR globals, not positional args.
             "Promise.resolve(__fn(" + JSONObject.quote(providerContentId) + "," +
-            JSONObject.quote(mediaType) + "," + season + "," + episode + "," + JSONObject.quote(title) + "," + JSONObject.quote(year) + ")).then(function(v){StreamHubNative.complete(" +
+            JSONObject.quote(mediaType) + "," + season + "," + episode + "," +
+            (provider.settings == null ? "{}" : provider.settings.toString()) + ")).then(function(v){StreamHubNative.complete(" +
             JSONObject.quote(provider.id) + ",JSON.stringify(v||[])," + runId + ");}).catch(function(e){StreamHubNative.fail(" +
             JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");});" +
             "}catch(e){StreamHubNative.fail(" + JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");}})();";
