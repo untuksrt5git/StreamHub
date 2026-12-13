@@ -33,7 +33,7 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} default void onCheckpoint(List<JSONObject> streams, String provider, int nextOffset, int totalProviders) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final long PLUGIN_TIMEOUT = 6000L;
+    private static final long PLUGIN_TIMEOUT = 10000L;
     private final Activity activity;
     private final Callback callback;
     private final List<NuvioRepos.Provider> providers = new ArrayList<>();
@@ -216,7 +216,7 @@ final class NuvioRuntime {
                     || NuvioRepos.KASSRA_PROVIDERS_MANIFEST.equals(provider.repositoryUrl)
                         ? 6500L
                         : NuvioRepos.COMMUNITY_SCRAPERS_MANIFEST.equals(provider.repositoryUrl)
-                            ? 7000L : PLUGIN_TIMEOUT;
+                            ? 10000L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
             if (activeRunId == runId && !returned[0] && !done) {
                 returned[0]=true; failed++; addFailure(provider.name, "timeout" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure)); waiting=false; notifyCheckpoint(provider.name); runNext();
@@ -286,11 +286,9 @@ final class NuvioRuntime {
         return false;
     }
 
-    private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
-        URL u=new URL(address);
-        if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
-        HttpURLConnection c=(HttpURLConnection)u.openConnection();
-        c.setConnectTimeout(3500);c.setReadTimeout(4500);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
+    private HttpURLConnection openFetchConnection(URL u, String method, String headersJson, String body, String redirect, java.net.Proxy proxy) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)u.openConnection(proxy);
+        c.setConnectTimeout(5000);c.setReadTimeout(6500);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
         c.setRequestMethod(method==null||method.isEmpty()?"GET":method.toUpperCase(java.util.Locale.ROOT));
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
@@ -300,13 +298,41 @@ final class NuvioRuntime {
         if(body!=null&&!body.isEmpty()&&!"GET".equalsIgnoreCase(c.getRequestMethod())&&!"HEAD".equalsIgnoreCase(c.getRequestMethod())){
             c.setDoOutput(true);byte[] bytes=body.getBytes(StandardCharsets.UTF_8);c.getOutputStream().write(bytes);
         }
-        int status=c.getResponseCode();if(status>=400)lastHttpFailure=String.valueOf(status);InputStream in=status>=400?c.getErrorStream():c.getInputStream();
+        return c;
+    }
+
+    private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
+        URL u=new URL(address);
+        if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
+        java.net.Proxy warpProxy=Warp.proxyFor(u.getHost());
+        HttpURLConnection c;
+        boolean viaWarp=false;
+        int status;
+        try {
+            c=openFetchConnection(u,method,headersJson,body,redirect,java.net.Proxy.NO_PROXY);
+            status=c.getResponseCode();
+        } catch (java.io.IOException directError) {
+            if(warpProxy==null || warpProxy.type()==java.net.Proxy.Type.DIRECT) throw directError;
+            c=openFetchConnection(u,method,headersJson,body,redirect,warpProxy);
+            viaWarp=true;
+            status=c.getResponseCode();
+        }
+        // A 403 can be caused by the current egress IP. Try the other route once when WARP is available.
+        // Do not retry 429: repeating a rate-limited request can extend the server's restriction.
+        if(status==403 && !viaWarp && warpProxy!=null && warpProxy.type()!=java.net.Proxy.Type.DIRECT) {
+            c.disconnect();
+            c=openFetchConnection(u,method,headersJson,body,redirect,warpProxy);
+            viaWarp=true;
+            status=c.getResponseCode();
+        }
+        if(status>=400)lastHttpFailure="HTTP "+status+" @ "+u.getHost()+(viaWarp?" via WARP":" direct");
+        InputStream in=status>=400?c.getErrorStream():c.getInputStream();
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         if(in!=null){try(InputStream stream=in){byte[] b=new byte[8192];int n,total=0;while((n=stream.read(b))!=-1){total+=n;if(total>MAX_BODY)throw new Exception("Respons scraper melebihi 1 MB");out.write(b,0,n);}}}
         JSONObject result=new JSONObject();JSONObject responseHeaders=new JSONObject();
         Map<String,List<String>> fields=c.getHeaderFields();if(fields!=null)for(Map.Entry<String,List<String>> e:fields.entrySet())if(e.getKey()!=null&&!e.getValue().isEmpty())responseHeaders.put(e.getKey().toLowerCase(java.util.Locale.ROOT),e.getValue().get(0));
         String finalUrl=c.getURL()==null?address:c.getURL().toString();
-        result.put("ok",status>=200&&status<300);result.put("status",status);result.put("body",new String(out.toByteArray(),StandardCharsets.UTF_8));result.put("headers",responseHeaders);result.put("url",finalUrl);result.put("redirected",!address.equals(finalUrl));
+        result.put("ok",status>=200&&status<300);result.put("status",status);result.put("body",new String(out.toByteArray(),StandardCharsets.UTF_8));result.put("headers",responseHeaders);result.put("url",finalUrl);result.put("redirected",!address.equals(finalUrl));result.put("route",viaWarp?"warp":"direct");
         c.disconnect();return result.toString();
     }
 
