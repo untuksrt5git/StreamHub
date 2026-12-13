@@ -24,7 +24,6 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
 
 /**
  * Nuvio-compatible local scraper runner. Plugin code is isolated in a WebView JS context;
@@ -47,8 +46,9 @@ final class NuvioRuntime {
     private final Object scriptLock = new Object();
     private final Map<Integer, ScriptResult> scriptCache = new HashMap<>();
     private final java.util.Set<Integer> scriptLoading = new java.util.HashSet<>();
-    private final Map<Integer, List<Consumer<ScriptResult>>> scriptWaiters = new HashMap<>();
+    private final Map<Integer, List<ScriptCallback>> scriptWaiters = new HashMap<>();
     private static final class ScriptResult { final String code, error; ScriptResult(String c, String e) { code=c; error=e; } }
+    private interface ScriptCallback { void done(ScriptResult result); }
     private volatile String lastHttpFailure = "";
     private boolean done, waiting;
 
@@ -146,18 +146,20 @@ final class NuvioRuntime {
         for (int i = index; i < end; i++) requestScript(i, result -> { /* retained in the small cache */ });
     }
 
-    private void requestScript(int providerIndex, Consumer<ScriptResult> callback) {
+    private void requestScript(int providerIndex, ScriptCallback callback) {
         ScriptResult ready = null;
         boolean startDownload = false;
         synchronized (scriptLock) {
             ready = scriptCache.remove(providerIndex);
             if (ready == null) {
-                scriptWaiters.computeIfAbsent(providerIndex, k -> new ArrayList<>()).add(callback);
+                List<ScriptCallback> waiters = scriptWaiters.get(providerIndex);
+                if (waiters == null) { waiters = new ArrayList<>(); scriptWaiters.put(providerIndex, waiters); }
+                waiters.add(callback);
                 startDownload = scriptLoading.add(providerIndex);
             }
         }
         if (ready != null) {
-            callback.accept(ready);
+            callback.done(ready);
             return;
         }
         if (!startDownload) return;
@@ -167,14 +169,14 @@ final class NuvioRuntime {
             try { code = NuvioRepos.downloadScript(provider.scriptUrl, MAX_SCRIPT); }
             catch (Exception e) { error = e.getMessage(); }
             ScriptResult result = new ScriptResult(code, error);
-            List<Consumer<ScriptResult>> callbacks;
+            List<ScriptCallback> callbacks;
             synchronized (scriptLock) {
                 scriptCache.put(providerIndex, result);
                 scriptLoading.remove(providerIndex);
                 callbacks = scriptWaiters.remove(providerIndex);
             }
             main.post(() -> {
-                if (callbacks != null) for (Consumer<ScriptResult> waiter : callbacks) waiter.accept(result);
+                if (callbacks != null) for (ScriptCallback waiter : callbacks) waiter.done(result);
             });
         });
     }
