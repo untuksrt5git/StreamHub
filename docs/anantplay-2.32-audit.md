@@ -37,9 +37,9 @@ Upstream reports smaller artwork usage for low-memory devices and lower adblock-
 - [x] Create isolated experiment branch from `feature/github-website-sync`.
 - [x] Prevent passive scan from auto-opening generic Audio and Settings menus in `assets/frame.js`.
 - [ ] Deep compare quality/audio/subtitle scan paths and implement narrowly-scoped quality filtering if source-level tests can be added.
-- [ ] Review and port WARP parallel address attempt with bounded waits and failure-safe cancellation.
+- [x] Port upstream bounded parallel WARP endpoint startup, retaining StreamHub custom DNS parsing/fallback.
 - [ ] Evaluate remote scripts with trust/integrity/offline safeguards; no arbitrary catalog-provided code.
-- [ ] Review memory/adblock and UI resource lifecycle for 1 GB Android TV.
+- [x] Port upstream sorted 64-bit domain hashes for adblock lookup (large memory reduction versus String HashSet); documented tiny hash-collision tradeoff. UI resource lifecycle remains to audit.
 - [ ] Run static/source checks and GitHub Actions build; report outcome.
 - [ ] Device validation: Cloudflare challenges, source/audio/subtitle list, ad-vs-main stream handoff, WARP route, phone/TV layouts.
 
