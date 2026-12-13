@@ -44,10 +44,28 @@ public class App extends Application {
         return c.toUpperCase(java.util.Locale.ROOT);
     }
 
-    /** The system is nearly out of memory, or we left the screen: decoded pictures go, they are on disk. */
+    private static Boolean lowRam;
+
+    /**
+     * Low-memory device detection (typically a 1 GB TV): use smaller image caches.
+     * The device flag, total RAM under 1.5 GB, or app heap under 128 MB qualifies.
+     * Preference "lowram" ("1" / "0") overrides detection for testing.
+     */
+    static synchronized boolean lowRam() {
+        if (lowRam == null) {
+            String set = prefs.getString("lowram", "");
+            android.app.ActivityManager am = app.getSystemService(android.app.ActivityManager.class);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            lowRam = set.isEmpty() ? am.isLowRamDevice() || (mi.totalMem >> 20) < 1536 || am.getMemoryClass() < 128 : set.equals("1");
+        }
+        return lowRam;
+    }
+
+    /** The system is nearly out of memory: decoded pictures are evicted; they remain cached on disk. */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) Home.images.evictAll();
+        if (level >= (lowRam() ? TRIM_MEMORY_RUNNING_LOW : TRIM_MEMORY_RUNNING_CRITICAL)) Home.images.evictAll();
     }
 
     @Override public void onCreate() {
