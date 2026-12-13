@@ -186,6 +186,7 @@ final class NuvioRuntime {
             main.post(() -> {
                 if (done || runId != activeRunId || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
                 activeReturned[0]=true; completed++;
+                int streamCountBefore = streams.size();
                 try {
                     JSONArray a=new JSONArray(json);
                     for(int i=0;i<a.length();i++){
@@ -198,6 +199,7 @@ final class NuvioRuntime {
                         streams.add(item);
                     }
                 }catch(Exception ignored){}
+                if (streams.size() == streamCountBefore) addFailure(activeProvider.name, "0 link langsung" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure));
                 waiting=false;
                 if(callback!=null) callback.onProgress(new ArrayList<>(streams), activeProvider.name, completed, providers.size());
                 runNext();
