@@ -397,7 +397,7 @@ final class NuvioRepos {
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))
             throw new Exception("URL scraper harus HTTP atau HTTPS.");
-        java.net.Proxy warpProxy=Warp.proxyFor(u.getHost());
+        java.net.Proxy warpProxy=Warp.providerProxyFor(u.getHost());
         HttpURLConnection c=null;
         try{
             try {
