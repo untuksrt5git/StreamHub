@@ -514,12 +514,37 @@ final class NuvioRuntime {
             if (providerConsoleLog.length() > 900)
                 providerConsoleLog = providerConsoleLog.substring(providerConsoleLog.length() - 900);
         }
+        private void recordNetworkDiagnostic(String url, String responseJson) {
+            if (activeProvider == null) return;
+            String id = activeProvider.id == null ? "" : activeProvider.id.toLowerCase(java.util.Locale.ROOT);
+            if (!id.equals("kisskh") && !id.equals("xpass")) return;
+            try {
+                JSONObject response = new JSONObject(responseJson);
+                URL parsed = new URL(url);
+                String path = parsed.getHost() + parsed.getPath();
+                String contentType = response.optJSONObject("headers") == null ? ""
+                        : response.optJSONObject("headers").optString("content-type", "");
+                String bodyPreview = response.optString("body", "").replaceAll("<[^>]*>", " ")
+                        .replaceAll("[\\r\\n\\t]+", " ").replaceAll("\\s+", " ").trim();
+                if (bodyPreview.length() > 120) bodyPreview = bodyPreview.substring(0, 120);
+                String line = "[HTTP] " + path + " status=" + response.optInt("status")
+                        + " type=" + contentType + " body=" + (bodyPreview.isEmpty() ? "[empty]" : bodyPreview);
+                providerConsoleLog = (providerConsoleLog + " | " + line);
+                if (providerConsoleLog.length() > 1100)
+                    providerConsoleLog = providerConsoleLog.substring(providerConsoleLog.length() - 1100);
+            } catch (Exception ignored) {}
+        }
         @JavascriptInterface public String fetch(String url, String method, String headers, String body, String redirect) {
-            try { return fetchJson(url, method, headers, body, redirect); }
-            catch (Exception e) {
+            try {
+                String response = fetchJson(url, method, headers, body, redirect);
+                recordNetworkDiagnostic(url, response);
+                return response;
+            } catch (Exception e) {
                 JSONObject out=new JSONObject();
                 try { out.put("ok",false);out.put("status",0);out.put("body","");out.put("error",e.getMessage());out.put("headers",new JSONObject()); } catch(Exception ignored){}
-                return out.toString();
+                String response = out.toString();
+                recordNetworkDiagnostic(url, response);
+                return response;
             }
         }
         @JavascriptInterface public void complete(String id, String json, int runId) {
