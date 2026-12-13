@@ -277,8 +277,8 @@ final class NuvioRepos {
         for(int i=0;i<a.length();i++){
             JSONObject o=a.optJSONObject(i);if(o==null)continue;
             Provider p=new Provider();
-            p.id=o.optString("id","");p.name=o.optString("name",p.id);
-            p.description=o.optString("description","");
+            p.id=o.optString("id","");p.name=o.optString("name",o.optString("title",o.optString("displayName",p.id)));
+            p.description=o.optString("description",o.optString("desc",""));
             p.version=o.optString("version","");
             p.author=o.optString("author","");
             p.filename=o.optString("filename","");
@@ -289,6 +289,8 @@ final class NuvioRepos {
             p.requiresSetup=o.optBoolean("requiresSetup",false);
             p.setupHint=o.optString("setupHint","");
             JSONArray types=o.optJSONArray("supportedTypes");
+            if(types==null)types=o.optJSONArray("types");
+            if(types==null)types=o.optJSONArray("mediaTypes");
             p.types=new String[types==null?0:types.length()];
             for(int k=0;k<p.types.length;k++)p.types[k]=types.optString(k);
             out.add(p);
