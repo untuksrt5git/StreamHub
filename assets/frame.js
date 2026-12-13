@@ -646,13 +646,13 @@
       // an AUDIO heading's own list (English, Hindi...) beats a guess from a menu that also holds the subtitle languages
       if (h.a.length >= 2) ns.a = h.a;
       else if (ns.a.length < 2) ns.a = audioToggles();
-      // Avoid opening generic player menus during passive scan; this can trigger site settings overlays.
+      // Passive scan only: don't open Audio/Subtitles panels automatically; preserve the page's visible state.
       // a dropdown that is labelled Server / Source is the most reliable list; guessing from the look of buttons comes after it
       let sv = ns.s.length >= 2 ? ns.s : markOdd(onScreen());
       if (!distinct(sv)) sv = h.s;
       if (!distinct(sv)) sv = detailsList();
       if (!distinct(sv) && deep) sv = await viaMenu();
-      // Avoid opening generic player menus during passive scan; this can trigger site settings overlays.
+      // Passive scan only: don't open generic Settings panels automatically (can reveal/cover the site's overlay).
       if (!distinct(sv) || (window !== top && d.deep === false)) sv = [];   // the top page already has the server list
       const qs = h.q.length ? h.q : ns.q;
       items = sv.map(x => Object.assign(x, { kind: 's' })).concat(qs.map(x => Object.assign(x, { kind: 'q' })))
