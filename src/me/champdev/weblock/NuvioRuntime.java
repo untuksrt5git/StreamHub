@@ -323,7 +323,7 @@ final class NuvioRuntime {
             "const __qualities=_0x172337&&_0x172337.stream&&_0x172337.stream.qualities;" +
             "if(__qualities&&typeof __qualities==='object'){" +
             "Object.keys(__qualities).sort((a,b)=>(parseInt(b,10)||0)-(parseInt(a,10)||0)).forEach(function(k){" +
-            "const v=__qualities[k];if(!v||typeof v!=='object'||typeof v.url!=='string'||!/^https?:\\/\\//i.test(v.url))return;" +
+            "const v=__qualities[k];if(!v||typeof v!=='object'||typeof v.url!=='string'||!(v.url.indexOf('http://')===0||v.url.indexOf('https://')===0))return;" +
             "const q=String(k).toLowerCase()==='4k'?'2160p':(String(k).match(/\\d+/)?String(k).match(/\\d+/)[0]+'p':String(k));" +
             "const h=Object.assign({},HEADERS,v.headers||{});" +
             "_0x5de6a0.push({name:'VidLink | '+q,title:'🎬 '+_0x3b42a1.name+' ('+_0x3b42a1.year+') | '+q,url:v.url,quality:q,type:/m3u8|hls/i.test(String(v.type||''))?'m3u8':'mp4',headers:h,provider:'vidlink'});" +
