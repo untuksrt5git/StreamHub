@@ -24,6 +24,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.InflaterInputStream;
 
 /**
  * Nuvio-compatible local scraper runner. Plugin code is isolated in a WebView JS context;
@@ -689,7 +691,26 @@ final class NuvioRuntime {
         }
         InputStream in=status>=400?c.getErrorStream():c.getInputStream();
         ByteArrayOutputStream out=new ByteArrayOutputStream();
-        if(in!=null){try(InputStream stream=in){byte[] b=new byte[8192];int n,total=0;while((n=stream.read(b))!=-1){total+=n;if(total>MAX_BODY)throw new Exception("Respons scraper melebihi 1 MB");out.write(b,0,n);}}}
+        if(in!=null){
+            String contentEncoding=c.getHeaderField("Content-Encoding");
+            InputStream decoded=in;
+            if(contentEncoding!=null){
+                String[] encodings=contentEncoding.toLowerCase(java.util.Locale.ROOT).split(",");
+                for(int i=encodings.length-1;i>=0;i--){
+                    String encoding=encodings[i].trim();
+                    if("gzip".equals(encoding) || "x-gzip".equals(encoding)) decoded=new GZIPInputStream(decoded);
+                    else if("deflate".equals(encoding)) decoded=new InflaterInputStream(decoded);
+                }
+            }
+            try(InputStream stream=decoded){
+                byte[] b=new byte[8192];int n,total=0;
+                while((n=stream.read(b))!=-1){
+                    total+=n;
+                    if(total>MAX_BODY)throw new Exception("Respons scraper setelah dekompresi melebihi 1 MB");
+                    out.write(b,0,n);
+                }
+            }
+        }
         JSONObject result=new JSONObject();JSONObject responseHeaders=new JSONObject();
         Map<String,List<String>> fields=c.getHeaderFields();if(fields!=null)for(Map.Entry<String,List<String>> e:fields.entrySet())if(e.getKey()!=null&&!e.getValue().isEmpty())responseHeaders.put(e.getKey().toLowerCase(java.util.Locale.ROOT),e.getValue().get(0));
         String finalUrl=c.getURL()==null?address:c.getURL().toString();
