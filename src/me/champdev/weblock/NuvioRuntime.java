@@ -78,7 +78,7 @@ final class NuvioRuntime {
         eligible.clear(); eligible.addAll(keylessFirst); eligible.addAll(remaining);
         totalProviders = eligible.size();
         int from = Math.min(requestedOffset, totalProviders);
-        int to = totalProviders;
+        int to = Math.min(totalProviders, from + 12); // bounded batches keep first useful results responsive
         nextOffset = to;
         skipped = Math.max(0, totalProviders - to);
         for (int i=from;i<to;i++) providers.add(eligible.get(i));
