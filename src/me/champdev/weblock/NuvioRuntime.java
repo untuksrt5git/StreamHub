@@ -229,7 +229,7 @@ final class NuvioRuntime {
         if ((declaredIdType.equals("imdb") || declaredIdType.equals("imdb_id") || declaredIdType.equals("imdbid"))
                 && !isValidImdbId(imdbId)) {
             failed++;
-            addFailure(provider.name, "Manifest mewajibkan IMDb ID valid (^tt\\\\d+$), tetapi IMDb ID tidak tersedia; tidak mengirim TMDB ID sebagai pengganti.");
+            addFailure(provider.name, "Manifest mewajibkan IMDb ID valid (format tt diikuti digit), tetapi IMDb ID tidak tersedia; tidak mengirim TMDB ID sebagai pengganti.");
             waiting = false;
             notifyCheckpoint(provider.name);
             runNext();
