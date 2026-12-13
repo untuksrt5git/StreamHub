@@ -1528,9 +1528,10 @@ public class PlayerActivity extends Activity {
                             JSONObject candidate = alternatives.getJSONObject(n);
                             String candidateUrl = candidate.optString("url", "");
                             String candidateHost = android.net.Uri.parse(candidateUrl).getHost();
-                            // DNS failure means this hostname cannot currently resolve; 429 means
-                            // the host is rate-limiting us. In both cases skip alternate URLs on that host.
-                            if ((dnsFailure || failedStatus == 429) && failedHost != null && !failedHost.isEmpty()
+                            // DNS failure, rate limiting, or a failed CONNECT tunnel means this
+                            // host is not a useful retry target. Move directly to a different host.
+                            if ((dnsFailure || failedStatus == 429 || failedStatus == 502)
+                                && failedHost != null && !failedHost.isEmpty()
                                 && failedHost.equalsIgnoreCase(candidateHost)) continue;
                             if (next == null) next = candidate;
                             else remaining.put(candidate);
@@ -1861,6 +1862,9 @@ public class PlayerActivity extends Activity {
 
     /** Retry expiring IPTV/live links at the live edge. Site VOD errors are left to the page/player fallback. */
     boolean reconnect(PlaybackException e) {
+        // Nuvio VOD sources must go through the source failover path in onPlayerError.
+        // Retrying the same expiring URL here would prevent trying the next provider URL.
+        if (getIntent().getBooleanExtra("nuvio_stream", false)) return false;
         boolean behind = e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW;
         if (!getIntent().hasExtra("mime") && !behind) return false;
         if (readyAt == 0 && !behind) return false;
