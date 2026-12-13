@@ -292,7 +292,7 @@ public class TitleActivity extends Home {
     private void runNuvioBatch(int offset) {
         if (nuvioBusy || nuvioResults == null || nuvioStatus == null) return;
         nuvioBusy = true;
-        nuvioStatus.setText("Menjalankan kelompok scraper " + (offset / 12 + 1) + "…");
+        nuvioStatus.setText("Menjalankan semua scraper aktif…");
         nuvioStatus.setTextColor(ACCENT);
         if (nuvioContinue != null) { nuvioResults.removeView(nuvioContinue); nuvioContinue = null; }
         NuvioRuntime.search(this, col, nuvioSearchId, t.series() ? "tv" : "movie",
@@ -322,7 +322,7 @@ public class TitleActivity extends Home {
                 nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
                 renderNuvioResults();
                 if (nuvioFound.isEmpty() && nextOffset >= totalProviders) {
-                    nuvioResults.addView(text("Batch ini tidak menemukan link yang layak. Gunakan LANJUTKAN untuk mencoba batch berikutnya; scraper tidak dijalankan otomatis agar pencarian tidak terus memanjang.", 12, MUTED, false));
+                    nuvioResults.addView(text("Tidak ada provider aktif yang menghasilkan link langsung untuk judul ini. Periksa dukungan provider atau coba sumber lain.", 12, MUTED, false));
                 }
             }
         });
