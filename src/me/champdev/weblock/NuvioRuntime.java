@@ -32,7 +32,6 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final int MAX_PROVIDERS_PER_BATCH = Integer.MAX_VALUE;
     private static final long PLUGIN_TIMEOUT = 4500L;
     private final Activity activity;
     private final Callback callback;
@@ -77,7 +76,7 @@ final class NuvioRuntime {
         eligible.clear(); eligible.addAll(keylessFirst); eligible.addAll(remaining);
         totalProviders = eligible.size();
         int from = Math.min(requestedOffset, totalProviders);
-        int to = Math.min(totalProviders, from + MAX_PROVIDERS_PER_BATCH);
+        int to = totalProviders;
         nextOffset = to;
         skipped = Math.max(0, totalProviders - to);
         for (int i=from;i<to;i++) providers.add(eligible.get(i));
