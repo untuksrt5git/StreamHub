@@ -298,7 +298,7 @@ final class NuvioRuntime {
         if (declared.equals("tmdb") || declared.equals("tmdb_id") || declared.equals("tmdbid")) return true;
         if (declared.equals("imdb") || declared.equals("imdb_id") || declared.equals("imdbid") || declared.equals("title") || declared.equals("slug")) return false;
         String id = provider.id == null ? "" : provider.id.toLowerCase(java.util.Locale.ROOT);
-        if (id.equals("kisskh") || id.equals("hydrahd") || id.equals("laroza")
+        if (id.equals("yflix") || id.equals("kisskh") || id.equals("hydrahd") || id.equals("laroza")
                 || id.equals("moviesmod") || id.equals("dahmermovies")
                 || id.equals("netmirror") || id.equals("streamflix")
                 || id.equals("4khdhub") || id.equals("uhdmovies")
