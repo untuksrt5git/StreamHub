@@ -1502,12 +1502,34 @@ public class PlayerActivity extends Activity {
                 if (getIntent().getBooleanExtra("nuvio_stream", false)
                     && "ERROR_CODE_IO_BAD_HTTP_STATUS".equals(e.getErrorCodeName())) {
                     try {
+                        int failedStatus = -1;
+                        String failedHost = "";
+                        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                            if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                                androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
+                                    (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause;
+                                failedStatus = http.responseCode;
+                                if (http.dataSpec != null && http.dataSpec.uri != null)
+                                    failedHost = http.dataSpec.uri.getHost();
+                                break;
+                            }
+                        }
                         org.json.JSONArray alternatives = new org.json.JSONArray(
                             getIntent().getStringExtra("nuvio_fallbacks"));
-                        if (alternatives.length() > 0) {
-                            JSONObject next = alternatives.getJSONObject(0);
-                            org.json.JSONArray remaining = new org.json.JSONArray();
-                            for (int n = 1; n < alternatives.length(); n++) remaining.put(alternatives.getJSONObject(n));
+                        JSONObject next = null;
+                        org.json.JSONArray remaining = new org.json.JSONArray();
+                        for (int n = 0; n < alternatives.length(); n++) {
+                            JSONObject candidate = alternatives.getJSONObject(n);
+                            String candidateUrl = candidate.optString("url", "");
+                            String candidateHost = android.net.Uri.parse(candidateUrl).getHost();
+                            // A 429 is a server-side rate limit. Do not hammer that same host
+                            // through another quality/redirect URL; move only to another host.
+                            if (failedStatus == 429 && failedHost != null && !failedHost.isEmpty()
+                                && failedHost.equalsIgnoreCase(candidateHost)) continue;
+                            if (next == null) next = candidate;
+                            else remaining.put(candidate);
+                        }
+                        if (next != null) {
                             JSONObject nextHeaders = next.optJSONObject("headers");
                             Map<String,String> requestHeaders = new HashMap<>();
                             if (nextHeaders != null) {
@@ -1524,7 +1546,10 @@ public class PlayerActivity extends Activity {
                                     new ArrayList<String>(), nextTitle)
                                     .putExtra("addon_stream", true).putExtra("nuvio_stream", true)
                                     .putExtra("nuvio_fallbacks", remaining.toString());
-                                Toast.makeText(PlayerActivity.this, "Sumber ditolak server. Mencoba sumber Nuvio berikutnya…", Toast.LENGTH_LONG).show();
+                                String notice = failedStatus == 429
+                                    ? "Server membatasi sumber ini (HTTP 429). Mencoba host lain…"
+                                    : "Sumber ditolak server. Mencoba sumber Nuvio berikutnya…";
+                                Toast.makeText(PlayerActivity.this, notice, Toast.LENGTH_LONG).show();
                                 startActivity(retry);
                                 finish();
                                 return;
@@ -1559,6 +1584,9 @@ public class PlayerActivity extends Activity {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
                             (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
                         detail.append("\\n\\nHTTP status: ").append(http.responseCode);
+                        if (http.responseCode == 429) {
+                            detail.append("\\nServer membatasi jumlah permintaan (rate limit). Ini bukan kesalahan format video; tunggu pembatasan server berakhir atau gunakan sumber dari host lain.");
+                        }
                         if (http.dataSpec != null && http.dataSpec.uri != null) {
                             failedRequestUrl[0] = http.dataSpec.uri.toString();
                             detail.append("\\nHost: ").append(http.dataSpec.uri.getHost());
