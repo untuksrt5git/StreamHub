@@ -457,6 +457,7 @@ public class TitleActivity extends Home {
                             alternative.put("mime", nuvioMime(candidate, candidateUrl));
                             alternative.put("headers", new JSONObject(candidateHeaders));
                             alternative.put("title", candidate.optString("title", candidate.optString("name", "Nuvio")));
+                            alternative.put("provider", candidate.optString("_nuvioProvider", candidate.optString("name", "Nuvio")));
                             fallbacks.put(alternative);
                         }
                         android.content.Intent play = PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title)
