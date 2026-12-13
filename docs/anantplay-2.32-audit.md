@@ -21,7 +21,7 @@ StreamHub's `assets/frame.js` contained fallback scans that automatically invoke
 **Change:** removed the automatic calls; passive scans still inspect already-visible and DOM-backed lists, select controls, headings, details, and the dedicated server/source menu path. This deliberately trades some coverage of languages/sources hidden behind generic player settings for a safer non-invasive scan. The helper functions remain in file for possible explicit/user-initiated paths.
 
 ### 3. Quality labels
-Upstream 2.32.0 release notes identify a fix where quality lists could contain playback speed or skip timings. StreamHub's current frame scanner has heading/row exclusions and rejects numeric seek-like options, but a complete parity review of all fallback routes is still required. No broad parser rewrite applied yet to avoid regressions in existing sites.
+Upstream 2.32.0 release notes identify a fix where quality lists could contain playback speed or skip timings. StreamHub's frame scanner already had heading/row exclusions and rejected numeric seek-like options. I added upstream's narrowly-scoped `stopHeadRe` boundary for `Playback speed` / `Speed` headings so those sections delimit quality rows rather than contaminating the quality list. This is a source-level change; site-specific validation is still needed.
 
 ### 4. WARP connection
 Upstream 2.32.0 says it tries candidate addresses concurrently and bounds page wait to about 8 seconds. StreamHub `Warp.java` has generation-safe helper lifecycle, routing and bypass list; the concurrency optimization is not yet ported. A safe port needs review of the actual address discovery/bootstrap code and cancellation/timeout behavior before changing this sensitive networking path.
@@ -36,7 +36,7 @@ Upstream reports smaller artwork usage for low-memory devices and lower adblock-
 
 - [x] Create isolated experiment branch from `feature/github-website-sync`.
 - [x] Prevent passive scan from auto-opening generic Audio and Settings menus in `assets/frame.js`.
-- [ ] Deep compare quality/audio/subtitle scan paths and implement narrowly-scoped quality filtering if source-level tests can be added.
+- [x] Deep compare quality/audio/subtitle scan paths; add `stopHeadRe` boundary for playback-speed headings. Device/site-specific parser validation remains.
 - [x] Port upstream bounded parallel WARP endpoint startup, retaining StreamHub custom DNS parsing/fallback.
 - [ ] Evaluate remote scripts with trust/integrity/offline safeguards; no arbitrary catalog-provided code.
 - [x] Port upstream sorted 64-bit domain hashes for adblock lookup (large memory reduction versus String HashSet); documented tiny hash-collision tradeoff. UI resource lifecycle remains to audit.
@@ -45,4 +45,4 @@ Upstream reports smaller artwork usage for low-memory devices and lower adblock-
 
 ## Current validation status
 
-The first JavaScript change was committed to the experiment branch. No APK build or Android device test has yet been observed. Do not treat this branch as stable or merge-ready until CI and device checks pass.
+The passive-scan guard, quality-heading boundary, hashed AdBlock storage with bundled fallback, and bounded-parallel WARP startup are committed to the experiment branch. GitHub Actions build is running; no Android device test has yet been observed. Do not treat this branch as stable or merge-ready until CI and device checks pass.
