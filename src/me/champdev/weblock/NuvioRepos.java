@@ -182,6 +182,7 @@ final class NuvioRepos {
         JSONArray a=manifest.optJSONArray("scrapers");
         if(a==null||a.length()==0)a=manifest.optJSONArray("providers");
         if(a==null||a.length()==0)a=manifest.optJSONArray("plugins");
+        if(a==null||a.length()==0)a=manifest.optJSONArray("extensions");
         if(a!=null)return a;
         JSONObject map=manifest.optJSONObject("providers");
         if(map==null)map=manifest.optJSONObject("scrapers");
@@ -199,7 +200,7 @@ final class NuvioRepos {
     }
 
     private static String scriptPath(JSONObject raw) {
-        String[] keys={"filename","file","scriptUrl","script","src","url"};
+        String[] keys={"filename","file","scriptUrl","script","src","path","entrypoint","source","url"};
         for(String key:keys){
             String value=raw.optString(key,"").trim();
             if(!value.isEmpty()&&!value.equals("null"))return value;
