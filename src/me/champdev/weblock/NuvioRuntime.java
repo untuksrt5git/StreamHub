@@ -227,7 +227,8 @@ final class NuvioRuntime {
         web.evaluateJavascript(bootstrap + wrapper, null);
         // Short, bounded budgets prevent one dead host from serially blocking the whole batch.
         // The two audited keyless providers get a modest allowance above the default.
-        long providerBudget = "7movies".equalsIgnoreCase(provider.id) ? 24000L
+        long providerBudget = "kisskh".equalsIgnoreCase(provider.id) ? 30000L
+                : "7movies".equalsIgnoreCase(provider.id) ? 24000L
                 : "desiflix".equalsIgnoreCase(provider.id) ? 22000L
                 : "uhdmovies".equalsIgnoreCase(provider.id) ? 22000L
                 : "yflix".equalsIgnoreCase(provider.id) ? 16000L
