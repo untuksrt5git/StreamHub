@@ -32,7 +32,7 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final int MAX_PROVIDERS_PER_BATCH = 12;
+    private static final int MAX_PROVIDERS_PER_BATCH = Integer.MAX_VALUE;
     private static final long PLUGIN_TIMEOUT = 4500L;
     private final Activity activity;
     private final Callback callback;
@@ -111,7 +111,7 @@ final class NuvioRuntime {
 
     private void runNext() {
         if (done || waiting) return;
-        if (index >= providers.size()) { finish("Kelompok selesai: " + (completed + failed) + " scraper diperiksa, " + streams.size() + " link, " + failed + " gagal." +
+        if (index >= providers.size()) { finish("Pencarian selesai: " + (completed + failed) + " scraper diperiksa, " + streams.size() + " link, " + failed + " gagal." +
             (skipped > 0 ? " Masih ada " + skipped + " scraper aktif. Tekan Lanjutkan untuk mencari sumber lain." : " Semua scraper aktif sudah diperiksa.")); return; }
         NuvioRepos.Provider provider = providers.get(index++);
         waiting = true;
@@ -133,7 +133,7 @@ final class NuvioRuntime {
         final int runId = ++runSerial;
         activeRunId = runId;
         String wrapper = "(function(){try{" +
-            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS={};" +
+            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
             "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;if(n==='axios')return window.__streamhubAxios;if(n==='node-fetch')return window.fetch;" +
             "if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}','','follow'));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}" +
