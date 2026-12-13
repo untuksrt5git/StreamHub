@@ -140,7 +140,7 @@ final class NuvioRuntime {
             "throw new Error('Module '+n+' tidak tersedia di StreamHub');};" +
             "var __code=" + JSONObject.quote(code) + ";" +
             "var __globalFn=(new Function('module','exports','require',__code+';return typeof getStreams===\\'function\\'?getStreams:null;'))(__module,__exports,__require);" +
-            "var __fn=__module.exports&&__module.exports.getStreams||__globalFn;" +
+            "var __exp=__module.exports;var __fn=typeof __exp==='function'?__exp:(__exp&&(__exp.getStreams||(__exp.default&&(__exp.default.getStreams||__exp.default)))||__globalFn);" +
             "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
             "Promise.resolve(__fn(" + JSONObject.quote(tmdbId == null ? "" : tmdbId) + "," +
             JSONObject.quote(mediaType) + "," + season + "," + episode + ")).then(function(v){StreamHubNative.complete(" +
