@@ -249,6 +249,7 @@ final class NuvioRuntime {
                 int id = item.optInt("id", 0);
                 if (id > 0) return String.valueOf(id);
             }
+            lastHttpFailure = "TMDB title lookup: exact title/year match not found";
         } catch (Exception e) {
             lastHttpFailure = "TMDB title lookup: " + e.getClass().getSimpleName();
         }
@@ -321,7 +322,7 @@ final class NuvioRuntime {
     private final class Bridge {
         @JavascriptInterface public void log(String id, String message) {
             if (id == null || activeProvider == null || !activeProvider.id.equals(id) || message == null) return;
-            String clean = message.replace('\\n', ' ').replace('\\r', ' ')
+            String clean = message.replace('\n', ' ').replace('\r', ' ')
                     .replaceAll("https?://[^\\s]+", "[URL]");
             if (clean.length() > 240) clean = clean.substring(0, 240);
             providerConsoleLog = (providerConsoleLog + " | " + clean);
