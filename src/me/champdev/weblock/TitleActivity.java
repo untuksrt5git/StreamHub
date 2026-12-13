@@ -396,7 +396,7 @@ public class TitleActivity extends Home {
                             fallbacks.put(alternative);
                         }
                         android.content.Intent play = PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title)
-                            .putExtra("addon_stream", true).putExtra("nuvio_stream", true);
+                            .putExtra("addon_stream", true).putExtra("nuvio_stream", true).putExtra("nuvio_provider", provider);
                         if (fallbacks.length() > 0) play.putExtra("nuvio_fallbacks", fallbacks.toString());
                         startActivity(play);
                     }
