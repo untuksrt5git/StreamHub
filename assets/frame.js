@@ -141,12 +141,14 @@
       if (n.contains(v)) { const r = n.getBoundingClientRect(); return r.width * r.height <= Math.max(q.width * q.height * 3, 1); }
     return false;
   };
+  // Playback speed / settings headings delimit quality choices; don't let skip timings or speed values leak into Quality.
+  const stopHeadRe = /^(playback( settings| speed)?|speed)$/i;
   const headed = () => {
     const out = { s: [], q: [], a: [] };
     const heads = [...document.querySelectorAll('*')].filter(h => {
       if (h.children.length > 1 || h.closest(optSel)) return false;
       const t = (h.textContent || '').trim();
-      return headRe.test(t) || qualRe.test(t) || audioHeadRe.test(t) || subsHeadRe.test(t);
+      return headRe.test(t) || qualRe.test(t) || audioHeadRe.test(t) || subsHeadRe.test(t) || stopHeadRe.test(t);
     });
     for (const h of heads) {
       const t = (h.textContent || '').trim();
