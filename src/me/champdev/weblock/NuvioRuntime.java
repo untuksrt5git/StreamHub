@@ -307,6 +307,18 @@ final class NuvioRuntime {
                 .replaceAll("[^\\p{L}\\p{N}]", "");
     }
 
+    private boolean providerExpectsSettingsAsFifthArg(String code) {
+        if (code == null) return false;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "(?:function\\s+getStreams\\s*\\([^)]*,\\s*([A-Za-z_$][\\w$]*)|(?:const|let|var)\\s+getStreams\\s*=\\s*(?:async\\s*)?\\([^)]*,\\s*([A-Za-z_$][\\w$]*))",
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL).matcher(code);
+        if (!m.find()) return false;
+        String arg = m.group(1) != null ? m.group(1) : m.group(2);
+        arg = arg == null ? "" : arg.toLowerCase(java.util.Locale.ROOT);
+        return arg.contains("setting") || arg.equals("opts") || arg.equals("options")
+                || arg.equals("config") || arg.equals("configuration");
+    }
+
     private void executeResolved(NuvioRepos.Provider provider, String code, String resolvedTmdbId) {
         final boolean[] returned = {false};
         final int runId = ++runSerial;
@@ -331,12 +343,15 @@ final class NuvioRuntime {
             "var __globalFn=(new Function('module','exports','require',__code+';return typeof getStreams===\\'function\\'?getStreams:null;'))(__module,__exports,__require);" +
             "var __exp=__module.exports;var __fn=typeof __exp==='function'?__exp:(__exp&&(__exp.getStreams||(__exp.default&&(__exp.default.getStreams||__exp.default)))||__globalFn);" +
             "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
-            // Preserve StreamHub's previously working provider call convention:
-            // ID, media type, season, episode, title, year. Provider settings remain
-            // available through SCRAPER_SETTINGS for providers that support them.
+            // Adapt the fifth argument to the provider's declared function signature:
+            // legacy providers receive title/year; Nuvio providers declaring opts/settings
+            // receive the provider settings object. Shared metadata remains available globally.
             "Promise.resolve(__fn(" + JSONObject.quote(providerContentId) + "," +
             JSONObject.quote(mediaType) + "," + season + "," + episode + "," +
-            JSONObject.quote(title) + "," + JSONObject.quote(year) + ")).then(function(v){StreamHubNative.complete(" +
+            (providerExpectsSettingsAsFifthArg(code)
+                    ? (provider.settings == null ? "{}" : provider.settings.toString())
+                    : JSONObject.quote(title)) + "," + JSONObject.quote(year) +
+            ")).then(function(v){StreamHubNative.complete(" +
             JSONObject.quote(provider.id) + ",JSON.stringify(v||[])," + runId + ");}).catch(function(e){StreamHubNative.fail(" +
             JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");});" +
             "}catch(e){StreamHubNative.fail(" + JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");}})();";
