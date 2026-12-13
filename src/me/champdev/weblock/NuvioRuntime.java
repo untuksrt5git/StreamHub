@@ -200,7 +200,7 @@ final class NuvioRuntime {
     }
 
     private void execute(NuvioRepos.Provider provider, String code) {
-        final String runtimeCode = adaptYoruMovieBoxMatcher(provider, code);
+        final String runtimeCode = adaptVidLinkFileQualities(provider, adaptYoruMovieBoxMatcher(provider, code));
         lastHttpFailure = "";
         providerConsoleLog = "";
         // Nuvio's standard getStreams(id, type, season, episode, settings) contract
@@ -300,6 +300,42 @@ final class NuvioRuntime {
             "  return subjects;\n" +
             "};\n";
         return source.substring(0, a) + replacement + source.substring(b);
+    }
+
+
+    /**
+     * VidLink's current movie API returns stream.qualities[*].url (direct files),
+     * while the upstream scraper only understands the older stream.playlist HLS shape.
+     * Preserve the upstream playlist path; add a bounded compatibility path for file
+     * qualities only when the exact known upstream code marker is present.
+     */
+    private String adaptVidLinkFileQualities(NuvioRepos.Provider provider, String source) {
+        if (provider == null || source == null || !"vidlink".equalsIgnoreCase(provider.id)) return source;
+        String start = "_0x564c88(_0x497e5e(0x1a8),_0x38acbb);try{const _0x514053=";
+        String end = "}catch(_0x3658a5){console['warn'](_0x497e5e(_0x27610a._0x5d5f56)+_0x38acbb);}return _0x5de6a0";
+        if (!source.contains(start) || !source.contains(end)) {
+            providerConsoleLog = "VidLink adapter: upstream script version tidak cocok; parser asli dipertahankan";
+            return source;
+        }
+        String replacementStart = "if(_0x38acbb){_0x564c88(_0x497e5e(0x1a8),_0x38acbb);try{const _0x514053=";
+        String replacementEnd =
+            "}catch(_0x3658a5){console['warn'](_0x497e5e(_0x27610a._0x5d5f56)+_0x38acbb);}}else{" +
+            "const __qualities=_0x172337&&_0x172337.stream&&_0x172337.stream.qualities;" +
+            "if(__qualities&&typeof __qualities==='object'){" +
+            "Object.keys(__qualities).sort((a,b)=>(parseInt(b,10)||0)-(parseInt(a,10)||0)).forEach(function(k){" +
+            "const v=__qualities[k];if(!v||typeof v!=='object'||typeof v.url!=='string'||!/^https?:\\/\\//i.test(v.url))return;" +
+            "const q=String(k).toLowerCase()==='4k'?'2160p':(String(k).match(/\\d+/)?String(k).match(/\\d+/)[0]+'p':String(k));" +
+            "const h=Object.assign({},HEADERS,v.headers||{});" +
+            "_0x5de6a0.push({name:'VidLink | '+q,title:'🎬 '+_0x3b42a1.name+' ('+_0x3b42a1.year+') | '+q,url:v.url,quality:q,type:/m3u8|hls/i.test(String(v.type||''))?'m3u8':'mp4',headers:h,provider:'vidlink'});" +
+            "});}" +
+            "console.log('[Vidlink] File qualities fallback: '+_0x5de6a0.length+' direct qualities');" +
+            "}return _0x5de6a0";
+        String patched=source.replace(start,replacementStart).replace(end,replacementEnd);
+        if (patched.equals(source)) {
+            providerConsoleLog = "VidLink adapter: pola penggantian tidak cocok; parser asli dipertahankan";
+            return source;
+        }
+        return patched;
     }
 
     private boolean requiresNumericTmdbId(NuvioRepos.Provider provider, String code) {
