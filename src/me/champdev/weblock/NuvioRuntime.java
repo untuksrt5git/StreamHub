@@ -304,7 +304,7 @@ final class NuvioRuntime {
     private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
-        java.net.Proxy warpProxy=Warp.proxyFor(u.getHost());
+        java.net.Proxy warpProxy=Warp.providerProxyFor(u.getHost());
         HttpURLConnection c;
         boolean viaWarp=false;
         int status;
