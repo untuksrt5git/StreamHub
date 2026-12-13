@@ -267,39 +267,84 @@ final class NuvioRuntime {
             String query = java.net.URLEncoder.encode(title.trim(), "UTF-8");
             String yearParam = year == null || !year.matches("\\d{4}") ? "" :
                     "&" + ("tv".equals(type) ? "first_air_date_year=" : "year=") + year;
-            String address = "https://api.themoviedb.org/3/search/" + type
-                    + "?api_key=1865f43a0549ca50d341dd9ab8b29f49&query=" + query + yearParam;
-            JSONObject response = new JSONObject(fetchJson(address, "GET", "{}", "", "follow"));
-            if (!response.optBoolean("ok")) {
-                lastHttpFailure = "TMDB title lookup HTTP " + response.optInt("status");
+            String base = "https://api.themoviedb.org/3/search/" + type
+                    + "?api_key=1865f43a0549ca50d341dd9ab8b29f49&query=" + query;
+            JSONObject payload = lookupTmdbTitle(base + yearParam);
+            JSONArray results = payload == null ? null : payload.optJSONArray("results");
+            // If a year-filtered lookup yielded no candidates, retry title-only like
+            // AnantPlay's metadata matching flow; title input may omit/contain a wrong year.
+            if ((results == null || results.length() == 0) && !yearParam.isEmpty()) {
+                payload = lookupTmdbTitle(base);
+                results = payload == null ? null : payload.optJSONArray("results");
+            }
+            if (results == null) {
+                resolvedTmdbIdCache = "0";
                 return "";
             }
-            JSONObject payload = new JSONObject(response.optString("body", "{}"));
-            JSONArray results = payload.optJSONArray("results");
-            if (results == null) return "";
             String wanted = normalizeTitle(title);
+            JSONObject best = null;
+            double bestScore = 0.0;
+            boolean bestYearMatch = false;
             for (int i=0;i<results.length();i++) {
                 JSONObject item = results.optJSONObject(i);
                 if (item == null) continue;
                 String candidate = item.optString("name",
                         item.optString("title", item.optString("original_name",
                                 item.optString("original_title", ""))));
-                if (!wanted.equals(normalizeTitle(candidate))) continue;
+                String normalized = normalizeTitle(candidate);
+                if (normalized.isEmpty()) continue;
+                double score;
+                if (wanted.equals(normalized)) score = 1.0;
+                else if (normalized.contains(wanted) || wanted.contains(normalized)) score = 0.88;
+                else score = titleTokenSimilarity(wanted, normalized);
                 String date = item.optString("first_air_date",
                         item.optString("release_date", ""));
                 String foundYear = date.length() >= 4 ? date.substring(0,4) : "";
+                boolean yearMatch = year != null && year.matches("\\d{4}")
+                        && year.equals(foundYear);
                 if (year != null && year.matches("\\d{4}") && !foundYear.isEmpty()
-                        && !year.equals(foundYear)) continue;
-                int id = item.optInt("id", 0);
-                if (id > 0) { resolvedTmdbIdCache = String.valueOf(id); return resolvedTmdbIdCache; }
+                        && !year.equals(foundYear)) score -= 0.12;
+                if (score > bestScore || (Math.abs(score-bestScore) < 0.0001 && yearMatch && !bestYearMatch)) {
+                    bestScore = score;
+                    bestYearMatch = yearMatch;
+                    best = item;
+                }
             }
-            lastHttpFailure = "TMDB title lookup: exact title/year match not found";
+            // Require a meaningful title similarity to avoid mapping to unrelated content.
+            if (best != null && bestScore >= 0.72) {
+                int id = best.optInt("id", 0);
+                if (id > 0) {
+                    resolvedTmdbIdCache = String.valueOf(id);
+                    return resolvedTmdbIdCache;
+                }
+            }
+            lastHttpFailure = "TMDB title lookup: no sufficiently close title/year match";
             resolvedTmdbIdCache = "0";
         } catch (Exception e) {
             lastHttpFailure = "TMDB title lookup: " + e.getClass().getSimpleName();
             resolvedTmdbIdCache = "0";
         }
         return "";
+    }
+
+    private JSONObject lookupTmdbTitle(String address) throws Exception {
+        JSONObject response = new JSONObject(fetchJson(address, "GET", "{}", "", "follow"));
+        if (!response.optBoolean("ok")) {
+            lastHttpFailure = "TMDB title lookup HTTP " + response.optInt("status");
+            return null;
+        }
+        return new JSONObject(response.optString("body", "{}"));
+    }
+
+    private double titleTokenSimilarity(String a, String b) {
+        java.util.Set<String> left = new java.util.HashSet<>(java.util.Arrays.asList(a.split("(?<=\\G.{1})")));
+        java.util.Set<String> right = new java.util.HashSet<>(java.util.Arrays.asList(b.split("(?<=\\G.{1})")));
+        left.remove("");
+        right.remove("");
+        if (left.isEmpty() || right.isEmpty()) return 0.0;
+        java.util.Set<String> common = new java.util.HashSet<>(left);
+        common.retainAll(right);
+        return (double) common.size() / (double) Math.max(left.size(), right.size());
     }
 
     private String normalizeTitle(String value) {
