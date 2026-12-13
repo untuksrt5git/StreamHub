@@ -285,7 +285,7 @@ final class NuvioRuntime {
             "    const threshold = targetYear && candidateYear && delta === 0 ? 0.75 : 0.85;\n" +
             "    if (titleScore < threshold) continue;\n" +
             "    const yearPriority = targetYear && candidateYear ? delta : 2;\n" +
-            "    if (titleScore > bestScore || (Math.abs(titleScore-bestScore)<0.000001 && yearPriority<bestYearDelta)) { best=subject; bestScore=titleScore; bestYearDelta=yearPriority; }\n" +
+            "    if (yearPriority < bestYearDelta || (yearPriority === bestYearDelta && titleScore > bestScore)) { best=subject; bestScore=titleScore; bestYearDelta=yearPriority; }\n" +
             "  }\n" +
             "  return best;\n" +
             "}\n";
