@@ -288,7 +288,15 @@ final class NuvioRuntime {
             "    if (yearPriority < bestYearDelta || (yearPriority === bestYearDelta && titleScore > bestScore)) { best=subject; bestScore=titleScore; bestYearDelta=yearPriority; }\n" +
             "  }\n" +
             "  return best;\n" +
-            "}\n";
+            "}\n" +
+            "const __streamHubSearchMovieBox = searchMovieBox;\n" +
+            "searchMovieBox = async function(query) {\n" +
+            "  const subjects = await __streamHubSearchMovieBox(query);\n" +
+            "  const list = Array.isArray(subjects) ? subjects : [];\n" +
+            "  const preview = list.slice(0, 8).map(s => ({title:s.title||'', year:s.year||(s.releaseDate?String(s.releaseDate).slice(0,4):''), type:s.subjectType, id:s.subjectId}));\n" +
+            "  console.log('[MovieBox][diag] search query=' + query + ' candidateCount=' + list.length + ' candidates=' + JSON.stringify(preview));\n" +
+            "  return subjects;\n" +
+            "};\n";
         return source.substring(0, a) + replacement + source.substring(b);
     }
 
@@ -517,7 +525,7 @@ final class NuvioRuntime {
         private void recordNetworkDiagnostic(String url, String responseJson) {
             if (activeProvider == null) return;
             String id = activeProvider.id == null ? "" : activeProvider.id.toLowerCase(java.util.Locale.ROOT);
-            if (!id.equals("kisskh") && !id.equals("xpass")) return;
+            if (!id.equals("kisskh") && !id.equals("xpass") && !id.equals("moviebox")) return;
             try {
                 JSONObject response = new JSONObject(responseJson);
                 URL parsed = new URL(url);
