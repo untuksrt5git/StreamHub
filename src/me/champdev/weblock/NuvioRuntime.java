@@ -29,11 +29,11 @@ import java.util.Map;
  * the only native bridge exposed to it is bounded HTTP fetch and result capture.
  */
 final class NuvioRuntime {
-    interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); }
+    interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
     private static final int MAX_PROVIDERS_PER_BATCH = 12;
-    private static final long PLUGIN_TIMEOUT = 6000L;
+    private static final long PLUGIN_TIMEOUT = 4500L;
     private final Activity activity;
     private final Callback callback;
     private final List<NuvioRepos.Provider> providers = new ArrayList<>();
@@ -151,13 +151,15 @@ final class NuvioRuntime {
         activeReturned = returned;
         String bootstrap = bootstrapJs();
         web.evaluateJavascript(bootstrap + wrapper, null);
-        long providerBudget = "yflix".equalsIgnoreCase(provider.id) ? 15000L
-                : "xpass".equalsIgnoreCase(provider.id) ? 12000L
+        // Short, bounded budgets prevent one dead host from serially blocking the whole batch.
+        // The two audited keyless providers get a modest allowance above the default.
+        long providerBudget = "yflix".equalsIgnoreCase(provider.id) ? 8500L
+                : "xpass".equalsIgnoreCase(provider.id) ? 7500L
                 : NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
                     || NuvioRepos.KASSRA_PROVIDERS_MANIFEST.equals(provider.repositoryUrl)
-                        ? 9000L
+                        ? 6500L
                         : NuvioRepos.COMMUNITY_SCRAPERS_MANIFEST.equals(provider.repositoryUrl)
-                            ? 14500L : PLUGIN_TIMEOUT;
+                            ? 7000L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
             if (activeRunId == runId && !returned[0] && !done) {
                 returned[0]=true; failed++; waiting=false; runNext();
@@ -193,7 +195,9 @@ final class NuvioRuntime {
                         streams.add(item);
                     }
                 }catch(Exception ignored){}
-                waiting=false; runNext();
+                waiting=false;
+                if(callback!=null) callback.onProgress(new ArrayList<>(streams), activeProvider.name, completed, providers.size());
+                runNext();
             });
         }
         @JavascriptInterface public void fail(String id, String message, int runId) {
@@ -222,7 +226,7 @@ final class NuvioRuntime {
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
         HttpURLConnection c=(HttpURLConnection)u.openConnection();
-        c.setConnectTimeout(5000);c.setReadTimeout(6000);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
+        c.setConnectTimeout(3500);c.setReadTimeout(4500);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
         c.setRequestMethod(method==null||method.isEmpty()?"GET":method.toUpperCase(java.util.Locale.ROOT));
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
