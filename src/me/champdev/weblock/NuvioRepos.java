@@ -397,19 +397,39 @@ final class NuvioRepos {
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))
             throw new Exception("URL scraper harus HTTP atau HTTPS.");
-        HttpURLConnection c=(HttpURLConnection)u.openConnection();
+        java.net.Proxy warpProxy=Warp.proxyFor(u.getHost());
+        HttpURLConnection c=null;
         try{
-            c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(true);
-            c.setRequestProperty("User-Agent","StreamHub/1.0 NuvioPluginRuntime");
-            c.setRequestProperty("Accept","application/javascript,text/javascript,*/*");
-            int code=c.getResponseCode();
-            if(code<200||code>=300)throw new Exception("HTTP "+code+" saat mengunduh scraper.");
+            try {
+                c=openScriptConnection(u,java.net.Proxy.NO_PROXY);
+                int code=c.getResponseCode();
+                if(code==403 && warpProxy!=null && warpProxy.type()!=java.net.Proxy.Type.DIRECT) {
+                    c.disconnect();
+                    c=openScriptConnection(u,warpProxy);
+                    code=c.getResponseCode();
+                }
+                if(code<200||code>=300)throw new Exception("HTTP "+code+" saat mengunduh scraper ("+u.getHost()+").");
+            } catch(java.io.IOException directError) {
+                if(warpProxy==null || warpProxy.type()==java.net.Proxy.Type.DIRECT) throw directError;
+                if(c!=null)c.disconnect();
+                c=openScriptConnection(u,warpProxy);
+                int code=c.getResponseCode();
+                if(code<200||code>=300)throw new Exception("HTTP "+code+" saat mengunduh scraper via WARP ("+u.getHost()+").");
+            }
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] b=new byte[8192];int n,total=0;
                 while((n=in.read(b))!=-1){total+=n;if(total>maxBytes)throw new Exception("File scraper melebihi batas 5 MB.");out.write(b,0,n);}
                 return new String(out.toByteArray(),StandardCharsets.UTF_8);
             }
-        }finally{c.disconnect();}
+        }finally{if(c!=null)c.disconnect();}
+    }
+
+    private static HttpURLConnection openScriptConnection(URL u,java.net.Proxy proxy) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)u.openConnection(proxy);
+        c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent","StreamHub/1.0 NuvioPluginRuntime");
+        c.setRequestProperty("Accept","application/javascript,text/javascript,*/*");
+        return c;
     }
     private static void updateRepoCount(String url,int count,String name) {
         JSONArray a=readArray(PREF_REPOS),next=new JSONArray();
