@@ -44,7 +44,7 @@ public final class NuvioActivity extends Activity {
     private void render(){
         list.removeAllViews();header("NUVIO · LOCAL SCRAPERS");
         list.addView(text("Repository dan plugin Nuvio disimpan terpisah dari Stremio. Banyak repository dapat ditambahkan; format manifest scrapers/providers didukung.",13,MUTED,false));
-        list.addView(text("AUDIT TANPA KREDENSIAL MANUAL: XPass (All-in-One) dan YFlix (Yoru) tidak meminta API key atau login pengguna. ShowBox dan provider torrent dinonaktifkan otomatis karena memerlukan token/debrid. Provider lain dapat memakai fallback key bawaan atau layanan eksternal; statusnya tidak disamakan dengan benar-benar keyless.",12,0xFFB7D8C5,false));
+        list.addView(text("AUDIT TANPA KREDENSIAL MANUAL: XPass (All-in-One) dan YFlix (Yoru) tidak meminta API key atau login pengguna. ShowBox, MovieBox, dan provider torrent dinonaktifkan otomatis karena memerlukan token, API key, atau debrid. Provider lain dapat memakai fallback key bawaan atau layanan eksternal; statusnya tidak disamakan dengan benar-benar keyless.",12,0xFFB7D8C5,false));
         filter=new EditText(this);filter.setSingleLine(true);filter.setTextColor(TEXT);filter.setHintTextColor(MUTED);
         filter.setHint("Filter nama scraper");list.addView(filter,new LinearLayout.LayoutParams(-1,-2));
         filter.addTextChangedListener(new android.text.TextWatcher(){
