@@ -32,6 +32,7 @@ final class NuvioRepos {
         String id, name, description, version, author, filename, scriptUrl, repository, repositoryUrl;
         boolean enabled, requiresSetup;
         String setupHint;
+        JSONObject settings;
         String[] types;
     }
     private NuvioRepos() {}
@@ -304,6 +305,7 @@ final class NuvioRepos {
             p.enabled=o.optBoolean("enabled",true);
             p.requiresSetup=o.optBoolean("requiresSetup",false);
             p.setupHint=o.optString("setupHint","");
+            p.settings=providerSettings(o.opt("settings"));
             JSONArray types=o.optJSONArray("supportedTypes");
             if(types==null)types=o.optJSONArray("types");
             if(types==null)types=o.optJSONArray("mediaTypes");
@@ -312,6 +314,40 @@ final class NuvioRepos {
             out.add(p);
         }
         return out;
+    }
+
+    /** Build the Nuvio SCRAPER_SETTINGS object from manifest defaults and persisted overrides. */
+    private static JSONObject providerSettings(Object raw) {
+        JSONObject values = new JSONObject();
+        try {
+            if (raw instanceof JSONObject) {
+                JSONObject source = (JSONObject) raw;
+                Iterator<String> keys = source.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    Object value = source.opt(key);
+                    if (value instanceof JSONObject) {
+                        JSONObject field = (JSONObject) value;
+                        if (field.has("value")) value = field.opt("value");
+                        else if (field.has("defaultValue")) value = field.opt("defaultValue");
+                        else if (field.has("default")) value = field.opt("default");
+                    }
+                    if (value != null && value != JSONObject.NULL) values.put(key, value);
+                }
+            } else if (raw instanceof JSONArray) {
+                JSONArray fields = (JSONArray) raw;
+                for (int i = 0; i < fields.length(); i++) {
+                    JSONObject field = fields.optJSONObject(i);
+                    if (field == null) continue;
+                    String key = field.optString("key", field.optString("id", field.optString("name", ""))).trim();
+                    if (key.isEmpty()) continue;
+                    Object value = field.has("value") ? field.opt("value")
+                            : field.has("defaultValue") ? field.opt("defaultValue") : field.opt("default");
+                    if (value != null && value != JSONObject.NULL) values.put(key, value);
+                }
+            }
+        } catch (Exception ignored) {}
+        return values;
     }
 
     static void setEnabled(String id,String repositoryUrl,boolean enabled) {
