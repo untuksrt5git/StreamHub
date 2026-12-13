@@ -15,6 +15,7 @@ import java.util.List;
 /** Isolated repository and scraper registry for Nuvio-style local scraper manifests. */
 final class NuvioRepos {
     static final String DEFAULT_MANIFEST = "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json";
+    static final String YORU_MANIFEST = "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json";
     static final String DIRECT_STREAMS_MANIFEST = "https://raw.githubusercontent.com/phuanh004/direct-streams-providers/refs/heads/main/manifest.json";
     static final String COMMUNITY_SCRAPERS_MANIFEST = "https://raw.githubusercontent.com/b0dr7/nuvio-scrapers/refs/heads/main/manifest.json";
     static final String KASSRA_PROVIDERS_MANIFEST = "https://raw.githubusercontent.com/ahmedelkassrawy/nuvio-providers/refs/heads/main/manifest.json";
@@ -28,19 +29,21 @@ final class NuvioRepos {
     }
     static final class Provider {
         String id, name, description, version, author, filename, scriptUrl, repository, repositoryUrl;
-        boolean enabled;
+        boolean enabled, requiresSetup;
+        String setupHint;
         String[] types;
     }
     private NuvioRepos() {}
 
     static void ensureDefault(Context c) {
         JSONArray repos = readArray(PREF_REPOS);
-        boolean hasDefault = false, hasDirectStreams = false, hasCommunityScrapers = false, hasKassraProviders = false;
+        boolean hasDefault = false, hasYoru = false, hasDirectStreams = false, hasCommunityScrapers = false, hasKassraProviders = false;
         for (int i=0;i<repos.length();i++) {
             JSONObject o=repos.optJSONObject(i);
             if(o==null)continue;
             String url=o.optString("manifestUrl","");
             if(DEFAULT_MANIFEST.equals(url))hasDefault=true;
+            if(YORU_MANIFEST.equals(url))hasYoru=true;
             if(DIRECT_STREAMS_MANIFEST.equals(url))hasDirectStreams=true;
             if(COMMUNITY_SCRAPERS_MANIFEST.equals(url))hasCommunityScrapers=true;
             if(KASSRA_PROVIDERS_MANIFEST.equals(url))hasKassraProviders=true;
@@ -54,16 +57,23 @@ final class NuvioRepos {
                 repos.put(o);
                 changed=true;
             }
+            if(!hasYoru){
+                JSONObject o=new JSONObject();
+                o.put("name","Yoru Nuvio Providers · YFlix");
+                o.put("manifestUrl",YORU_MANIFEST);
+                repos.put(o);
+                changed=true;
+            }
             if(!hasDirectStreams){
                 JSONObject o=new JSONObject();
-                o.put("name","Direct Streams Providers (7Movies + Movy)");
+                o.put("name","Direct Streams Providers (opsional)");
                 o.put("manifestUrl",DIRECT_STREAMS_MANIFEST);
                 repos.put(o);
                 changed=true;
             }
             if(!hasCommunityScrapers){
                 JSONObject o=new JSONObject();
-                o.put("name","Community Scrapers (HydraHD + Laroza · opsional)");
+                o.put("name","Community Scrapers (opsional)");
                 o.put("manifestUrl",COMMUNITY_SCRAPERS_MANIFEST);
                 repos.put(o);
                 changed=true;
@@ -99,7 +109,7 @@ final class NuvioRepos {
             if(!"https".equalsIgnoreCase(u.getProtocol()) && !"http".equalsIgnoreCase(u.getProtocol()))
                 return "URL repository harus HTTP atau HTTPS.";
             JSONObject manifest=fetchManifest(address);
-            String name=manifest.optString("name","").trim();
+            String name=manifestName(manifest,address);
             if(name.isEmpty())return "Manifest Nuvio tidak memiliki nama repository.";
             JSONArray repos=readArray(PREF_REPOS), next=new JSONArray();
             boolean replaced=false;
@@ -118,31 +128,23 @@ final class NuvioRepos {
     static String syncAll() {
         ensureDefault(App.app);
         List<Repository> repos=repositories();
-        int total=0;
+        int total=0, successful=0;
+        List<String> errors=new ArrayList<>();
         for(Repository repo:repos){
             try{
                 JSONObject manifest=fetchManifest(repo.manifestUrl);
-                JSONArray scrapers=manifest.optJSONArray("scrapers");
-                if(scrapers==null)throw new Exception("Manifest tidak memiliki daftar scrapers.");
+                JSONArray scrapers=manifestProviders(manifest);
+                if(scrapers==null)throw new Exception("Manifest tidak memiliki daftar scrapers/providers yang dikenali.");
                 JSONArray current=readArray(PREF_PROVIDERS), next=new JSONArray();
+                int imported=0;
                 for(int i=0;i<scrapers.length();i++){
                     JSONObject raw=scrapers.optJSONObject(i);if(raw==null)continue;
                     String id=raw.optString("id","").trim();
-                    String filename=raw.optString("filename","").trim();
+                    String filename=scriptPath(raw);
                     if(id.isEmpty()||filename.isEmpty())continue;
-                    boolean enabled=raw.optBoolean("enabled",true);
-                    // FlyStream needs a separate browser-challenge companion server; keep it
-                    // disabled on first install so it cannot waste a scraper slot or time out.
-                    if(DIRECT_STREAMS_MANIFEST.equals(repo.manifestUrl) && "flystream".equalsIgnoreCase(id))
-                        enabled=false;
-                    // HydraHD/Laroza can take much longer while resolving rotating embed hosts.
-                    // Keep these community scrapers opt-in until the user enables them.
-                    if(COMMUNITY_SCRAPERS_MANIFEST.equals(repo.manifestUrl))
-                        enabled=false;
-                    // This nine-provider bundle is optional until each scraper is verified
-                    // against StreamHub's restricted WebView fetch bridge.
-                    if(KASSRA_PROVIDERS_MANIFEST.equals(repo.manifestUrl))
-                        enabled=false;
+                    boolean requiresSetup=requiresManualSetup(raw,id);
+                    boolean enabled=raw.optBoolean("enabled",true) && !requiresSetup;
+                    // Preserve the user's explicit toggle for this provider in this repository.
                     for(int k=0;k<current.length();k++){
                         JSONObject old=current.optJSONObject(k);
                         if(old!=null && id.equals(old.optString("id")) && repo.manifestUrl.equals(old.optString("repositoryUrl"))){
@@ -150,22 +152,97 @@ final class NuvioRepos {
                         }
                     }
                     JSONObject item=new JSONObject(raw.toString());
+                    item.put("filename",filename);
                     item.put("enabled",enabled);
+                    item.put("requiresSetup",requiresSetup);
+                    item.put("setupHint",setupHint(raw,id));
                     item.put("repositoryUrl",repo.manifestUrl);
-                    item.put("repositoryName",manifest.optString("name","Nuvio Repository"));
+                    item.put("repositoryName",manifestName(manifest,repo.manifestUrl));
                     item.put("scriptUrl",resolveScript(repo.manifestUrl,filename));
-                    next.put(item); total++;
+                    next.put(item); imported++;
                 }
-                // Keep providers from other repositories.
+                // Keep providers from other repositories; each repository is refreshed independently.
                 for(int k=0;k<current.length();k++){
                     JSONObject old=current.optJSONObject(k);
                     if(old==null||!repo.manifestUrl.equals(old.optString("repositoryUrl")))next.put(old);
                 }
                 App.prefs.edit().putString(PREF_PROVIDERS,next.toString()).commit();
-                updateRepoCount(repo.manifestUrl, scrapers.length(), manifest.optString("name","Nuvio Repository"));
-            }catch(Exception e){return repo.name+": "+message(e);}
+                updateRepoCount(repo.manifestUrl, imported, manifestName(manifest,repo.manifestUrl));
+                total+=imported; successful++;
+            }catch(Exception e){
+                errors.add(repo.name+": "+message(e));
+            }
         }
-        return "Sinkronisasi selesai. "+total+" scraper terdaftar.";
+        String summary="Sinkronisasi selesai. "+successful+"/"+repos.size()+" repository berhasil; "+total+" provider terdaftar.";
+        if(!errors.isEmpty())summary+=" Repository yang gagal: "+android.text.TextUtils.join(" | ",errors);
+        return summary;
+    }
+
+    private static JSONArray manifestProviders(JSONObject manifest) throws Exception {
+        JSONArray a=manifest.optJSONArray("scrapers");
+        if(a==null||a.length()==0)a=manifest.optJSONArray("providers");
+        if(a==null||a.length()==0)a=manifest.optJSONArray("plugins");
+        if(a!=null)return a;
+        JSONObject map=manifest.optJSONObject("providers");
+        if(map==null)map=manifest.optJSONObject("scrapers");
+        if(map==null)return null;
+        JSONArray out=new JSONArray();
+        Iterator<String> keys=map.keys();
+        while(keys.hasNext()){
+            String key=keys.next();
+            JSONObject item=map.optJSONObject(key);
+            if(item==null)continue;
+            if(item.optString("id","").trim().isEmpty())item.put("id",key);
+            out.put(item);
+        }
+        return out;
+    }
+
+    private static String scriptPath(JSONObject raw) {
+        String[] keys={"filename","file","scriptUrl","script","src","url"};
+        for(String key:keys){
+            String value=raw.optString(key,"").trim();
+            if(!value.isEmpty()&&!value.equals("null"))return value;
+        }
+        return "";
+    }
+
+    private static String manifestName(JSONObject manifest,String address) {
+        String[] keys={"name","title","repository","repoName","id"};
+        for(String key:keys){
+            String value=manifest.optString(key,"").trim();
+            if(!value.isEmpty()&&!value.equals("null"))return value;
+        }
+        try{return new URL(address).getHost();}catch(Exception ignored){return "Nuvio Repository";}
+    }
+
+    private static boolean requiresManualSetup(JSONObject raw,String id) {
+        if(raw.optBoolean("requiresLogin",false)||raw.optBoolean("requiresAuth",false)
+                ||raw.optBoolean("requiresApiKey",false)||raw.optBoolean("requiresToken",false)
+                ||raw.optBoolean("requiresSetup",false))return true;
+        String key=id.toLowerCase(java.util.Locale.ROOT);
+        if(key.contains("showbox")||key.contains("torrentio")||key.equals("torrents"))return true;
+        JSONArray required=raw.optJSONArray("requiredSettings");
+        if(required!=null&&required.length()>0)return true;
+        JSONObject settings=raw.optJSONObject("settings");
+        if(settings!=null){
+            Iterator<String> keys=settings.keys();
+            while(keys.hasNext()){
+                JSONObject setting=settings.optJSONObject(keys.next());
+                if(setting!=null&&(setting.optBoolean("required",false)||setting.optBoolean("requiresUserInput",false)))return true;
+            }
+        }
+        return false;
+    }
+
+    private static String setupHint(JSONObject raw,String id) {
+        String hint=raw.optString("setupHint","").trim();
+        if(!hint.isEmpty())return hint;
+        String key=id.toLowerCase(java.util.Locale.ROOT);
+        if(key.contains("showbox"))return "Memerlukan token akun/layanan.";
+        if(key.contains("torrentio")||key.equals("torrents"))return "P2P/magnet; memerlukan layanan debrid untuk pemutaran.";
+        if(requiresManualSetup(raw,id))return "Memerlukan pengaturan, token, atau kredensial tambahan.";
+        return "";
     }
 
     static List<Provider> providers() {
@@ -183,6 +260,8 @@ final class NuvioRepos {
             p.repository=o.optString("repositoryName","Nuvio Repository");
             p.repositoryUrl=o.optString("repositoryUrl","");
             p.enabled=o.optBoolean("enabled",true);
+            p.requiresSetup=o.optBoolean("requiresSetup",false);
+            p.setupHint=o.optString("setupHint","");
             JSONArray types=o.optJSONArray("supportedTypes");
             p.types=new String[types==null?0:types.length()];
             for(int k=0;k<p.types.length;k++)p.types[k]=types.optString(k);
@@ -214,7 +293,15 @@ final class NuvioRepos {
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] b=new byte[8192];int n,total=0;
                 while((n=in.read(b))!=-1){total+=n;if(total>MAX_BYTES)throw new Exception("Manifest melebihi 1 MB.");out.write(b,0,n);}
-                return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));
+                String json=new String(out.toByteArray(),StandardCharsets.UTF_8);
+                try{return new JSONObject(json);}
+                catch(org.json.JSONException notObject){
+                    JSONArray root=new JSONArray(json);
+                    JSONObject wrapped=new JSONObject();
+                    wrapped.put("name",new URL(address).getHost());
+                    wrapped.put("scrapers",root);
+                    return wrapped;
+                }
             }
         }finally{if(c!=null)c.disconnect();}
     }
