@@ -29,7 +29,7 @@ import java.util.Map;
  * the only native bridge exposed to it is bounded HTTP fetch and result capture.
  */
 final class NuvioRuntime {
-    interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} }
+    interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} default void onCheckpoint(List<JSONObject> streams, String provider, int nextOffset, int totalProviders) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
     private static final long PLUGIN_TIMEOUT = 4500L;
@@ -123,7 +123,7 @@ final class NuvioRuntime {
             final String source = code, problem = error;
             main.post(() -> {
                 if (done || activity.isFinishing()) return;
-                if (problem != null || source == null) { failed++; waiting=false; runNext(); return; }
+                if (problem != null || source == null) { failed++; addFailure(provider.name, problem == null ? "script kosong" : problem); waiting=false; notifyCheckpoint(provider.name); runNext(); return; }
                 execute(provider, source);
             });
         });
@@ -165,7 +165,7 @@ final class NuvioRuntime {
                             ? 7000L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
             if (activeRunId == runId && !returned[0] && !done) {
-                returned[0]=true; failed++; addFailure(provider.name, "timeout" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure)); waiting=false; runNext();
+                returned[0]=true; failed++; addFailure(provider.name, "timeout" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure)); waiting=false; notifyCheckpoint(provider.name); runNext();
             }
         }, providerBudget + 500L);
     }
@@ -202,15 +202,20 @@ final class NuvioRuntime {
                 if (streams.size() == streamCountBefore) addFailure(activeProvider.name, "0 link langsung" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure));
                 waiting=false;
                 if(callback!=null) callback.onProgress(new ArrayList<>(streams), activeProvider.name, completed, providers.size());
+                notifyCheckpoint(activeProvider.name);
                 runNext();
             });
         }
         @JavascriptInterface public void fail(String id, String message, int runId) {
             main.post(() -> {
                 if (done || runId != activeRunId || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
-                activeReturned[0]=true; failed++; addFailure(activeProvider.name, message); waiting=false; runNext();
+                activeReturned[0]=true; failed++; addFailure(activeProvider.name, message); waiting=false; notifyCheckpoint(activeProvider.name); runNext();
             });
         }
+    }
+
+    private void notifyCheckpoint(String provider) {
+        if (callback != null) callback.onCheckpoint(new ArrayList<>(streams), provider, requestedOffset + index, totalProviders);
     }
 
     /** Reject obvious advertising/interstitial URLs before exposing a scraper result as playable. */
