@@ -197,6 +197,8 @@ final class NuvioRuntime {
     }
 
     private void execute(NuvioRepos.Provider provider, String code) {
+        lastHttpFailure = "";
+        providerConsoleLog = "";
         // Manual title searches may not have a catalog/TMDB ID. KissKH requires a numeric
         // TMDB ID, so resolve it by exact title/year before invoking its own scraper.
         if ("kisskh".equalsIgnoreCase(provider.id)
@@ -262,8 +264,6 @@ final class NuvioRuntime {
         final boolean[] returned = {false};
         final int runId = ++runSerial;
         activeRunId = runId;
-        lastHttpFailure = "";
-        providerConsoleLog = "";
         // KissKH resolves its catalog item through the TMDB API and needs a numeric ID.
         // Keep IMDb-first IDs for other providers, but pass TMDB to KissKH when available.
         String providerContentId = tmdbId == null ? "" : tmdbId;
@@ -322,7 +322,7 @@ final class NuvioRuntime {
         @JavascriptInterface public void log(String id, String message) {
             if (id == null || activeProvider == null || !activeProvider.id.equals(id) || message == null) return;
             String clean = message.replace('\\n', ' ').replace('\\r', ' ')
-                    .replaceAll("https?://[^\\\\s]+", "[URL]");
+                    .replaceAll("https?://[^\\s]+", "[URL]");
             if (clean.length() > 240) clean = clean.substring(0, 240);
             providerConsoleLog = (providerConsoleLog + " | " + clean);
             if (providerConsoleLog.length() > 900)
