@@ -54,17 +54,24 @@ final class NuvioRuntime {
 
     static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
                        int season, int episode, int offset, Callback callback) {
-        NuvioRuntime runner = new NuvioRuntime(activity, parent, tmdbId, mediaType, season, episode, offset, callback);
+        search(activity, parent, tmdbId, mediaType, "", "", season, episode, offset, callback);
+    }
+
+    static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
+                       String title, String year, int season, int episode, int offset, Callback callback) {
+        NuvioRuntime runner = new NuvioRuntime(activity, parent, tmdbId, mediaType, title, year, season, episode, offset, callback);
         runner.start();
     }
 
     private final ViewGroup parent;
-    private final String tmdbId, mediaType;
+    private final String tmdbId, mediaType, title, year;
     private final int season, episode, requestedOffset;
     private int nextOffset, totalProviders;
 
-    private NuvioRuntime(Activity a, ViewGroup p, String id, String type, int s, int e, int offset, Callback cb) {
-        activity=a; parent=p; tmdbId=id; mediaType=type; season=s; episode=e; requestedOffset=Math.max(0,offset); callback=cb;
+    private NuvioRuntime(Activity a, ViewGroup p, String id, String type, String title, String year,
+                         int s, int e, int offset, Callback cb) {
+        activity=a; parent=p; tmdbId=id; mediaType=type; this.title=title == null ? "" : title;
+        this.year=year == null ? "" : year; season=s; episode=e; requestedOffset=Math.max(0,offset); callback=cb;
     }
 
     private void start() {
@@ -187,7 +194,7 @@ final class NuvioRuntime {
         activeRunId = runId;
         lastHttpFailure = "";
         String wrapper = "(function(){try{" +
-            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";" +
+            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
             "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;if(n==='axios')return window.__streamhubAxios;if(n==='node-fetch')return window.fetch;" +
             "if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}','','follow'));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}" +
@@ -197,7 +204,7 @@ final class NuvioRuntime {
             "var __exp=__module.exports;var __fn=typeof __exp==='function'?__exp:(__exp&&(__exp.getStreams||(__exp.default&&(__exp.default.getStreams||__exp.default)))||__globalFn);" +
             "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
             "Promise.resolve(__fn(" + JSONObject.quote(tmdbId == null ? "" : tmdbId) + "," +
-            JSONObject.quote(mediaType) + "," + season + "," + episode + ")).then(function(v){StreamHubNative.complete(" +
+            JSONObject.quote(mediaType) + "," + season + "," + episode + "," + JSONObject.quote(title) + "," + JSONObject.quote(year) + ")).then(function(v){StreamHubNative.complete(" +
             JSONObject.quote(provider.id) + ",JSON.stringify(v||[])," + runId + ");}).catch(function(e){StreamHubNative.fail(" +
             JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");});" +
             "}catch(e){StreamHubNative.fail(" + JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");}})();";
@@ -242,7 +249,7 @@ final class NuvioRuntime {
                 activeReturned[0]=true; completed++;
                 int streamCountBefore = streams.size();
                 try {
-                    JSONArray a=new JSONArray(json);
+                    JSONArray a=normalizeStreams(new org.json.JSONTokener(json).nextValue());
                     for(int i=0;i<a.length();i++){
                         JSONObject item=a.optJSONObject(i); if(item==null)continue;
                         String url=item.optString("url","").trim();
@@ -266,6 +273,41 @@ final class NuvioRuntime {
                 activeReturned[0]=true; failed++; addFailure(activeProvider.name, message); waiting=false; notifyCheckpoint(activeProvider.name); runNext();
             });
         }
+    }
+
+    /** Accept common stream result shapes used by community Nuvio providers. */
+    private JSONArray normalizeStreams(Object parsed) throws Exception {
+        JSONArray input = null;
+        if (parsed instanceof JSONArray) input = (JSONArray) parsed;
+        else if (parsed instanceof JSONObject) {
+            JSONObject root = (JSONObject) parsed;
+            String[] keys = {"streams", "results", "sources", "links", "data"};
+            for (String key : keys) {
+                Object value = root.opt(key);
+                if (value instanceof JSONArray) { input = (JSONArray) value; break; }
+            }
+            if (input == null) {
+                input = new JSONArray();
+                if (root.has("url") || root.has("streamUrl") || root.has("link") || root.has("file")) input.put(root);
+            }
+        }
+        JSONArray out = new JSONArray();
+        if (input == null) return out;
+        for (int i=0;i<input.length();i++) {
+            Object value = input.opt(i);
+            JSONObject item;
+            if (value instanceof JSONObject) item = new JSONObject(value.toString());
+            else if (value instanceof String) { item = new JSONObject(); item.put("url", value); }
+            else continue;
+            String url = item.optString("url", "").trim();
+            if (url.isEmpty()) url = item.optString("streamUrl", item.optString("link", item.optString("file", item.optString("src", "")))).trim();
+            if (url.isEmpty() && item.opt("data") instanceof JSONObject) {
+                JSONObject nested = item.optJSONObject("data");
+                url = nested.optString("url", nested.optString("link", "")).trim();
+            }
+            if (!url.isEmpty()) { item.put("url", url); out.put(item); }
+        }
+        return out;
     }
 
     private void notifyCheckpoint(String provider) {
