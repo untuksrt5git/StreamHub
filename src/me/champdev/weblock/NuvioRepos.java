@@ -180,24 +180,40 @@ final class NuvioRepos {
     }
 
     private static JSONArray manifestProviders(JSONObject manifest) throws Exception {
-        JSONArray a=manifest.optJSONArray("scrapers");
-        if(a==null||a.length()==0)a=manifest.optJSONArray("providers");
-        if(a==null||a.length()==0)a=manifest.optJSONArray("plugins");
-        if(a==null||a.length()==0)a=manifest.optJSONArray("extensions");
-        if(a!=null)return a;
-        JSONObject map=manifest.optJSONObject("providers");
-        if(map==null)map=manifest.optJSONObject("scrapers");
-        if(map==null)return null;
         JSONArray out=new JSONArray();
-        Iterator<String> keys=map.keys();
-        while(keys.hasNext()){
-            String key=keys.next();
-            JSONObject item=map.optJSONObject(key);
-            if(item==null)continue;
-            if(item.optString("id","").trim().isEmpty())item.put("id",key);
-            out.put(item);
+        List<String> seen=new ArrayList<>();
+        String[] keys={"scrapers","providers","plugins","extensions"};
+        // Some repositories publish both "scrapers" and "providers" and the arrays are not identical.
+        // Merge every supported array instead of silently dropping entries from the second one.
+        for(String key:keys){
+            JSONArray array=manifest.optJSONArray(key);
+            if(array==null)continue;
+            for(int i=0;i<array.length();i++){
+                JSONObject item=array.optJSONObject(i);
+                if(item==null)continue;
+                String id=item.optString("id","").trim();
+                String path=scriptPath(item);
+                String fingerprint=id+"|"+path;
+                if(!seen.contains(fingerprint)){seen.add(fingerprint);out.put(item);}
+            }
         }
-        return out;
+        // Also accept map-shaped provider registries keyed by provider ID.
+        for(String key:keys){
+            JSONObject map=manifest.optJSONObject(key);
+            if(map==null)continue;
+            Iterator<String> names=map.keys();
+            while(names.hasNext()){
+                String id=names.next();
+                JSONObject original=map.optJSONObject(id);
+                if(original==null)continue;
+                JSONObject item=new JSONObject(original.toString());
+                if(item.optString("id","").trim().isEmpty())item.put("id",id);
+                String path=scriptPath(item);
+                String fingerprint=item.optString("id","")+"|"+path;
+                if(!seen.contains(fingerprint)){seen.add(fingerprint);out.put(item);}
+            }
+        }
+        return out.length()==0?null:out;
     }
 
     private static String scriptPath(JSONObject raw) {
