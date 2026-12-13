@@ -527,18 +527,25 @@ final class NuvioRuntime {
         private void recordNetworkDiagnostic(String url, String responseJson) {
             if (activeProvider == null) return;
             String id = activeProvider.id == null ? "" : activeProvider.id.toLowerCase(java.util.Locale.ROOT);
-            if (!id.equals("kisskh") && !id.equals("xpass") && !id.equals("moviebox")) return;
+            if (!id.equals("kisskh") && !id.equals("xpass") && !id.equals("moviebox")
+                    && !id.equals("vidlink") && !id.equals("vidnest") && !id.equals("vidnestanime")
+                    && !id.equals("vixsrc")) return;
             try {
                 JSONObject response = new JSONObject(responseJson);
                 URL parsed = new URL(url);
                 String path = parsed.getHost() + parsed.getPath();
-                String contentType = response.optJSONObject("headers") == null ? ""
-                        : response.optJSONObject("headers").optString("content-type", "");
-                String bodyPreview = response.optString("body", "").replaceAll("<[^>]*>", " ")
+                JSONObject headers = response.optJSONObject("headers");
+                String contentType = headers == null ? "" : headers.optString("content-type", "");
+                String contentEncoding = headers == null ? "" : headers.optString("content-encoding", "identity");
+                String contentLength = headers == null ? "" : headers.optString("content-length", "");
+                String body = response.optString("body", "");
+                String bodyPreview = body.replaceAll("<[^>]*>", " ")
                         .replaceAll("[\\r\\n\\t]+", " ").replaceAll("\\s+", " ").trim();
-                if (bodyPreview.length() > 120) bodyPreview = bodyPreview.substring(0, 120);
+                if (bodyPreview.length() > 90) bodyPreview = bodyPreview.substring(0, 90);
                 String line = "[HTTP] " + path + " status=" + response.optInt("status")
-                        + " type=" + contentType + " body=" + (bodyPreview.isEmpty() ? "[empty]" : bodyPreview);
+                        + " type=" + contentType + " encoding=" + contentEncoding
+                        + (contentLength.isEmpty() ? "" : " length=" + contentLength)
+                        + " body=" + (bodyPreview.isEmpty() ? "[empty]" : bodyPreview);
                 providerConsoleLog = (providerConsoleLog + " | " + line);
                 if (providerConsoleLog.length() > 1100)
                     providerConsoleLog = providerConsoleLog.substring(providerConsoleLog.length() - 1100);
@@ -649,8 +656,11 @@ final class NuvioRuntime {
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
             JSONObject h=new JSONObject(headersJson);Iterator<String> keys=h.keys();
-            while(keys.hasNext()){String k=keys.next();String v=h.optString(k,"");if(!k.equalsIgnoreCase("Host")&&!k.equalsIgnoreCase("Content-Length"))c.setRequestProperty(k,v);}
+            while(keys.hasNext()){String k=keys.next();String v=h.optString(k,"");if(!k.equalsIgnoreCase("Host")&&!k.equalsIgnoreCase("Content-Length")&&!k.equalsIgnoreCase("Accept-Encoding"))c.setRequestProperty(k,v);}
         }
+        // Scraper providers often request gzip/deflate as if running in Node. HttpURLConnection
+        // does not consistently negotiate/decode every encoding; request identity to keep JSON bytes intact.
+        c.setRequestProperty("Accept-Encoding","identity");
         if(body!=null&&!body.isEmpty()&&!"GET".equalsIgnoreCase(c.getRequestMethod())&&!"HEAD".equalsIgnoreCase(c.getRequestMethod())){
             c.setDoOutput(true);byte[] bytes=body.getBytes(StandardCharsets.UTF_8);c.getOutputStream().write(bytes);
         }
