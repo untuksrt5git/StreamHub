@@ -31,6 +31,50 @@ public class TitleActivity extends Home {
     final List<JSONObject> nuvioFound = new ArrayList<>();
     int nuvioNextOffset, nuvioTotalProviders, nuvioSearchSeason, nuvioSearchEpisode;
     String nuvioSearchId;
+    boolean resumeNuvioAfterBuild;
+
+    private String nuvioStateKey() {
+        String id = nuvioSearchId;
+        if (id == null || id.isEmpty()) id = !t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id;
+        return "title_" + (id == null ? "unknown" : id.replaceAll("[^A-Za-z0-9_.-]", "_"));
+    }
+
+    private void persistNuvioState(boolean pending) {
+        try {
+            org.json.JSONArray items = new org.json.JSONArray();
+            for (JSONObject item : nuvioFound) items.put(item);
+            getSharedPreferences("nuvio_search_state", MODE_PRIVATE).edit()
+                .putString(nuvioStateKey() + "_results", items.toString())
+                .putString(nuvioStateKey() + "_id", nuvioSearchId == null ? "" : nuvioSearchId)
+                .putInt(nuvioStateKey() + "_season", nuvioSearchSeason)
+                .putInt(nuvioStateKey() + "_episode", nuvioSearchEpisode)
+                .putInt(nuvioStateKey() + "_offset", nuvioNextOffset)
+                .putInt(nuvioStateKey() + "_total", nuvioTotalProviders)
+                .putBoolean(nuvioStateKey() + "_pending", pending).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void restoreNuvioState() {
+        try {
+            String id = !t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id;
+            if (id == null || id.isEmpty()) return;
+            String key = "title_" + id.replaceAll("[^A-Za-z0-9_.-]", "_");
+            android.content.SharedPreferences prefs = getSharedPreferences("nuvio_search_state", MODE_PRIVATE);
+            String savedId = prefs.getString(key + "_id", "");
+            if (!id.equals(savedId)) return;
+            nuvioSearchId = savedId;
+            nuvioSearchSeason = prefs.getInt(key + "_season", 0);
+            nuvioSearchEpisode = prefs.getInt(key + "_episode", 0);
+            nuvioNextOffset = prefs.getInt(key + "_offset", 0);
+            nuvioTotalProviders = prefs.getInt(key + "_total", 0);
+            org.json.JSONArray items = new org.json.JSONArray(prefs.getString(key + "_results", "[]"));
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item != null) nuvioFound.add(item);
+            }
+            resumeNuvioAfterBuild = prefs.getBoolean(key + "_pending", false);
+        } catch (Exception ignored) {}
+    }
 
     @Override boolean tabs() { return false; }
 
@@ -44,6 +88,7 @@ public class TitleActivity extends Home {
         t.anime = getIntent().getBooleanExtra("anime", false);
         if (getIntent().getStringExtra("tmdb") != null) t.tmdb = getIntent().getStringExtra("tmdb");
         if (t.name == null) t.name = "";
+        restoreNuvioState();
         super.onCreate(state);
         App.io.execute(() -> {
             Catalog.fill(t);
@@ -52,6 +97,11 @@ public class TitleActivity extends Home {
                 if (t.series() && Catalog.seasons(t) > 0 && season > Catalog.seasons(t)) season = 1;
                 refocus = true;
                 build();
+                if (resumeNuvioAfterBuild) {
+                    resumeNuvioAfterBuild = false;
+                    nuvioStatus.setText("Memulihkan pencarian Nuvio dari progres terakhir…");
+                    runNuvioBatch(nuvioNextOffset);
+                }
             });
         });
     }
@@ -288,6 +338,9 @@ public class TitleActivity extends Home {
         nuvioSearchId = id;
         nuvioSearchSeason = seasonArg;
         nuvioSearchEpisode = episodeArg;
+        nuvioNextOffset = 0;
+        nuvioTotalProviders = 0;
+        persistNuvioState(true);
         renderNuvioResults();
         runNuvioBatch(0);
     }
@@ -313,7 +366,14 @@ public class TitleActivity extends Home {
                 merge(items);
                 nuvioStatus.setText("Link muncul langsung · " + nuvioFound.size() + " ditemukan · " + provider + " selesai (" + completed + "/" + total + ")");
                 nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
+                persistNuvioState(true);
                 renderNuvioResults();
+            }
+            @Override public void onCheckpoint(List<JSONObject> items, String provider, int nextOffset, int totalProviders) {
+                merge(items);
+                nuvioNextOffset = nextOffset;
+                nuvioTotalProviders = totalProviders;
+                persistNuvioState(true);
             }
             @Override public void onComplete(List<JSONObject> items, String summary, int nextOffset, int totalProviders) {
                 nuvioBusy = false;
@@ -321,6 +381,7 @@ public class TitleActivity extends Home {
                 merge(items);
                 nuvioNextOffset = nextOffset;
                 nuvioTotalProviders = totalProviders;
+                persistNuvioState(false);
                 nuvioStatus.setText(summary);
                 nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
                 renderNuvioResults();
