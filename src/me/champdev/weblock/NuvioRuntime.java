@@ -70,14 +70,14 @@ final class NuvioRuntime {
     }
 
     private final ViewGroup parent;
-    private final String tmdbId, secondaryTmdbId, mediaType, title, year;
+    private final String imdbId, tmdbId, mediaType, title, year;
     private final int season, episode, requestedOffset;
     private volatile String resolvedTmdbIdCache;
     private int nextOffset, totalProviders;
 
     private NuvioRuntime(Activity a, ViewGroup p, String id, String secondaryId, String type, String title, String year,
                          int s, int e, int offset, Callback cb) {
-        activity=a; parent=p; tmdbId=id; secondaryTmdbId=secondaryId == null ? "" : secondaryId; mediaType=type; this.title=title == null ? "" : title;
+        activity=a; parent=p; imdbId=isValidImdbId(id) ? id : ""; tmdbId=secondaryId != null && secondaryId.matches("\\d+") ? secondaryId : (id != null && id.matches("\\d+") ? id : ""); mediaType=type; this.title=title == null ? "" : title;
         this.year=year == null ? "" : year; season=s; episode=e; requestedOffset=Math.max(0,offset); callback=cb;
     }
 
@@ -205,7 +205,6 @@ final class NuvioRuntime {
         // accept IMDb IDs or search by title. Resolve TMDB once only for providers that
         // demonstrably consume TMDB API IDs; never force it on every scraper.
         if (requiresNumericTmdbId(provider, code)
-                && !(secondaryTmdbId != null && secondaryTmdbId.matches("\\d+"))
                 && !(tmdbId != null && tmdbId.matches("\\d+"))) {
             App.io.execute(() -> {
                 String resolved = resolveProviderTmdbId();
@@ -226,6 +225,16 @@ final class NuvioRuntime {
             });
             return;
         }
+        String declaredIdType = provider.idType == null ? "" : provider.idType.trim().toLowerCase(java.util.Locale.ROOT);
+        if ((declaredIdType.equals("imdb") || declaredIdType.equals("imdb_id") || declaredIdType.equals("imdbid"))
+                && !isValidImdbId(imdbId)) {
+            failed++;
+            addFailure(provider.name, "Manifest mewajibkan IMDb ID valid (^tt\\\\d+$), tetapi IMDb ID tidak tersedia; tidak mengirim TMDB ID sebagai pengganti.");
+            waiting = false;
+            notifyCheckpoint(provider.name);
+            runNext();
+            return;
+        }
         executeResolved(provider, code, "");
     }
 
@@ -234,6 +243,10 @@ final class NuvioRuntime {
      * the first getStreams argument. Manifest metadata is preferred when present; the
      * source signature is the compatibility fallback for older community manifests.
      */
+    private static boolean isValidImdbId(String value) {
+        return value != null && value.matches("^tt\\d+$");
+    }
+
     private boolean requiresNumericTmdbId(NuvioRepos.Provider provider, String code) {
         if (provider == null) return false;
         String declared = provider.idType == null ? "" : provider.idType;
@@ -378,14 +391,22 @@ final class NuvioRuntime {
         // TMDB-backed providers receive a numeric TMDB ID; other providers retain the
         // canonical IMDb/TMDB ID supplied by the title record.
         boolean needsTmdb = requiresNumericTmdbId(provider, code);
-        String providerContentId = tmdbId == null ? "" : tmdbId;
+        String declaredIdType = provider.idType == null ? "" : provider.idType.trim().toLowerCase(java.util.Locale.ROOT);
+        String providerContentId;
         if (needsTmdb) {
-            if (secondaryTmdbId.matches("\\d+")) providerContentId = secondaryTmdbId;
-            else if (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+")) providerContentId = resolvedTmdbId;
-            else if (tmdbId.matches("\\d+")) providerContentId = tmdbId;
+            providerContentId = tmdbId.matches("\\d+") ? tmdbId
+                    : (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+") ? resolvedTmdbId : "");
+        } else if (declaredIdType.equals("imdb") || declaredIdType.equals("imdb_id") || declaredIdType.equals("imdbid")) {
+            providerContentId = isValidImdbId(imdbId) ? imdbId : "";
+        } else if (declaredIdType.equals("title")) {
+            providerContentId = title;
+        } else if (declaredIdType.equals("slug")) {
+            providerContentId = title == null ? "" : title.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        } else {
+            providerContentId = isValidImdbId(imdbId) ? imdbId : tmdbId;
         }
         String wrapper = "(function(){try{" +
-            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.console={log:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(secondaryTmdbId.matches("\\d+") ? secondaryTmdbId : (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+") ? resolvedTmdbId : (tmdbId.matches("\\d+") ? tmdbId : ""))) + ";" +
+            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.console={log:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(isValidImdbId(imdbId) ? imdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(tmdbId.matches("\\d+") ? tmdbId : (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+") ? resolvedTmdbId : "")) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
             "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;if(n==='axios')return window.__streamhubAxios;if(n==='node-fetch')return window.fetch;" +
             "if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}','','follow'));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}" +
