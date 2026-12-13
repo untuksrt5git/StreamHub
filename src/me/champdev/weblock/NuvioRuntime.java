@@ -337,14 +337,20 @@ final class NuvioRuntime {
     }
 
     private double titleTokenSimilarity(String a, String b) {
-        java.util.Set<String> left = new java.util.HashSet<>(java.util.Arrays.asList(a.split("(?<=\\G.{1})")));
-        java.util.Set<String> right = new java.util.HashSet<>(java.util.Arrays.asList(b.split("(?<=\\G.{1})")));
-        left.remove("");
-        right.remove("");
-        if (left.isEmpty() || right.isEmpty()) return 0.0;
-        java.util.Set<String> common = new java.util.HashSet<>(left);
-        common.retainAll(right);
-        return (double) common.size() / (double) Math.max(left.size(), right.size());
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return 0.0;
+        int[] previous = new int[b.length() + 1];
+        int[] current = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) previous[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            current[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1),
+                        previous[j - 1] + cost);
+            }
+            int[] swap = previous; previous = current; current = swap;
+        }
+        return 1.0 - ((double) previous[b.length()] / (double) Math.max(a.length(), b.length()));
     }
 
     private String normalizeTitle(String value) {
