@@ -331,11 +331,12 @@ final class NuvioRuntime {
             "var __globalFn=(new Function('module','exports','require',__code+';return typeof getStreams===\\'function\\'?getStreams:null;'))(__module,__exports,__require);" +
             "var __exp=__module.exports;var __fn=typeof __exp==='function'?__exp:(__exp&&(__exp.getStreams||(__exp.default&&(__exp.default.getStreams||__exp.default)))||__globalFn);" +
             "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
-            // Nuvio's provider ABI uses settings as argument five. Title/year are
-            // exposed through SCRAPER_TITLE/SCRAPER_YEAR globals, not positional args.
+            // Preserve StreamHub's previously working provider call convention:
+            // ID, media type, season, episode, title, year. Provider settings remain
+            // available through SCRAPER_SETTINGS for providers that support them.
             "Promise.resolve(__fn(" + JSONObject.quote(providerContentId) + "," +
             JSONObject.quote(mediaType) + "," + season + "," + episode + "," +
-            (provider.settings == null ? "{}" : provider.settings.toString()) + ")).then(function(v){StreamHubNative.complete(" +
+            JSONObject.quote(title) + "," + JSONObject.quote(year) + ")).then(function(v){StreamHubNative.complete(" +
             JSONObject.quote(provider.id) + ",JSON.stringify(v||[])," + runId + ");}).catch(function(e){StreamHubNative.fail(" +
             JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");});" +
             "}catch(e){StreamHubNative.fail(" + JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");}})();";
