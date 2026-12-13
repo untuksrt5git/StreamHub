@@ -529,7 +529,8 @@ final class NuvioRuntime {
             String id = activeProvider.id == null ? "" : activeProvider.id.toLowerCase(java.util.Locale.ROOT);
             if (!id.equals("kisskh") && !id.equals("xpass") && !id.equals("moviebox")
                     && !id.equals("vidlink") && !id.equals("vidnest") && !id.equals("vidnestanime")
-                    && !id.equals("vixsrc")) return;
+                    && !id.equals("vixsrc") && !id.equals("castle") && !id.equals("cinevibe")
+                    && !id.equals("dooflix") && !id.equals("hdhub4u")) return;
             try {
                 JSONObject response = new JSONObject(responseJson);
                 URL parsed = new URL(url);
@@ -539,30 +540,53 @@ final class NuvioRuntime {
                 String contentEncoding = headers == null ? "" : headers.optString("content-encoding", "identity");
                 String contentLength = headers == null ? "" : headers.optString("content-length", "");
                 String body = response.optString("body", "");
+                String error = response.optString("error", "");
                 String bodyPreview = body.replaceAll("<[^>]*>", " ")
                         .replaceAll("[\\r\\n\\t]+", " ").replaceAll("\\s+", " ").trim();
                 if (bodyPreview.length() > 90) bodyPreview = bodyPreview.substring(0, 90);
                 String line = "[HTTP] " + path + " status=" + response.optInt("status")
                         + " type=" + contentType + " encoding=" + contentEncoding
                         + (contentLength.isEmpty() ? "" : " length=" + contentLength)
-                        + " body=" + (bodyPreview.isEmpty() ? "[empty]" : bodyPreview);
+                        + " body=" + (bodyPreview.isEmpty() ? "[empty]" : bodyPreview)
+                        + (error.isEmpty() ? "" : " error=" + error.replaceAll("https?://[^\\s]+", "[URL]"));
                 providerConsoleLog = (providerConsoleLog + " | " + line);
                 if (providerConsoleLog.length() > 1100)
                     providerConsoleLog = providerConsoleLog.substring(providerConsoleLog.length() - 1100);
             } catch (Exception ignored) {}
         }
         @JavascriptInterface public String fetch(String url, String method, String headers, String body, String redirect) {
+            long startedAt = System.currentTimeMillis();
             try {
                 String response = fetchJson(url, method, headers, body, redirect);
                 recordNetworkDiagnostic(url, response);
+                if (activeProvider != null) {
+                    String id = activeProvider.id == null ? "" : activeProvider.id.toLowerCase(java.util.Locale.ROOT);
+                    if (id.equals("castle") || id.equals("cinevibe") || id.equals("dooflix") || id.equals("hdhub4u")) {
+                        try {
+                            JSONObject measured = new JSONObject(response);
+                            providerConsoleLog += " [HTTP timing] " + id + " " + measured.optInt("status")
+                                    + " in " + (System.currentTimeMillis() - startedAt) + "ms"
+                                    + (measured.optString("body", "").isEmpty() ? " empty-body" : "");
+                        } catch (Exception ignored) {}
+                    }
+                }
                 return response;
             } catch (Exception e) {
+                String detail = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+                lastHttpFailure = "HTTP 0 transport/read failure @" + safeHost(url) + " (" + detail + ")";
                 JSONObject out=new JSONObject();
-                try { out.put("ok",false);out.put("status",0);out.put("body","");out.put("error",e.getMessage());out.put("headers",new JSONObject()); } catch(Exception ignored){}
+                try {
+                    out.put("ok",false);out.put("status",0);out.put("body","");
+                    out.put("error",detail);out.put("headers",new JSONObject());
+                } catch(Exception ignored){}
                 String response = out.toString();
                 recordNetworkDiagnostic(url, response);
                 return response;
             }
+        }
+        private String safeHost(String address) {
+            try { return new URL(address).getHost(); }
+            catch (Exception ignored) { return "unknown-host"; }
         }
         @JavascriptInterface public void complete(String id, String json, int runId) {
             main.post(() -> {
