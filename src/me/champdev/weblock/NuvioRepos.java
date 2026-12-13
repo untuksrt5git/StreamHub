@@ -30,6 +30,7 @@ final class NuvioRepos {
     }
     static final class Provider {
         String id, name, description, version, author, filename, scriptUrl, repository, repositoryUrl;
+        String idType;
         boolean enabled, requiresSetup;
         String setupHint;
         JSONObject settings;
@@ -294,7 +295,7 @@ final class NuvioRepos {
         for(int i=0;i<a.length();i++){
             JSONObject o=a.optJSONObject(i);if(o==null)continue;
             Provider p=new Provider();
-            p.id=o.optString("id","");p.name=o.optString("name",o.optString("title",o.optString("displayName",p.id)));
+            p.id=o.optString("id","");p.idType=o.optString("idType",o.optString("contentIdType",o.optString("idField",""))).trim().toLowerCase(java.util.Locale.ROOT);p.name=o.optString("name",o.optString("title",o.optString("displayName",p.id)));
             p.description=o.optString("description",o.optString("desc",""));
             p.version=o.optString("version","");
             p.author=o.optString("author","");
