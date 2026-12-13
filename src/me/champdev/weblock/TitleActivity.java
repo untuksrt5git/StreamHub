@@ -296,22 +296,34 @@ public class TitleActivity extends Home {
         nuvioStatus.setTextColor(ACCENT);
         if (nuvioContinue != null) { nuvioResults.removeView(nuvioContinue); nuvioContinue = null; }
         NuvioRuntime.search(this, col, nuvioSearchId, t.series() ? "tv" : "movie",
-                nuvioSearchSeason, nuvioSearchEpisode, offset, (items, summary, nextOffset, totalProviders) -> {
-            nuvioBusy = false;
-            if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
-            for (JSONObject item : items) {
-                String url = item.optString("url", "").trim();
-                boolean duplicate = false;
-                for (JSONObject old : nuvioFound) if (url.equals(old.optString("url", ""))) { duplicate = true; break; }
-                if (!duplicate) nuvioFound.add(item);
+                nuvioSearchSeason, nuvioSearchEpisode, offset, new NuvioRuntime.Callback() {
+            private void merge(List<JSONObject> items) {
+                for (JSONObject item : items) {
+                    String url = item.optString("url", "").trim();
+                    boolean duplicate = false;
+                    for (JSONObject old : nuvioFound) if (url.equals(old.optString("url", ""))) { duplicate = true; break; }
+                    if (!duplicate) nuvioFound.add(item);
+                }
             }
-            nuvioNextOffset = nextOffset;
-            nuvioTotalProviders = totalProviders;
-            nuvioStatus.setText(summary);
-            nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
-            renderNuvioResults();
-            if (nuvioFound.isEmpty() && nextOffset >= totalProviders) {
-                nuvioResults.addView(text("Batch ini tidak menemukan link yang layak. Gunakan LANJUTKAN untuk mencoba batch berikutnya; scraper tidak dijalankan otomatis agar pencarian tidak terus memanjang.", 12, MUTED, false));
+            @Override public void onProgress(List<JSONObject> items, String provider, int completed, int total) {
+                if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
+                merge(items);
+                nuvioStatus.setText("Link muncul langsung · " + nuvioFound.size() + " ditemukan · " + provider + " selesai (" + completed + "/" + total + ")");
+                nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
+                renderNuvioResults();
+            }
+            @Override public void onComplete(List<JSONObject> items, String summary, int nextOffset, int totalProviders) {
+                nuvioBusy = false;
+                if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
+                merge(items);
+                nuvioNextOffset = nextOffset;
+                nuvioTotalProviders = totalProviders;
+                nuvioStatus.setText(summary);
+                nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
+                renderNuvioResults();
+                if (nuvioFound.isEmpty() && nextOffset >= totalProviders) {
+                    nuvioResults.addView(text("Batch ini tidak menemukan link yang layak. Gunakan LANJUTKAN untuk mencoba batch berikutnya; scraper tidak dijalankan otomatis agar pencarian tidak terus memanjang.", 12, MUTED, false));
+                }
             }
         });
     }
