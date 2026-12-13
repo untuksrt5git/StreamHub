@@ -125,6 +125,7 @@ final class NuvioRuntime {
         NuvioRepos.Provider provider = providers.get(providerIndex);
         waiting = true;
         requestScript(providerIndex, result -> {
+            synchronized (scriptLock) { scriptCache.remove(providerIndex); }
             if (done || activity.isFinishing()) return;
             if (result.error != null || result.code == null) {
                 failed++;
