@@ -219,13 +219,20 @@ final class NuvioRepos {
     }
 
     private static boolean requiresManualSetup(JSONObject raw,String id) {
-        if(raw.optBoolean("requiresLogin",false)||raw.optBoolean("requiresAuth",false)
-                ||raw.optBoolean("requiresApiKey",false)||raw.optBoolean("requiresToken",false)
-                ||raw.optBoolean("requiresSetup",false))return true;
+        if(raw.optBoolean("requiresLogin",false)||raw.optBoolean("loginRequired",false)
+                ||raw.optBoolean("requiresAuth",false)||raw.optBoolean("requiresApiKey",false)
+                ||raw.optBoolean("requiresToken",false)||raw.optBoolean("requiresSetup",false))return true;
         String key=id.toLowerCase(java.util.Locale.ROOT);
         if(key.contains("showbox")||key.contains("moviebox")||key.contains("torrentio")||key.equals("torrents"))return true;
         JSONArray required=raw.optJSONArray("requiredSettings");
         if(required!=null&&required.length()>0)return true;
+        JSONArray settingsList=raw.optJSONArray("settings");
+        if(settingsList!=null){
+            for(int i=0;i<settingsList.length();i++){
+                JSONObject setting=settingsList.optJSONObject(i);
+                if(setting!=null&&(setting.optBoolean("required",false)||setting.optBoolean("requiresUserInput",false)))return true;
+            }
+        }
         JSONObject settings=raw.optJSONObject("settings");
         if(settings!=null){
             Iterator<String> keys=settings.keys();
