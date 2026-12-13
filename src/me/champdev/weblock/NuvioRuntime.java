@@ -198,6 +198,12 @@ final class NuvioRuntime {
         final int runId = ++runSerial;
         activeRunId = runId;
         lastHttpFailure = "";
+        // KissKH resolves its catalog item through the TMDB API and needs a numeric ID.
+        // Keep IMDb-first IDs for other providers, but pass TMDB to KissKH when available.
+        String providerContentId = tmdbId == null ? "" : tmdbId;
+        if ("kisskh".equalsIgnoreCase(provider.id) && secondaryTmdbId.matches("\\d+")) {
+            providerContentId = secondaryTmdbId;
+        }
         String wrapper = "(function(){try{" +
             "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(!secondaryTmdbId.isEmpty() ? secondaryTmdbId : (tmdbId.startsWith("tt") ? "" : tmdbId)) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
@@ -208,7 +214,7 @@ final class NuvioRuntime {
             "var __globalFn=(new Function('module','exports','require',__code+';return typeof getStreams===\\'function\\'?getStreams:null;'))(__module,__exports,__require);" +
             "var __exp=__module.exports;var __fn=typeof __exp==='function'?__exp:(__exp&&(__exp.getStreams||(__exp.default&&(__exp.default.getStreams||__exp.default)))||__globalFn);" +
             "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
-            "Promise.resolve(__fn(" + JSONObject.quote(tmdbId == null ? "" : tmdbId) + "," +
+            "Promise.resolve(__fn(" + JSONObject.quote(providerContentId) + "," +
             JSONObject.quote(mediaType) + "," + season + "," + episode + "," + JSONObject.quote(title) + "," + JSONObject.quote(year) + ")).then(function(v){StreamHubNative.complete(" +
             JSONObject.quote(provider.id) + ",JSON.stringify(v||[])," + runId + ");}).catch(function(e){StreamHubNative.fail(" +
             JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");});" +
