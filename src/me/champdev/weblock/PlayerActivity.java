@@ -1310,7 +1310,7 @@ public class PlayerActivity extends Activity {
 
 
     void startPlayer(String url) {
-        Log.i(TAG, "stream " + url + " headers " + getIntent().getStringExtra("headers"));
+        Log.i(TAG, "stream provider=" + getIntent().getStringExtra("nuvio_provider") + " url=" + url + " headers=" + getIntent().getStringExtra("headers"));
         Map<String, String> headers = new HashMap<>();
         String ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
         try {
