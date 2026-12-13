@@ -364,21 +364,21 @@ public class TitleActivity extends Home {
                     });
                     runOnUiThread(() -> {
                         if (isFinishing()) return;
-                        if (found.isEmpty()) {
-                            toast("Judul tidak ditemukan di katalog metadata. Coba ejaan atau tahun lain.");
-                            return;
-                        }
                         SearchActivity.remember(q);
-                        String[] labels = new String[found.size()];
+                        String[] labels = new String[found.size() + 1];
+                        labels[0] = "Cari langsung dari judul saja (tanpa poster/ID katalog)";
                         for (int i = 0; i < found.size(); i++) {
                             Catalog.Title item = found.get(i);
-                            labels[i] = item.name + (item.year.isEmpty() ? "" : " (" + item.year + ")")
+                            labels[i + 1] = item.name + (item.year.isEmpty() ? "" : " (" + item.year + ")")
                                 + (item.series() ? " · Serial" : " · Film")
                                 + (item.poster == null || item.poster.isEmpty() ? " · tanpa poster" : "");
                         }
                         new android.app.AlertDialog.Builder(this)
-                            .setTitle("Pilih judul · " + found.size() + " hasil")
-                            .setItems(labels, (pick, index) -> openTitle(found.get(index)))
+                            .setTitle(found.isEmpty() ? "Pencarian judul langsung" : "Pilih sumber pencarian · " + found.size() + " metadata")
+                            .setItems(labels, (pick, index) -> {
+                                if (index == 0) chooseTitleOnlyType(q);
+                                else openTitle(found.get(index - 1));
+                            })
                             .setNegativeButton("Tutup", null)
                             .show();
                     });
@@ -394,6 +394,26 @@ public class TitleActivity extends Home {
         }
     }
 
+    private void chooseTitleOnlyType(String query) {
+        String[] types = {"Film", "Serial TV"};
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Cari langsung: " + query)
+            .setMessage("StreamHub akan mencari ID TMDB dari judul untuk provider yang memerlukannya. Poster dan ID IMDb tidak diperlukan.")
+            .setItems(types, (dialog, which) -> {
+                String type = which == 1 ? "series" : "movie";
+                startActivity(new android.content.Intent(this, TitleActivity.class)
+                    .putExtra("id", "")
+                    .putExtra("tmdb", "")
+                    .putExtra("type", type)
+                    .putExtra("name", query)
+                    .putExtra("year", "")
+                    .putExtra("poster", "")
+                    .putExtra("nuvio_only", true));
+            })
+            .setNegativeButton("Batal", null)
+            .show();
+    }
+
     void searchNuvio() {
         int first = 0;
         if (t.series()) for (Catalog.Episode ep : t.episodes) if (ep.season == season) { first = ep.number; break; }
@@ -404,7 +424,13 @@ public class TitleActivity extends Home {
         if (nuvioBusy) return;
         if (nuvioResults == null || nuvioStatus == null) return;
         String id = t.id != null && t.id.startsWith("tt") ? t.id : (!t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id);
-        if (id == null || id.trim().isEmpty()) { toast("TMDB/IMDb ID belum tersedia untuk pencarian Nuvio."); return; }
+        if (id == null) id = "";
+        id = id.trim();
+        // A title-only request is valid: providers that need numeric TMDB IDs resolve
+        // them from title/year inside NuvioRuntime; title-capable providers get the text.
+        String searchKey = id.isEmpty()
+                ? "title:" + SearchActivity.plain(t.name).replaceAll("\\s+", "-")
+                : id;
         int useSeason = t.series() ? requestedSeason : 0;
         int useEpisode = t.series() ? requestedEpisode : 0;
         if (t.series() && useEpisode <= 0) {
@@ -412,7 +438,7 @@ public class TitleActivity extends Home {
             if (useEpisode == 0) useEpisode = 1;
         }
         final int seasonArg = useSeason, episodeArg = useEpisode;
-        boolean sameSearch = id.equals(nuvioSearchId)
+        boolean sameSearch = searchKey.equals(nuvioSearchId)
                 && seasonArg == nuvioSearchSeason && episodeArg == nuvioSearchEpisode;
         if (sameSearch && !nuvioFound.isEmpty()) {
             if (nuvioNextOffset < nuvioTotalProviders) runNuvioBatch(nuvioNextOffset);
@@ -422,7 +448,7 @@ public class TitleActivity extends Home {
         nuvioFound.clear();
         nuvioNextOffset = 0;
         nuvioTotalProviders = 0;
-        nuvioSearchId = id;
+        nuvioSearchId = searchKey;
         nuvioSearchSeason = seasonArg;
         nuvioSearchEpisode = episodeArg;
         nuvioNextOffset = 0;
@@ -438,7 +464,8 @@ public class TitleActivity extends Home {
         nuvioStatus.setText("Menjalankan semua scraper aktif…");
         nuvioStatus.setTextColor(ACCENT);
         if (nuvioContinue != null) { nuvioResults.removeView(nuvioContinue); nuvioContinue = null; }
-        NuvioRuntime.search(this, col, nuvioSearchId, t.tmdb, t.series() ? "tv" : "movie",
+        String providerId = nuvioSearchId != null && nuvioSearchId.startsWith("title:") ? "" : nuvioSearchId;
+        NuvioRuntime.search(this, col, providerId, t.tmdb, t.series() ? "tv" : "movie",
                 t.name, t.year, nuvioSearchSeason, nuvioSearchEpisode, offset, new NuvioRuntime.Callback() {
             private void merge(List<JSONObject> items) {
                 for (JSONObject item : items) {
