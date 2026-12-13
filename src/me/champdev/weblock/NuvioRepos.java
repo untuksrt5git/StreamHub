@@ -140,8 +140,8 @@ final class NuvioRepos {
                 int imported=0;
                 for(int i=0;i<scrapers.length();i++){
                     JSONObject raw=scrapers.optJSONObject(i);if(raw==null)continue;
-                    String id=raw.optString("id","").trim();
                     String filename=scriptPath(raw);
+                    String id=providerId(raw,filename);
                     if(id.isEmpty()||filename.isEmpty())continue;
                     boolean requiresSetup=requiresManualSetup(raw,id);
                     boolean enabled=raw.optBoolean("enabled",true) && !requiresSetup;
@@ -153,6 +153,7 @@ final class NuvioRepos {
                         }
                     }
                     JSONObject item=new JSONObject(raw.toString());
+                    item.put("id",id);
                     item.put("filename",filename);
                     item.put("enabled",enabled);
                     item.put("requiresSetup",requiresSetup);
@@ -221,6 +222,21 @@ final class NuvioRepos {
         for(String key:keys){
             String value=raw.optString(key,"").trim();
             if(!value.isEmpty()&&!value.equals("null"))return value;
+        }
+        return "";
+    }
+
+    private static String providerId(JSONObject raw,String filename) {
+        String[] keys={"id","internalName","name","title","displayName"};
+        for(String key:keys){
+            String value=raw.optString(key,"").trim();
+            if(!value.isEmpty()&&!value.equals("null"))return value;
+        }
+        if(filename!=null&&!filename.isEmpty()){
+            String name=filename.substring(filename.lastIndexOf('/')+1);
+            int query=name.indexOf('?');if(query>=0)name=name.substring(0,query);
+            int dot=name.lastIndexOf('.');if(dot>0)name=name.substring(0,dot);
+            return name;
         }
         return "";
     }
