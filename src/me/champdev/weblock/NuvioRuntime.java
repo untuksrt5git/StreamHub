@@ -208,6 +208,16 @@ final class NuvioRuntime {
                 String resolved = resolveKissKhTmdbId();
                 main.post(() -> {
                     if (done || !waiting) return;
+                    if (resolved == null || !resolved.matches("\\d+")) {
+                        failed++;
+                        addFailure(provider.name, lastHttpFailure.isEmpty()
+                                ? "TMDB ID untuk KissKH tidak berhasil dipetakan dari judul manual"
+                                : lastHttpFailure);
+                        waiting = false;
+                        notifyCheckpoint(provider.name);
+                        runNext();
+                        return;
+                    }
                     executeResolved(provider, code, resolved);
                 });
             });
@@ -273,7 +283,7 @@ final class NuvioRuntime {
             else if (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+")) providerContentId = resolvedTmdbId;
         }
         String wrapper = "(function(){try{" +
-            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.console={log:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(!secondaryTmdbId.isEmpty() ? secondaryTmdbId : (tmdbId.startsWith("tt") ? "" : tmdbId)) + ";" +
+            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.console={log:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote("kisskh".equalsIgnoreCase(provider.id) && resolvedTmdbId != null && resolvedTmdbId.matches("\\d+") ? resolvedTmdbId : (!secondaryTmdbId.isEmpty() ? secondaryTmdbId : (tmdbId.startsWith("tt") ? "" : tmdbId))) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
             "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;if(n==='axios')return window.__streamhubAxios;if(n==='node-fetch')return window.fetch;" +
             "if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}','','follow'));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}" +
