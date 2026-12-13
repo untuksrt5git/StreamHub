@@ -89,6 +89,7 @@ public final class NuvioActivity extends Activity {
             TextView row=text((p.enabled?"● ":"○ ")+p.name+"  ·  v"+p.version+"\n"+p.description+"\n"+types+" · "+p.repository+(status.isEmpty()?"":"\n"+status),12,p.enabled?0xFF8DE0B0:MUTED,false);
             row.setBackgroundColor(CARD);row.setFocusable(true);
             row.setOnClickListener(v->{
+                if(p.requiresSetup){toast(p.setupHint==null||p.setupHint.isEmpty()?"Provider ini memerlukan kredensial tambahan dan tidak diaktifkan.":p.setupHint);return;}
                 // Preserve the exact repository URL because provider IDs may repeat across repositories.
                 NuvioRepos.setEnabled(p.id,findRepositoryUrl(p),!p.enabled);
                 toast(p.name+(p.enabled?" dinonaktifkan":" diaktifkan")+" (status konfigurasi disimpan)");
