@@ -311,7 +311,7 @@ final class NuvioRuntime {
      */
     private String adaptVidLinkFileQualities(NuvioRepos.Provider provider, String source) {
         if (provider == null || source == null || !"vidlink".equalsIgnoreCase(provider.id)) return source;
-        String earlyReturn = "if(!_0x38acbb)return console['log']('[Vidlink]\\\\x20No\\\\x20playlist\\\\x20in\\\\x20response'),[];";
+        String earlyReturn = "if(!_0x38acbb)return console['log']('[Vidlink]\\x20No\\x20playlist\\x20in\\x20response'),[];";
         if (source.contains(earlyReturn)) source = source.replace(earlyReturn, "");
         String start = "_0x564c88(_0x497e5e(0x1a8),_0x38acbb);try{const _0x514053=";
         String end = "}catch(_0x3658a5){console['warn'](_0x497e5e(_0x27610a._0x5d5f56)+_0x38acbb);}return _0x5de6a0";
