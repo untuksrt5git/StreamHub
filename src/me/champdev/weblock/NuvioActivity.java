@@ -43,7 +43,8 @@ public final class NuvioActivity extends Activity {
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void render(){
         list.removeAllViews();header("NUVIO · LOCAL SCRAPERS");
-        list.addView(text("Repository dan plugin Nuvio disimpan terpisah dari Stremio. Pilih scraper yang ingin diaktifkan.",13,MUTED,false));
+        list.addView(text("Repository dan plugin Nuvio disimpan terpisah dari Stremio. Banyak repository dapat ditambahkan; format manifest scrapers/providers didukung.",13,MUTED,false));
+        list.addView(text("AUDIT TANPA KREDENSIAL MANUAL: XPass (All-in-One) dan YFlix (Yoru) tidak meminta API key atau login pengguna. ShowBox dan provider torrent dinonaktifkan otomatis karena memerlukan token/debrid. Provider lain dapat memakai fallback key bawaan atau layanan eksternal; statusnya tidak disamakan dengan benar-benar keyless.",12,0xFFB7D8C5,false));
         filter=new EditText(this);filter.setSingleLine(true);filter.setTextColor(TEXT);filter.setHintTextColor(MUTED);
         filter.setHint("Filter nama scraper");list.addView(filter,new LinearLayout.LayoutParams(-1,-2));
         filter.addTextChangedListener(new android.text.TextWatcher(){
@@ -73,19 +74,22 @@ public final class NuvioActivity extends Activity {
         if(start<0)return;
         while(list.getChildCount()>start){
             View v=list.getChildAt(start);
-            if(v instanceof TextView && ("CATATAN KOMPATIBILITAS".contentEquals(((TextView)v).getText())||"Build ini sudah dapat membaca manifest repository, menyimpan daftar scraper, dan mengelola status aktif secara terpisah. Eksekusi file JavaScript Nuvio (QuickJS + API bridge seperti fetch, storage, crypto dan parser) belum diaktifkan; tombol aktif belum berarti scraper sudah dapat mencari atau memutar video. Player StreamHub tetap menjadi target pemutaran setelah runtime adapter selesai.".equals(((TextView)v).getText().toString())))break;
+            if(v instanceof TextView && "CARA MENGGUNAKAN".contentEquals(((TextView)v).getText()))break;
             list.removeViewAt(start);
         }
         String q=query==null?"":query.trim().toLowerCase(java.util.Locale.ROOT);
         List<NuvioRepos.Provider> providers=NuvioRepos.providers();
         int shown=0;
         for(NuvioRepos.Provider p:providers){
-            if(!q.isEmpty()&&!p.name.toLowerCase(java.util.Locale.ROOT).contains(q)&&!p.description.toLowerCase(java.util.Locale.ROOT).contains(q))continue;
+            String hint=p.setupHint==null?"":p.setupHint;
+            if(!q.isEmpty()&&!p.name.toLowerCase(java.util.Locale.ROOT).contains(q)&&!p.description.toLowerCase(java.util.Locale.ROOT).contains(q)&&!hint.toLowerCase(java.util.Locale.ROOT).contains(q))continue;
             String types=p.types.length==0?"":android.text.TextUtils.join(", ",p.types);
-            TextView row=text((p.enabled?"● ":"○ ")+p.name+"  ·  v"+p.version+"\n"+p.description+"\n"+types+" · "+p.repository,12,p.enabled?0xFF8DE0B0:MUTED,false);
+            boolean keyless="xpass".equalsIgnoreCase(p.id)||"yflix".equalsIgnoreCase(p.id);
+            String status=p.requiresSetup?"⚠ "+(hint.isEmpty()?"Memerlukan konfigurasi tambahan":hint):(keyless?"✓ Tidak meminta API key/login pengguna":"");
+            TextView row=text((p.enabled?"● ":"○ ")+p.name+"  ·  v"+p.version+"\n"+p.description+"\n"+types+" · "+p.repository+(status.isEmpty()?"":"\n"+status),12,p.enabled?0xFF8DE0B0:MUTED,false);
             row.setBackgroundColor(CARD);row.setFocusable(true);
             row.setOnClickListener(v->{
-                // Nuvio JavaScript runtime is available; preserve the exact repository URL when toggling a provider.
+                // Preserve the exact repository URL because provider IDs may repeat across repositories.
                 NuvioRepos.setEnabled(p.id,findRepositoryUrl(p),!p.enabled);
                 toast(p.name+(p.enabled?" dinonaktifkan":" diaktifkan")+" (status konfigurasi disimpan)");
                 render();
