@@ -198,6 +198,7 @@ final class NuvioRuntime {
     }
 
     private void execute(NuvioRepos.Provider provider, String code) {
+        code = adaptYoruMovieBoxMatcher(provider, code);
         lastHttpFailure = "";
         providerConsoleLog = "";
         // Nuvio's standard getStreams(id, type, season, episode, settings) contract
@@ -245,6 +246,50 @@ final class NuvioRuntime {
      */
     private static boolean isValidImdbId(String value) {
         return value != null && value.matches("^tt\\d+$");
+    }
+
+    /**
+     * Applies only to the exact Yoru repository + MovieBox provider identity.
+     * The upstream TMDB lookup, subjectId detail request and play-info flow remain untouched.
+     */
+    private String adaptYoruMovieBoxMatcher(NuvioRepos.Provider provider, String source) {
+        if (provider == null || source == null
+                || !NuvioRepos.YORU_MANIFEST.equals(provider.repositoryUrl)
+                || !"moviebox".equalsIgnoreCase(provider.id)) return source;
+        String start = "function findBestMatch(";
+        String end = "function getStreamLinks(";
+        int a = source.indexOf(start);
+        int b = a < 0 ? -1 : source.indexOf(end, a);
+        if (a < 0 || b < 0) {
+            providerConsoleLog = "MovieBox adapter: versi script tidak dikenal; matcher asli dipertahankan";
+            return source;
+        }
+        String replacement =
+            "function findBestMatch(subjects, tmdbTitle, tmdbYear, mediaType) {\n" +
+            "  const norm = (s) => String(s || '').toLowerCase().replace(/\\[[^\\]]*\\]/g, ' ').replace(/\\([^)]*\\)/g, ' ').replace(/\\b(dub|dubbed|hd|4k|hindi|tamil|telugu|dual audio)\\b/gi, ' ').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\\s+/g, ' ');\n" +
+            "  const wanted = norm(tmdbTitle); if (!wanted) return null;\n" +
+            "  const targetType = mediaType === 'movie' ? 1 : 2;\n" +
+            "  const targetYear = /^\\d{4}$/.test(String(tmdbYear || '')) ? Number(tmdbYear) : 0;\n" +
+            "  const tokens = s => Array.from(new Set(s.split(' ').filter(Boolean)));\n" +
+            "  let best = null, bestScore = -1, bestYearDelta = 99;\n" +
+            "  for (const subject of (Array.isArray(subjects) ? subjects : [])) {\n" +
+            "    if (Number(subject.subjectType) !== targetType) continue;\n" +
+            "    const candidate = norm(subject.title); if (!candidate) continue;\n" +
+            "    const rawYear = subject.year || (subject.releaseDate ? String(subject.releaseDate).slice(0,4) : '');\n" +
+            "    const candidateYear = /^\\d{4}$/.test(String(rawYear)) ? Number(rawYear) : 0;\n" +
+            "    const delta = targetYear && candidateYear ? Math.abs(candidateYear-targetYear) : 99;\n" +
+            "    if (targetYear && candidateYear && delta > 1) continue;\n" +
+            "    let titleScore = 0;\n" +
+            "    if (candidate === wanted) titleScore = 1;\n" +
+            "    else { const aa=tokens(wanted), bb=tokens(candidate); const setB=new Set(bb); const common=aa.filter(x=>setB.has(x)).length; const dice=(2*common)/(aa.length+bb.length); const containment=(candidate.includes(wanted)||wanted.includes(candidate)) ? Math.min(wanted.length,candidate.length)/Math.max(wanted.length,candidate.length) : 0; titleScore=Math.max(dice,containment); }\n" +
+            "    const threshold = targetYear && candidateYear && delta === 0 ? 0.75 : 0.85;\n" +
+            "    if (titleScore < threshold) continue;\n" +
+            "    const yearPriority = targetYear && candidateYear ? delta : 2;\n" +
+            "    if (titleScore > bestScore || (Math.abs(titleScore-bestScore)<0.000001 && yearPriority<bestYearDelta)) { best=subject; bestScore=titleScore; bestYearDelta=yearPriority; }\n" +
+            "  }\n" +
+            "  return best;\n" +
+            "}\n";
+        return source.substring(0, a) + replacement + source.substring(b);
     }
 
     private boolean requiresNumericTmdbId(NuvioRepos.Provider provider, String code) {
