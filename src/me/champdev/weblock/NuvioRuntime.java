@@ -101,7 +101,7 @@ final class NuvioRuntime {
         eligible.clear(); eligible.addAll(priorityFirst); eligible.addAll(remaining);
         totalProviders = eligible.size();
         int from = Math.min(requestedOffset, totalProviders);
-        int to = Math.min(totalProviders, from + 12); // bounded batches keep first useful results responsive
+        int to = Math.min(totalProviders, from + 20); // larger batches reduce repeated Continue taps while keeping execution bounded
         nextOffset = to;
         skipped = Math.max(0, totalProviders - to);
         for (int i=from;i<to;i++) providers.add(eligible.get(i));
@@ -627,7 +627,7 @@ final class NuvioRuntime {
     private void addFailure(String provider, String reason) {
         if (reason == null || reason.trim().isEmpty()) reason = "gagal tanpa detail";
         String line = provider + ": " + reason.replace('\n', ' ').replace('\r', ' ');
-        if (failureDetails.size() < 12) failureDetails.add(line);
+        if (failureDetails.size() < 20) failureDetails.add(line);
     }
 
     private String diagnosticSummary() {
