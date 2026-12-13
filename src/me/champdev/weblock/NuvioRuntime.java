@@ -33,7 +33,7 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} default void onCheckpoint(List<JSONObject> streams, String provider, int nextOffset, int totalProviders) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final long PLUGIN_TIMEOUT = 13000L;
+    private static final long PLUGIN_TIMEOUT = 18000L;
     private final Activity activity;
     private final Callback callback;
     private final List<NuvioRepos.Provider> providers = new ArrayList<>();
@@ -219,16 +219,16 @@ final class NuvioRuntime {
         web.evaluateJavascript(bootstrap + wrapper, null);
         // Short, bounded budgets prevent one dead host from serially blocking the whole batch.
         // The two audited keyless providers get a modest allowance above the default.
-        long providerBudget = "7movies".equalsIgnoreCase(provider.id) ? 18000L
-                : "desiflix".equalsIgnoreCase(provider.id) ? 15000L
-                : "uhdmovies".equalsIgnoreCase(provider.id) ? 15000L
-                : "yflix".equalsIgnoreCase(provider.id) ? 8500L
-                : "xpass".equalsIgnoreCase(provider.id) ? 7500L
+        long providerBudget = "7movies".equalsIgnoreCase(provider.id) ? 24000L
+                : "desiflix".equalsIgnoreCase(provider.id) ? 22000L
+                : "uhdmovies".equalsIgnoreCase(provider.id) ? 22000L
+                : "yflix".equalsIgnoreCase(provider.id) ? 16000L
+                : "xpass".equalsIgnoreCase(provider.id) ? 16000L
                 : NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
                     || NuvioRepos.KASSRA_PROVIDERS_MANIFEST.equals(provider.repositoryUrl)
-                        ? 6500L
+                        ? 12000L
                         : NuvioRepos.COMMUNITY_SCRAPERS_MANIFEST.equals(provider.repositoryUrl)
-                            ? 13000L : PLUGIN_TIMEOUT;
+                            ? 18000L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
             if (activeRunId == runId && !returned[0] && !done) {
                 returned[0]=true; failed++; addFailure(provider.name, "timeout" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure)); waiting=false; notifyCheckpoint(provider.name); runNext();
@@ -335,7 +335,7 @@ final class NuvioRuntime {
 
     private HttpURLConnection openFetchConnection(URL u, String method, String headersJson, String body, String redirect, java.net.Proxy proxy) throws Exception {
         HttpURLConnection c=(HttpURLConnection)u.openConnection(proxy);
-        c.setConnectTimeout(5000);c.setReadTimeout(6500);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
+        c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
         c.setRequestMethod(method==null||method.isEmpty()?"GET":method.toUpperCase(java.util.Locale.ROOT));
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
@@ -372,7 +372,14 @@ final class NuvioRuntime {
             viaWarp=true;
             status=c.getResponseCode();
         }
-        if(status>=400)lastHttpFailure="HTTP "+status+" @ "+u.getHost()+(viaWarp?" via WARP":" direct");
+        if(status>=400) {
+            String retryAfter = "";
+            String retryValue = c.getHeaderField("Retry-After");
+            if (status == 429 && retryValue != null && !retryValue.trim().isEmpty())
+                retryAfter = "; Retry-After: " + retryValue.trim();
+            lastHttpFailure = "HTTP " + status + " @ " + u.getHost()
+                    + (viaWarp ? " via WARP" : " direct") + retryAfter;
+        }
         InputStream in=status>=400?c.getErrorStream():c.getInputStream();
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         if(in!=null){try(InputStream stream=in){byte[] b=new byte[8192];int n,total=0;while((n=stream.read(b))!=-1){total+=n;if(total>MAX_BODY)throw new Exception("Respons scraper melebihi 1 MB");out.write(b,0,n);}}}
