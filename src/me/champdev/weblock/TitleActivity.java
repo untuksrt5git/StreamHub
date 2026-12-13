@@ -276,6 +276,11 @@ public class TitleActivity extends Home {
         nuvioSearch.setBackground(rounded(0xFF18553B, dp(18)));
         focusable(nuvioSearch, dp(18));
         col.addView(nuvioSearch);
+        TextView manualNuvioSearch = chip(v -> searchNuvioByTitle());
+        manualNuvioSearch.setText("⌕  Cari judul manual · tanpa poster");
+        manualNuvioSearch.setBackground(rounded(CARD, dp(18)));
+        focusable(manualNuvioSearch, dp(18));
+        col.addView(manualNuvioSearch);
         nuvioStatus = text("Jalankan scraper Nuvio aktif untuk mencari link langsung.", 12, MUTED, false);
         col.addView(nuvioStatus);
         nuvioResults = new LinearLayout(this);
@@ -305,6 +310,71 @@ public class TitleActivity extends Home {
         if (t.series() && !t.episodes.isEmpty()) episodes();
         if (App.tv && refocus && !watch.requestFocus()) col.post(watch::requestFocus);
         refocus = false;
+    }
+
+    /**
+     * Text-only title lookup for Nuvio. A poster is presentation data, never a prerequisite
+     * for resolving a title ID and asking the enabled providers for streams.
+     */
+    private void searchNuvioByTitle() {
+        android.widget.EditText query = new android.widget.EditText(this);
+        query.setSingleLine(true);
+        query.setTextColor(TEXT);
+        query.setHintTextColor(MUTED);
+        query.setHint("Masukkan judul film atau serial");
+        query.setPadding(dp(14), dp(12), dp(14), dp(12));
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Cari judul untuk Nuvio")
+            .setMessage("Pencarian berdasarkan teks. Poster tidak diperlukan.")
+            .setView(query)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Cari", (dialog, which) -> {
+                String q = query.getText().toString().trim();
+                if (q.length() < 2) { toast("Masukkan minimal 2 karakter."); return; }
+                toast("Mencari judul: " + q);
+                App.io.execute(() -> {
+                    String encoded = "search=" + android.net.Uri.encode(q);
+                    List<Catalog.Title> found = new ArrayList<>();
+                    List<Catalog.Title> movies = Catalog.list("movie", encoded);
+                    List<Catalog.Title> shows = Catalog.list("series", encoded);
+                    if (movies != null) found.addAll(movies.subList(0, Math.min(25, movies.size())));
+                    if (shows != null) found.addAll(shows.subList(0, Math.min(25, shows.size())));
+                    String[] words = SearchActivity.plain(q).split("\\s+");
+                    found.sort((a, b) -> {
+                        boolean am = SearchActivity.matches(a.name, words), bm = SearchActivity.matches(b.name, words);
+                        if (am != bm) return am ? -1 : 1;
+                        return b.year.compareTo(a.year);
+                    });
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        if (found.isEmpty()) {
+                            toast("Judul tidak ditemukan di katalog metadata. Coba ejaan atau tahun lain.");
+                            return;
+                        }
+                        SearchActivity.remember(q);
+                        String[] labels = new String[found.size()];
+                        for (int i = 0; i < found.size(); i++) {
+                            Catalog.Title item = found.get(i);
+                            labels[i] = item.name + (item.year.isEmpty() ? "" : " (" + item.year + ")")
+                                + (item.series() ? " · Serial" : " · Film")
+                                + (item.poster == null || item.poster.isEmpty() ? " · tanpa poster" : "");
+                        }
+                        new android.app.AlertDialog.Builder(this)
+                            .setTitle("Pilih judul · " + found.size() + " hasil")
+                            .setItems(labels, (pick, index) -> openTitle(found.get(index)))
+                            .setNegativeButton("Tutup", null)
+                            .show();
+                    });
+                });
+            }).show();
+        query.requestFocus();
+        if (!App.tv) {
+            query.post(() -> {
+                android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(query, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
     }
 
     void searchNuvio() {
@@ -352,7 +422,7 @@ public class TitleActivity extends Home {
         nuvioStatus.setTextColor(ACCENT);
         if (nuvioContinue != null) { nuvioResults.removeView(nuvioContinue); nuvioContinue = null; }
         NuvioRuntime.search(this, col, nuvioSearchId, t.series() ? "tv" : "movie",
-                nuvioSearchSeason, nuvioSearchEpisode, offset, new NuvioRuntime.Callback() {
+                t.name, t.year, nuvioSearchSeason, nuvioSearchEpisode, offset, new NuvioRuntime.Callback() {
             private void merge(List<JSONObject> items) {
                 for (JSONObject item : items) {
                     String url = item.optString("url", "").trim();
