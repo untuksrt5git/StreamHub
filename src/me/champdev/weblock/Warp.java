@@ -209,6 +209,15 @@ final class Warp {
         return state == State.ON && p > 0 && !direct && !local ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
     }
 
+    /** Provider requests may test WARP as a fallback even while a website WebView is temporarily routed direct. */
+    static Proxy providerProxyFor(String host) {
+        boolean local = host == null || !host.contains(".")
+            || host.matches("(?i)localhost|127\\..*|10\\..*|192\\.168\\..*|169\\.254\\..*|172\\.(1[6-9]|2\\d|3[01])\\..*|.*\\.local");
+        int p = port;
+        return state == State.ON && p > 0 && !local
+            ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
+    }
+
     /** Plain HTTP for the app's own fetches (site list, blocklist, icons), through WARP when it's on. */
     static HttpURLConnection open(String url) throws IOException {
         int p = port;
