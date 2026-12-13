@@ -199,11 +199,10 @@ final class NuvioRuntime {
     private void execute(NuvioRepos.Provider provider, String code) {
         lastHttpFailure = "";
         providerConsoleLog = "";
-        // Manual title searches may not have a catalog/TMDB ID. KissKH requires a numeric
-        // TMDB ID, so resolve it by exact title/year before invoking its own scraper.
-        if ("kisskh".equalsIgnoreCase(provider.id)
-                && !(secondaryTmdbId != null && secondaryTmdbId.matches("\\d+"))
-                && !(tmdbId != null && tmdbId.matches("\\d+"))) {
+        // Nuvio providers expect a numeric TMDB ID. Never pass IMDb tt... as TMDB.
+        if (!(secondaryTmdbId != null && secondaryTmdbId.matches("\\d+"))
+                && !(tmdbId != null && tmdbId.matches("\\d+"))
+                && tmdbId != null && tmdbId.startsWith("tt")) {
             App.io.execute(() -> {
                 String resolved = resolveKissKhTmdbId();
                 main.post(() -> {
@@ -211,7 +210,7 @@ final class NuvioRuntime {
                     if (resolved == null || !resolved.matches("\\d+")) {
                         failed++;
                         addFailure(provider.name, lastHttpFailure.isEmpty()
-                                ? "TMDB ID untuk KissKH tidak berhasil dipetakan dari judul manual"
+                                ? "TMDB ID tidak berhasil dipetakan dari IMDb ID/judul"
                                 : lastHttpFailure);
                         waiting = false;
                         notifyCheckpoint(provider.name);
@@ -275,13 +274,11 @@ final class NuvioRuntime {
         final boolean[] returned = {false};
         final int runId = ++runSerial;
         activeRunId = runId;
-        // KissKH resolves its catalog item through the TMDB API and needs a numeric ID.
-        // Keep IMDb-first IDs for other providers, but pass TMDB to KissKH when available.
+        // Prefer numeric TMDB for every Nuvio getStreams() call; preserve IMDb separately.
         String providerContentId = tmdbId == null ? "" : tmdbId;
-        if ("kisskh".equalsIgnoreCase(provider.id)) {
-            if (secondaryTmdbId.matches("\\d+")) providerContentId = secondaryTmdbId;
-            else if (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+")) providerContentId = resolvedTmdbId;
-        }
+        if (secondaryTmdbId.matches("\\d+")) providerContentId = secondaryTmdbId;
+        else if (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+")) providerContentId = resolvedTmdbId;
+        else if (providerContentId.startsWith("tt")) providerContentId = "";
         String wrapper = "(function(){try{" +
             "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.console={log:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(secondaryTmdbId.matches("\\d+") ? secondaryTmdbId : (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+") ? resolvedTmdbId : (tmdbId.matches("\\d+") ? tmdbId : ""))) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
