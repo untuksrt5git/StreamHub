@@ -1547,6 +1547,7 @@ public class PlayerActivity extends Activity {
                 }
                 // Keep the failure code visible and selectable. A short Toast was disappearing or
                 // getting clipped before users could read the Media3 error on streaming pages.
+                String[] failedRequestUrl = { getIntent().getStringExtra("url") };
                 String code = e.getErrorCodeName();
                 StringBuilder detail = new StringBuilder(code == null ? "PLAYBACK_ERROR" : code);
                 Throwable root = e;
@@ -1558,19 +1559,46 @@ public class PlayerActivity extends Activity {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
                             (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
                         detail.append("\\n\\nHTTP status: ").append(http.responseCode);
-                        if (http.dataSpec != null && http.dataSpec.uri != null)
+                        if (http.dataSpec != null && http.dataSpec.uri != null) {
+                            failedRequestUrl[0] = http.dataSpec.uri.toString();
                             detail.append("\\nHost: ").append(http.dataSpec.uri.getHost());
+                        }
                         break;
                     }
                 }
+                LinearLayout errorBox = new LinearLayout(PlayerActivity.this);
+                errorBox.setOrientation(LinearLayout.VERTICAL);
+                errorBox.setPadding(32, 20, 32, 8);
                 TextView errorText = new TextView(PlayerActivity.this);
                 errorText.setText(detail.toString());
                 errorText.setTextIsSelectable(true);
                 errorText.setTextSize(16);
-                errorText.setPadding(32, 24, 32, 24);
+                errorBox.addView(errorText, new LinearLayout.LayoutParams(-1, -2));
+                if (getIntent().getBooleanExtra("nuvio_stream", false)) {
+                    TextView copyUrl = new TextView(PlayerActivity.this);
+                    copyUrl.setText("⧉  SALIN URL SUMBER NUVIO");
+                    copyUrl.setTextColor(0xFFFFFFFF);
+                    copyUrl.setTextSize(14);
+                    copyUrl.setGravity(Gravity.CENTER);
+                    copyUrl.setPadding(18, 18, 18, 18);
+                    copyUrl.setBackground(Home.rounded(0xFF18553B, 18));
+                    LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(-1, -2);
+                    copyLp.topMargin = 18;
+                    errorBox.addView(copyUrl, copyLp);
+                    copyUrl.setOnClickListener(v -> {
+                        String copy = failedRequestUrl[0];
+                        if (copy == null || copy.trim().isEmpty()) copy = getIntent().getStringExtra("url");
+                        android.content.ClipboardManager clipboard =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (clipboard != null && copy != null) {
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Nuvio source URL", copy));
+                            Toast.makeText(PlayerActivity.this, "URL sumber Nuvio disalin", Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
                 new AlertDialog.Builder(PlayerActivity.this)
                     .setTitle("StreamHub tidak bisa memutar")
-                    .setView(errorText)
+                    .setView(errorBox)
                     .setPositiveButton("Tutup", (dialog, which) -> {
                         setResult(RESULT_CANCELED);
                         finish();
