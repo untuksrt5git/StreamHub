@@ -240,7 +240,9 @@ final class NuvioRuntime {
                 || id.equals("moviesmod") || id.equals("dahmermovies")
                 || id.equals("netmirror") || id.equals("streamflix")
                 || id.equals("4khdhub") || id.equals("uhdmovies")
-                || id.equals("animepahe") || id.equals("flystream")) return true;
+                || id.equals("animepahe") || id.equals("flystream") || id.equals("movy")
+                || id.equals("7movies") || id.equals("vidlink") || id.equals("vidnest")
+                || id.equals("vixsrc")) return true;
         if (code == null) return false;
         String lower = code.toLowerCase(java.util.Locale.ROOT);
         boolean tmdbApi = lower.contains("api.themoviedb.org/3/")
