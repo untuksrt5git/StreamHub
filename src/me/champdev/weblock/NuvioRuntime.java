@@ -72,6 +72,7 @@ final class NuvioRuntime {
     private final ViewGroup parent;
     private final String tmdbId, secondaryTmdbId, mediaType, title, year;
     private final int season, episode, requestedOffset;
+    private volatile String resolvedTmdbIdCache;
     private int nextOffset, totalProviders;
 
     private NuvioRuntime(Activity a, ViewGroup p, String id, String secondaryId, String type, String title, String year,
@@ -235,6 +236,9 @@ final class NuvioRuntime {
      */
     private boolean requiresNumericTmdbId(NuvioRepos.Provider provider, String code) {
         if (provider == null) return false;
+        String declared = provider.idType == null ? "" : provider.idType;
+        if (declared.equals("tmdb") || declared.equals("tmdb_id") || declared.equals("tmdbid")) return true;
+        if (declared.equals("imdb") || declared.equals("imdb_id") || declared.equals("imdbid") || declared.equals("title") || declared.equals("slug")) return false;
         String id = provider.id == null ? "" : provider.id.toLowerCase(java.util.Locale.ROOT);
         if (id.equals("kisskh") || id.equals("hydrahd") || id.equals("laroza")
                 || id.equals("moviesmod") || id.equals("dahmermovies")
@@ -255,7 +259,9 @@ final class NuvioRuntime {
     }
 
     private String resolveProviderTmdbId() {
-        if (title == null || title.trim().isEmpty()) return "";
+        String cached = resolvedTmdbIdCache;
+        if (cached != null) return "0".equals(cached) ? "" : cached;
+        if (title == null || title.trim().isEmpty()) { resolvedTmdbIdCache = "0"; return ""; }
         try {
             String type = ("tv".equalsIgnoreCase(mediaType) || "series".equalsIgnoreCase(mediaType)) ? "tv" : "movie";
             String query = java.net.URLEncoder.encode(title.trim(), "UTF-8");
@@ -285,11 +291,13 @@ final class NuvioRuntime {
                 if (year != null && year.matches("\\d{4}") && !foundYear.isEmpty()
                         && !year.equals(foundYear)) continue;
                 int id = item.optInt("id", 0);
-                if (id > 0) return String.valueOf(id);
+                if (id > 0) { resolvedTmdbIdCache = String.valueOf(id); return resolvedTmdbIdCache; }
             }
             lastHttpFailure = "TMDB title lookup: exact title/year match not found";
+            resolvedTmdbIdCache = "0";
         } catch (Exception e) {
             lastHttpFailure = "TMDB title lookup: " + e.getClass().getSimpleName();
+            resolvedTmdbIdCache = "0";
         }
         return "";
     }
