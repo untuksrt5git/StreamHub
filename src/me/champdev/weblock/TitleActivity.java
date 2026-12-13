@@ -62,6 +62,9 @@ public class TitleActivity extends Home {
     }
 
     @Override void build() {
+        // Home.onResume() rebuilds the whole screen. Keep the active Nuvio WebView host attached
+        // while a scraper batch is running; detaching it here interrupts the JS runtime on app switch.
+        if (nuvioBusy && nuvioResults != null) return;
         col.removeAllViews();
         firstCard = null;
         nextPage = null;
