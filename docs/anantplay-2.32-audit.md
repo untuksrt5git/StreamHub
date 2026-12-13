@@ -30,7 +30,7 @@ Upstream 2.32.0 says it tries candidate addresses concurrently and bounds page w
 StreamHub `Sniffer.java` contains safeguards for promo/preroll path patterns, stale requests across episode switches, host/folder relation, MP4 size probing (>100 MB), and preserving request headers. These are fork-specific protections against ads/old streams being handed to the native player. They should be retained; upstream code should not be copied wholesale over this component.
 
 ### 6. Low-memory / adblock optimization
-Upstream reports smaller artwork usage for low-memory devices and lower adblock-list memory usage. StreamHub catalog/adblock architecture needs a dedicated comparison before any implementation; no change applied.
+Upstream reports smaller artwork usage for low-memory devices and lower adblock-list memory usage. StreamHub's home poster cache previously capped at up to 64 MB on every device. This branch adds upstream-style device detection (low-RAM flag, <1.5 GB total RAM, or <128 MB app heap) and lowers that cache to at most 8 MB on low-memory devices. Memory-pressure eviction also begins at the less severe running-low level for those devices. The existing StreamHub layout/catalog is otherwise left intact.
 
 ## Change log
 
@@ -39,10 +39,11 @@ Upstream reports smaller artwork usage for low-memory devices and lower adblock-
 - [x] Deep compare quality/audio/subtitle scan paths; add `stopHeadRe` boundary for playback-speed headings. Device/site-specific parser validation remains.
 - [x] Port upstream bounded parallel WARP endpoint startup, retaining StreamHub custom DNS parsing/fallback.
 - [ ] Evaluate remote scripts with trust/integrity/offline safeguards; no arbitrary catalog-provided code.
-- [x] Port upstream sorted 64-bit domain hashes for adblock lookup (large memory reduction versus String HashSet); documented tiny hash-collision tradeoff. UI resource lifecycle remains to audit.
+- [x] Port upstream sorted 64-bit domain hashes for adblock lookup (large memory reduction versus String HashSet); preserve bundled fallback and document tiny hash-collision tradeoff.
+- [x] Add low-memory detection and reduce decoded Home poster cache cap to 8 MB max on low-memory devices; evict earlier on memory pressure.
 - [ ] Run static/source checks and GitHub Actions build; report outcome.
 - [ ] Device validation: Cloudflare challenges, source/audio/subtitle list, ad-vs-main stream handoff, WARP route, phone/TV layouts.
 
 ## Current validation status
 
-The passive-scan guard, quality-heading boundary, hashed AdBlock storage with bundled fallback, and bounded-parallel WARP startup are committed to the experiment branch. GitHub Actions build is running; no Android device test has yet been observed. Do not treat this branch as stable or merge-ready until CI and device checks pass.
+The passive-scan guard, quality-heading boundary, hashed AdBlock storage with bundled fallback, bounded-parallel WARP startup with custom DNS retained, and low-memory poster-cache tuning are committed to the experiment branch. GitHub Actions build is running; no Android device test has yet been observed. Do not treat this branch as stable or merge-ready until CI and device checks pass.
