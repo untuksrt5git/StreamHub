@@ -50,6 +50,7 @@ final class NuvioRuntime {
     private static final class ScriptResult { final String code, error; ScriptResult(String c, String e) { code=c; error=e; } }
     private interface ScriptCallback { void done(ScriptResult result); }
     private volatile String lastHttpFailure = "";
+    private volatile String providerConsoleLog = "";
     private boolean done, waiting;
 
     static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
@@ -196,18 +197,82 @@ final class NuvioRuntime {
     }
 
     private void execute(NuvioRepos.Provider provider, String code) {
+        // Manual title searches may not have a catalog/TMDB ID. KissKH requires a numeric
+        // TMDB ID, so resolve it by exact title/year before invoking its own scraper.
+        if ("kisskh".equalsIgnoreCase(provider.id)
+                && !(secondaryTmdbId != null && secondaryTmdbId.matches("\\d+"))
+                && !(tmdbId != null && tmdbId.matches("\\d+"))) {
+            App.io.execute(() -> {
+                String resolved = resolveKissKhTmdbId();
+                main.post(() -> {
+                    if (done || !waiting) return;
+                    executeResolved(provider, code, resolved);
+                });
+            });
+            return;
+        }
+        executeResolved(provider, code, "");
+    }
+
+    private String resolveKissKhTmdbId() {
+        if (title == null || title.trim().isEmpty()) return "";
+        try {
+            String type = ("tv".equalsIgnoreCase(mediaType) || "series".equalsIgnoreCase(mediaType)) ? "tv" : "movie";
+            String query = java.net.URLEncoder.encode(title.trim(), "UTF-8");
+            String yearParam = year == null || !year.matches("\\d{4}") ? "" :
+                    "&" + ("tv".equals(type) ? "first_air_date_year=" : "year=") + year;
+            String address = "https://api.themoviedb.org/3/search/" + type
+                    + "?api_key=1865f43a0549ca50d341dd9ab8b29f49&query=" + query + yearParam;
+            JSONObject response = new JSONObject(fetchJson(address, "GET", "{}", "", "follow"));
+            if (!response.optBoolean("ok")) {
+                lastHttpFailure = "TMDB title lookup HTTP " + response.optInt("status");
+                return "";
+            }
+            JSONObject payload = new JSONObject(response.optString("body", "{}"));
+            JSONArray results = payload.optJSONArray("results");
+            if (results == null) return "";
+            String wanted = normalizeTitle(title);
+            for (int i=0;i<results.length();i++) {
+                JSONObject item = results.optJSONObject(i);
+                if (item == null) continue;
+                String candidate = item.optString("name",
+                        item.optString("title", item.optString("original_name",
+                                item.optString("original_title", ""))));
+                if (!wanted.equals(normalizeTitle(candidate))) continue;
+                String date = item.optString("first_air_date",
+                        item.optString("release_date", ""));
+                String foundYear = date.length() >= 4 ? date.substring(0,4) : "";
+                if (year != null && year.matches("\\d{4}") && !foundYear.isEmpty()
+                        && !year.equals(foundYear)) continue;
+                int id = item.optInt("id", 0);
+                if (id > 0) return String.valueOf(id);
+            }
+        } catch (Exception e) {
+            lastHttpFailure = "TMDB title lookup: " + e.getClass().getSimpleName();
+        }
+        return "";
+    }
+
+    private String normalizeTitle(String value) {
+        return value == null ? "" : value.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[^\\p{L}\\p{N}]", "");
+    }
+
+    private void executeResolved(NuvioRepos.Provider provider, String code, String resolvedTmdbId) {
         final boolean[] returned = {false};
         final int runId = ++runSerial;
         activeRunId = runId;
         lastHttpFailure = "";
+        providerConsoleLog = "";
         // KissKH resolves its catalog item through the TMDB API and needs a numeric ID.
         // Keep IMDb-first IDs for other providers, but pass TMDB to KissKH when available.
         String providerContentId = tmdbId == null ? "" : tmdbId;
-        if ("kisskh".equalsIgnoreCase(provider.id) && secondaryTmdbId.matches("\\d+")) {
-            providerContentId = secondaryTmdbId;
+        if ("kisskh".equalsIgnoreCase(provider.id)) {
+            if (secondaryTmdbId.matches("\\d+")) providerContentId = secondaryTmdbId;
+            else if (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+")) providerContentId = resolvedTmdbId;
         }
         String wrapper = "(function(){try{" +
-            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(!secondaryTmdbId.isEmpty() ? secondaryTmdbId : (tmdbId.startsWith("tt") ? "" : tmdbId)) + ";" +
+            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.console={log:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(tmdbId.startsWith("tt") ? tmdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(!secondaryTmdbId.isEmpty() ? secondaryTmdbId : (tmdbId.startsWith("tt") ? "" : tmdbId)) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
             "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;if(n==='axios')return window.__streamhubAxios;if(n==='node-fetch')return window.fetch;" +
             "if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}','','follow'));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}" +
@@ -240,7 +305,7 @@ final class NuvioRuntime {
                             ? 18000L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
             if (activeRunId == runId && !returned[0] && !done) {
-                returned[0]=true; failed++; addFailure(provider.name, "timeout" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure)); waiting=false; notifyCheckpoint(provider.name); runNext();
+                returned[0]=true; failed++; addFailure(provider.name, "timeout" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure) + diagnosticLogSuffix()); waiting=false; notifyCheckpoint(provider.name); runNext();
             }
         }, providerBudget + 500L);
     }
@@ -248,7 +313,21 @@ final class NuvioRuntime {
     private NuvioRepos.Provider activeProvider;
     private boolean[] activeReturned;
 
+    private String diagnosticLogSuffix() {
+        if (providerConsoleLog == null || providerConsoleLog.isEmpty()) return "";
+        return "; log scraper: " + providerConsoleLog;
+    }
+
     private final class Bridge {
+        @JavascriptInterface public void log(String id, String message) {
+            if (id == null || activeProvider == null || !activeProvider.id.equals(id) || message == null) return;
+            String clean = message.replace('\\n', ' ').replace('\\r', ' ')
+                    .replaceAll("https?://[^\\\\s]+", "[URL]");
+            if (clean.length() > 240) clean = clean.substring(0, 240);
+            providerConsoleLog = (providerConsoleLog + " | " + clean);
+            if (providerConsoleLog.length() > 900)
+                providerConsoleLog = providerConsoleLog.substring(providerConsoleLog.length() - 900);
+        }
         @JavascriptInterface public String fetch(String url, String method, String headers, String body, String redirect) {
             try { return fetchJson(url, method, headers, body, redirect); }
             catch (Exception e) {
@@ -274,7 +353,7 @@ final class NuvioRuntime {
                         streams.add(item);
                     }
                 }catch(Exception ignored){}
-                if (streams.size() == streamCountBefore) addFailure(activeProvider.name, "0 link langsung" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure));
+                if (streams.size() == streamCountBefore) addFailure(activeProvider.name, "0 link langsung" + (lastHttpFailure.isEmpty()?"":"; HTTP terakhir: "+lastHttpFailure) + diagnosticLogSuffix());
                 waiting=false;
                 if(callback!=null) callback.onProgress(new ArrayList<>(streams), activeProvider.name, completed, providers.size());
                 notifyCheckpoint(activeProvider.name);
