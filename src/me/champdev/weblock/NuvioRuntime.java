@@ -311,6 +311,8 @@ final class NuvioRuntime {
      */
     private String adaptVidLinkFileQualities(NuvioRepos.Provider provider, String source) {
         if (provider == null || source == null || !"vidlink".equalsIgnoreCase(provider.id)) return source;
+        String earlyReturn = "if(!_0x38acbb)return console['log']('[Vidlink]\\\\x20No\\\\x20playlist\\\\x20in\\\\x20response'),[];";
+        if (source.contains(earlyReturn)) source = source.replace(earlyReturn, "");
         String start = "_0x564c88(_0x497e5e(0x1a8),_0x38acbb);try{const _0x514053=";
         String end = "}catch(_0x3658a5){console['warn'](_0x497e5e(_0x27610a._0x5d5f56)+_0x38acbb);}return _0x5de6a0";
         if (!source.contains(start) || !source.contains(end)) {
@@ -320,14 +322,19 @@ final class NuvioRuntime {
         String replacementStart = "if(_0x38acbb){_0x564c88(_0x497e5e(0x1a8),_0x38acbb);try{const _0x514053=";
         String replacementEnd =
             "}catch(_0x3658a5){console['warn'](_0x497e5e(_0x27610a._0x5d5f56)+_0x38acbb);}}else{" +
-            "const __qualities=_0x172337&&_0x172337.stream&&_0x172337.stream.qualities;" +
-            "if(__qualities&&typeof __qualities==='object'){" +
-            "Object.keys(__qualities).sort((a,b)=>(parseInt(b,10)||0)-(parseInt(a,10)||0)).forEach(function(k){" +
-            "const v=__qualities[k];if(!v||typeof v!=='object'||typeof v.url!=='string'||!(v.url.indexOf('http://')===0||v.url.indexOf('https://')===0))return;" +
-            "const q=String(k).toLowerCase()==='4k'?'2160p':(String(k).match(/\\d+/)?String(k).match(/\\d+/)[0]+'p':String(k));" +
+            "const __q=_0x172337&&_0x172337.stream&&_0x172337.stream.qualities;" +
+            "const __items=Array.isArray(__q)?__q:(__q&&typeof __q==='object'?Object.keys(__q).map(function(k){const v=__q[k];return Object.assign({quality:k},v&&typeof v==='object'?v:{url:v});}):[]);" +
+            "__items.forEach(function(v,i){" +
+            "if(!v||typeof v!=='object')return;" +
+            "const raw=String(v.url||v.src||v.file||'').trim();if(!raw)return;" +
+            "let u;try{u=new URL(raw,VIDLINK_API+'/').href;}catch(e){return;}" +
+            "if(!/^https?:\\/\\//i.test(u))return;" +
+            "const label=String(v.quality||v.label||v.name||v.resolution||('Source '+(i+1)));" +
+            "const digits=label.match(/\\d{3,4}/);const q=digits?digits[0]+'p':(label.toLowerCase()==='4k'?'2160p':label);" +
             "const h=Object.assign({},HEADERS,v.headers||{});" +
-            "_0x5de6a0.push({name:'VidLink | '+q,title:'🎬 '+_0x3b42a1.name+' ('+_0x3b42a1.year+') | '+q,url:v.url,quality:q,type:/m3u8|hls/i.test(String(v.type||''))?'m3u8':'mp4',headers:h,provider:'vidlink'});" +
-            "});}" +
+            "const kind=String(v.type||v.mimeType||v.mime||'');" +
+            "_0x5de6a0.push({name:'VidLink | '+q,title:'🎬 '+_0x3b42a1.name+' ('+_0x3b42a1.year+') | '+q,url:u,quality:q,type:/m3u8|mpegurl|hls/i.test(kind)||/\\.m3u8(?:$|[?#])/i.test(u)?'m3u8':'mp4',headers:h,provider:'vidlink'});" +
+            "});" +
             "console.log('[Vidlink] File qualities fallback: '+_0x5de6a0.length+' direct qualities');" +
             "}return _0x5de6a0";
         String patched=source.replace(start,replacementStart).replace(end,replacementEnd);
