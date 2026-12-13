@@ -303,15 +303,26 @@ final class Catalog {
                     if (metas != null && metas.length() > 0) meta = metas.optJSONObject(0);
                 }
                 if (meta == null) continue;
+                // Never trust a metadata response merely because it came from the requested URL:
+                // a mismatched meta object would pair one film's IMDb ID with another film's TMDB ID.
+                String returnedId = meta.optString("id", "");
+                int returnedTmdb = meta.optInt("moviedb_id", 0);
+                boolean matchesRequested = returnedTmdb > 0
+                        ? String.valueOf(returnedTmdb).equals(id)
+                        : returnedId.equalsIgnoreCase("tmdb:" + id);
+                if (!matchesRequested) continue;
                 Title t = parse(meta, type);
                 t.tmdb = id;
+                String imdbId = "";
                 JSONArray links = meta.optJSONArray("links");
                 for (int i = 0; links != null && i < links.length(); i++) {
                     String href = links.optJSONObject(i) == null ? "" : links.optJSONObject(i).optString("url");
                     java.util.regex.Matcher m = java.util.regex.Pattern.compile("imdb\\.com/title/(tt\\d+)").matcher(href);
-                    if (m.find()) { t.id = m.group(1); break; }
+                    if (m.find()) { imdbId = m.group(1); break; }
                 }
-                if (t.id == null || t.id.isEmpty() || t.id.equals("tmdb:" + id)) t.id = id;
+                if (!imdbId.isEmpty()) t.id = imdbId;
+                else if (returnedId.matches("tt\\d+")) t.id = returnedId;
+                else t.id = "tmdb:" + id;
                 if (!t.name.isEmpty()) return t;
             } catch (Exception ignored) { }
         }
