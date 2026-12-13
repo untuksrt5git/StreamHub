@@ -200,7 +200,7 @@ final class NuvioRepos {
     }
 
     private static String scriptPath(JSONObject raw) {
-        String[] keys={"filename","file","scriptUrl","script","src","path","entrypoint","source","url"};
+        String[] keys={"filename","file","scriptUrl","script","src","path","entrypoint","url"};
         for(String key:keys){
             String value=raw.optString(key,"").trim();
             if(!value.isEmpty()&&!value.equals("null"))return value;
