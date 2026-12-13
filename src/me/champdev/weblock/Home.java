@@ -46,7 +46,9 @@ public class Home extends Activity {
     static final int BG = 0xFF08111F, CARD = 0xFF111E31, CARD_HI = 0xFF1B2C46, NAV = 0xFF0B1728, ACCENT = 0xFF28B8FF, TEXT = 0xFFF2F7FF, MUTED = 0xFF9AAAC0;
     static final int PURPLE = 0xFF8B5CF6;
     // Decoded pictures: a sixth of the app's memory (it was a fixed 24 MB, about 17 posters, so scrolling back decoded them all again)
-    static final LruCache<String, Bitmap> images = new LruCache<String, Bitmap>((int) Math.min(Runtime.getRuntime().maxMemory() / 6, 64L << 20)) {
+    static final LruCache<String, Bitmap> images = new LruCache<String, Bitmap>((int) (App.lowRam()
+        ? Math.min(Runtime.getRuntime().maxMemory() / 12, 8L << 20)
+        : Math.min(Runtime.getRuntime().maxMemory() / 6, 64L << 20))) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getAllocationByteCount(); }
     };
     // Pictures load on their own threads (the shared pool is busy with catalogs and WARP), one download per picture however many cards ask
