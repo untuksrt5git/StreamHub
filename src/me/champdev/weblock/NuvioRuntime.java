@@ -33,7 +33,7 @@ final class NuvioRuntime {
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
     private static final int MAX_PROVIDERS_PER_BATCH = 12;
-    private static final long PLUGIN_TIMEOUT = 5000L;
+    private static final long PLUGIN_TIMEOUT = 6000L;
     private final Activity activity;
     private final Callback callback;
     private final List<NuvioRepos.Provider> providers = new ArrayList<>();
@@ -41,7 +41,7 @@ final class NuvioRuntime {
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
     private FrameLayout host;
-    private int index, completed, failed, skipped;
+    private int index, completed, failed, skipped, runSerial, activeRunId;
     private boolean done, waiting;
 
     static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
@@ -123,8 +123,10 @@ final class NuvioRuntime {
 
     private void execute(NuvioRepos.Provider provider, String code) {
         final boolean[] returned = {false};
+        final int runId = ++runSerial;
+        activeRunId = runId;
         String wrapper = "(function(){try{" +
-            "window.global=window;window.self=window;window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS={};" +
+            "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.SCRAPER_SETTINGS={};" +
             "var __module={exports:{}};var __exports=__module.exports;" +
             "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;" +
             "if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}',''));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}" +
@@ -135,20 +137,22 @@ final class NuvioRuntime {
             "if(typeof __fn!=='function')throw new Error('Scraper tidak mengekspor getStreams()');" +
             "Promise.resolve(__fn(" + JSONObject.quote(tmdbId == null ? "" : tmdbId) + "," +
             JSONObject.quote(mediaType) + "," + season + "," + episode + ")).then(function(v){StreamHubNative.complete(" +
-            JSONObject.quote(provider.id) + ",JSON.stringify(v||[]));}).catch(function(e){StreamHubNative.fail(" +
-            JSONObject.quote(provider.id) + ",String(e&&e.message||e));});" +
-            "}catch(e){StreamHubNative.fail(" + JSONObject.quote(provider.id) + ",String(e&&e.message||e));}})();";
+            JSONObject.quote(provider.id) + ",JSON.stringify(v||[])," + runId + ");}).catch(function(e){StreamHubNative.fail(" +
+            JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");});" +
+            "}catch(e){StreamHubNative.fail(" + JSONObject.quote(provider.id) + ",String(e&&e.message||e)," + runId + ");}})();";
         activeProvider = provider;
         activeReturned = returned;
         String bootstrap = bootstrapJs();
         web.evaluateJavascript(bootstrap + wrapper, null);
-        long providerBudget = NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
-                || NuvioRepos.KASSRA_PROVIDERS_MANIFEST.equals(provider.repositoryUrl)
-                    ? 9000L
-                    : NuvioRepos.COMMUNITY_SCRAPERS_MANIFEST.equals(provider.repositoryUrl)
-                        ? 14500L : PLUGIN_TIMEOUT;
+        long providerBudget = "yflix".equalsIgnoreCase(provider.id) ? 12000L
+                : "xpass".equalsIgnoreCase(provider.id) ? 9000L
+                : NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
+                    || NuvioRepos.KASSRA_PROVIDERS_MANIFEST.equals(provider.repositoryUrl)
+                        ? 9000L
+                        : NuvioRepos.COMMUNITY_SCRAPERS_MANIFEST.equals(provider.repositoryUrl)
+                            ? 14500L : PLUGIN_TIMEOUT;
         main.postDelayed(() -> {
-            if (!returned[0] && !done) {
+            if (activeRunId == runId && !returned[0] && !done) {
                 returned[0]=true; failed++; waiting=false; runNext();
             }
         }, providerBudget + 500L);
@@ -166,9 +170,9 @@ final class NuvioRuntime {
                 return out.toString();
             }
         }
-        @JavascriptInterface public void complete(String id, String json) {
+        @JavascriptInterface public void complete(String id, String json, int runId) {
             main.post(() -> {
-                if (done || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
+                if (done || runId != activeRunId || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
                 activeReturned[0]=true; completed++;
                 try {
                     JSONArray a=new JSONArray(json);
@@ -185,9 +189,9 @@ final class NuvioRuntime {
                 waiting=false; runNext();
             });
         }
-        @JavascriptInterface public void fail(String id, String message) {
+        @JavascriptInterface public void fail(String id, String message, int runId) {
             main.post(() -> {
-                if (done || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
+                if (done || runId != activeRunId || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
                 activeReturned[0]=true; failed++; waiting=false; runNext();
             });
         }
