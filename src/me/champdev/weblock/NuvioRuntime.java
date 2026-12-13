@@ -460,6 +460,14 @@ final class NuvioRuntime {
         } else {
             providerContentId = isValidImdbId(imdbId) ? imdbId : tmdbId;
         }
+        // VidLink distinguishes movies from TV by a null season argument.
+        // StreamHub's general runtime uses 0/0 for movies, which makes the upstream
+        // VidLink script incorrectly route a movie through /api/b/tv/{id}/0/0.
+        // Keep the standard 0/0 contract for every other provider.
+        String seasonArg = "vidlink".equalsIgnoreCase(provider.id) && "movie".equalsIgnoreCase(mediaType)
+                ? "null" : String.valueOf(season);
+        String episodeArg = "vidlink".equalsIgnoreCase(provider.id) && "movie".equalsIgnoreCase(mediaType)
+                ? "null" : String.valueOf(episode);
         String wrapper = "(function(){try{" +
             "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";window.SCRAPER_ID=" + JSONObject.quote(provider.id) + ";window.console={log:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + JSONObject.quote(provider.id) + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};window.SCRAPER_SETTINGS=" + (provider.settings == null ? "{}" : provider.settings.toString()) + ";window.SCRAPER_TITLE=" + JSONObject.quote(title) + ";window.SCRAPER_YEAR=" + JSONObject.quote(year) + ";window.IMDB_ID=" + JSONObject.quote(isValidImdbId(imdbId) ? imdbId : "") + ";window.TMDB_ID=" + JSONObject.quote(tmdbId.matches("\\d+") ? tmdbId : (resolvedTmdbId != null && resolvedTmdbId.matches("\\d+") ? resolvedTmdbId : "")) + ";" +
             "var __module={exports:{}};var __exports=__module.exports;" +
@@ -474,7 +482,7 @@ final class NuvioRuntime {
             // legacy providers receive title/year; Nuvio providers declaring opts/settings
             // receive the provider settings object. Shared metadata remains available globally.
             "Promise.resolve(__fn(" + JSONObject.quote(providerContentId) + "," +
-            JSONObject.quote(mediaType) + "," + season + "," + episode + "," +
+            JSONObject.quote(mediaType) + "," + seasonArg + "," + episodeArg + "," +
             (providerExpectsSettingsAsFifthArg(code)
                     ? (provider.settings == null ? "{}" : provider.settings.toString())
                     : JSONObject.quote(title)) + "," + JSONObject.quote(year) +
