@@ -20,9 +20,11 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Nuvio-compatible local scraper runner. Plugin code is isolated in a WebView JS context;
@@ -42,6 +44,11 @@ final class NuvioRuntime {
     private FrameLayout host;
     private int index, completed, failed, skipped, runSerial, activeRunId;
     private final List<String> failureDetails = new ArrayList<>();
+    private final Object scriptLock = new Object();
+    private final Map<Integer, ScriptResult> scriptCache = new HashMap<>();
+    private final java.util.Set<Integer> scriptLoading = new java.util.HashSet<>();
+    private final Map<Integer, List<Consumer<ScriptResult>>> scriptWaiters = new HashMap<>();
+    private static final class ScriptResult { final String code, error; ScriptResult(String c, String e) { code=c; error=e; } }
     private volatile String lastHttpFailure = "";
     private boolean done, waiting;
 
@@ -114,17 +121,59 @@ final class NuvioRuntime {
         if (done || waiting) return;
         if (index >= providers.size()) { finish("Pencarian selesai: " + (completed + failed) + " scraper diperiksa, " + streams.size() + " link, " + failed + " gagal." +
             (skipped > 0 ? " Masih ada " + skipped + " scraper aktif. Tekan Lanjutkan untuk mencari sumber lain." : " Semua scraper aktif sudah diperiksa.") + diagnosticSummary()); return; }
-        NuvioRepos.Provider provider = providers.get(index++);
+        final int providerIndex = index++;
+        NuvioRepos.Provider provider = providers.get(providerIndex);
         waiting = true;
+        requestScript(providerIndex, result -> {
+            if (done || activity.isFinishing()) return;
+            if (result.error != null || result.code == null) {
+                failed++;
+                addFailure(provider.name, result.error == null ? "script kosong" : result.error);
+                waiting=false;
+                notifyCheckpoint(provider.name);
+                runNext();
+                return;
+            }
+            execute(provider, result.code);
+        });
+        // Fetch the next three provider scripts while this provider's JavaScript is running.
+        prefetchUpcoming();
+    }
+
+    private void prefetchUpcoming() {
+        int end = Math.min(providers.size(), index + 3);
+        for (int i = index; i < end; i++) requestScript(i, result -> { /* retained in the small cache */ });
+    }
+
+    private void requestScript(int providerIndex, Consumer<ScriptResult> callback) {
+        ScriptResult ready = null;
+        boolean startDownload = false;
+        synchronized (scriptLock) {
+            ready = scriptCache.remove(providerIndex);
+            if (ready == null) {
+                scriptWaiters.computeIfAbsent(providerIndex, k -> new ArrayList<>()).add(callback);
+                startDownload = scriptLoading.add(providerIndex);
+            }
+        }
+        if (ready != null) {
+            callback.accept(ready);
+            return;
+        }
+        if (!startDownload) return;
+        NuvioRepos.Provider provider = providers.get(providerIndex);
         App.io.execute(() -> {
             String code = null, error = null;
             try { code = NuvioRepos.downloadScript(provider.scriptUrl, MAX_SCRIPT); }
             catch (Exception e) { error = e.getMessage(); }
-            final String source = code, problem = error;
+            ScriptResult result = new ScriptResult(code, error);
+            List<Consumer<ScriptResult>> callbacks;
+            synchronized (scriptLock) {
+                scriptCache.put(providerIndex, result);
+                scriptLoading.remove(providerIndex);
+                callbacks = scriptWaiters.remove(providerIndex);
+            }
             main.post(() -> {
-                if (done || activity.isFinishing()) return;
-                if (problem != null || source == null) { failed++; addFailure(provider.name, problem == null ? "script kosong" : problem); waiting=false; notifyCheckpoint(provider.name); runNext(); return; }
-                execute(provider, source);
+                if (callbacks != null) for (Consumer<ScriptResult> waiter : callbacks) waiter.accept(result);
             });
         });
     }
