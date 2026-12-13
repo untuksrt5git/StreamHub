@@ -45,7 +45,7 @@ final class AdBlock {
 
     static void load() {
         File f = new File(App.app.getFilesDir(), "blocklist.txt");
-        if (f.exists()) try (InputStream in = new java.io.FileInputStream(f)) {   // use the bundled list if no refreshed copy exists
+        try (InputStream in = f.exists() ? new java.io.FileInputStream(f) : App.app.getAssets().open("blocklist.txt")) {
             Hashes h = new Hashes();
             read(in, h, null);
             hosts = h.sorted();
