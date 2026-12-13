@@ -88,13 +88,15 @@ final class NuvioRuntime {
             for (String t : p.types) if (t.equalsIgnoreCase(type) || (type.equals("tv") && t.equalsIgnoreCase("series"))) supports=true;
             if (supports) eligible.add(p);
         }
-        // Run the verified no-user-key candidates first so they are not buried behind large bundles.
-        List<NuvioRepos.Provider> keylessFirst = new ArrayList<>(), remaining = new ArrayList<>();
+        // Put high-priority sources in the first batch. KissKH is especially useful for
+        // Asian dramas and must not be hidden behind multiple "continue" batches.
+        List<NuvioRepos.Provider> priorityFirst = new ArrayList<>(), remaining = new ArrayList<>();
         for (NuvioRepos.Provider p : eligible) {
-            if ("xpass".equalsIgnoreCase(p.id) || "yflix".equalsIgnoreCase(p.id)) keylessFirst.add(p);
+            if ("xpass".equalsIgnoreCase(p.id) || "yflix".equalsIgnoreCase(p.id)
+                    || "kisskh".equalsIgnoreCase(p.id)) priorityFirst.add(p);
             else remaining.add(p);
         }
-        eligible.clear(); eligible.addAll(keylessFirst); eligible.addAll(remaining);
+        eligible.clear(); eligible.addAll(priorityFirst); eligible.addAll(remaining);
         totalProviders = eligible.size();
         int from = Math.min(requestedOffset, totalProviders);
         int to = Math.min(totalProviders, from + 12); // bounded batches keep first useful results responsive
