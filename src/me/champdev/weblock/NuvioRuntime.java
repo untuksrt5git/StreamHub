@@ -68,6 +68,13 @@ final class NuvioRuntime {
             for (String t : p.types) if (t.equalsIgnoreCase(type) || (type.equals("tv") && t.equalsIgnoreCase("series"))) supports=true;
             if (supports) eligible.add(p);
         }
+        // Run the verified no-user-key candidates first so they are not buried behind large bundles.
+        List<NuvioRepos.Provider> keylessFirst = new ArrayList<>(), remaining = new ArrayList<>();
+        for (NuvioRepos.Provider p : eligible) {
+            if ("xpass".equalsIgnoreCase(p.id) || "yflix".equalsIgnoreCase(p.id)) keylessFirst.add(p);
+            else remaining.add(p);
+        }
+        eligible.clear(); eligible.addAll(keylessFirst); eligible.addAll(remaining);
         totalProviders = eligible.size();
         int from = Math.min(requestedOffset, totalProviders);
         int to = Math.min(totalProviders, from + MAX_PROVIDERS_PER_BATCH);
@@ -144,8 +151,8 @@ final class NuvioRuntime {
         activeReturned = returned;
         String bootstrap = bootstrapJs();
         web.evaluateJavascript(bootstrap + wrapper, null);
-        long providerBudget = "yflix".equalsIgnoreCase(provider.id) ? 12000L
-                : "xpass".equalsIgnoreCase(provider.id) ? 9000L
+        long providerBudget = "yflix".equalsIgnoreCase(provider.id) ? 15000L
+                : "xpass".equalsIgnoreCase(provider.id) ? 12000L
                 : NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
                     || NuvioRepos.KASSRA_PROVIDERS_MANIFEST.equals(provider.repositoryUrl)
                         ? 9000L
