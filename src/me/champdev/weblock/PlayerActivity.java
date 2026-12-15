@@ -134,7 +134,8 @@ public class PlayerActivity extends Activity {
     private float shownFps;
 
     long startedAt;   // where this video was resumed (0: from the start)
-    boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped, jellyfinResumePending;
+    volatile boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped;
+    boolean jellyfinResumePending;
     long jellyfinResumeTargetMs;
     int jellyfinAudioStreamIndex = -1, jellyfinSubtitleStreamIndex = -1;
     org.json.JSONArray jellyfinStreams = new org.json.JSONArray();
@@ -3251,7 +3252,8 @@ public class PlayerActivity extends Activity {
             if (jellyfinStarted || jellyfinStartPending) return;
             jellyfinStartPending = true;
         }
-        if (event.equals("Progress") && !jellyfinStarted) return;
+        // If Playing is still in flight, queue Progress behind it rather than dropping the final position.
+        if (event.equals("Progress") && !jellyfinStarted && !jellyfinStartPending) return;
         if (event.equals("Stopped")) jellyfinStopped = true;
         final String endpoint = event.equals("Playing") ? "/Sessions/Playing"
             : event.equals("Stopped") ? "/Sessions/Playing/Stopped" : "/Sessions/Playing/Progress";
@@ -3264,6 +3266,9 @@ public class PlayerActivity extends Activity {
         jellyfinReportQueue.execute(() -> {
             HttpURLConnection connection = null;
             try {
+                // The single-thread queue guarantees Playing completes before queued Progress/Stopped.
+                // Do not send session events if the initial Playing request failed.
+                if (!event.equals("Playing") && !jellyfinStarted) return;
                 JSONObject body = new JSONObject().put("ItemId", itemId)
                     .put("PositionTicks", positionTicks).put("PlayMethod", "DirectPlay")
                     .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
@@ -3289,7 +3294,8 @@ public class PlayerActivity extends Activity {
                 }
                 int response = connection.getResponseCode();
                 if (response >= 200 && response < 300 && event.equals("Playing")) {
-                    runOnUiThread(() -> { jellyfinStarted = true; jellyfinStartPending = false; });
+                    jellyfinStarted = true;
+                    jellyfinStartPending = false;
                 }
                 if (response < 200 || response >= 300) {
                     String detail = "";
@@ -3301,10 +3307,10 @@ public class PlayerActivity extends Activity {
                         detail = new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8); errorStream.close();
                     }
                     Log.w(TAG, "Jellyfin " + event + " HTTP " + response + " " + detail);
-                    if (event.equals("Playing")) runOnUiThread(() -> jellyfinStartPending = false);
+                    if (event.equals("Playing")) jellyfinStartPending = false;
                 }
             } catch (Exception error) {
-                if (event.equals("Playing")) runOnUiThread(() -> jellyfinStartPending = false);
+                if (event.equals("Playing")) jellyfinStartPending = false;
                 Log.w(TAG, "Jellyfin " + event + " report failed: " + error.getMessage());
             } finally {
                 if (connection != null) connection.disconnect();
