@@ -135,6 +135,7 @@ public class PlayerActivity extends Activity {
 
     long startedAt;   // where this video was resumed (0: from the start)
     boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped, jellyfinResumePending;\n    long jellyfinResumeTargetMs;\n    long lastJellyfinReportAt;
+    final java.util.concurrent.ExecutorService jellyfinReportQueue = java.util.concurrent.Executors.newSingleThreadExecutor();
     int saveTicks;
     final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -3159,8 +3160,8 @@ public class PlayerActivity extends Activity {
         final String mediaSourceId = in.getStringExtra("jellyfinMediaSourceId");
         final String playSessionId = in.getStringExtra("jellyfinPlaySessionId");
         final String userId = in.getStringExtra("jellyfinUserId");
-        final boolean paused = player == null || !player.isPlaying();
-        App.io.execute(() -> {
+        final boolean paused = player == null || !player.getPlayWhenReady();
+        jellyfinReportQueue.execute(() -> {
             HttpURLConnection connection = null;
             try {
                 JSONObject body = new JSONObject().put("ItemId", itemId)
@@ -3205,6 +3206,7 @@ public class PlayerActivity extends Activity {
                 Log.w(TAG, "Jellyfin " + event + " report failed: " + error.getMessage());
             } finally {
                 if (connection != null) connection.disconnect();
+                if (event.equals("Stopped")) jellyfinReportQueue.shutdown();
             }
         });
     }
