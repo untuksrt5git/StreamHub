@@ -65,7 +65,8 @@ public final class JellyfinActivity extends Activity {
     }
     TextView text(String s, int size) {
         TextView v = new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(Home.TEXT);
-        v.setPadding(dp(14), dp(12), dp(14), dp(12)); return v;
+        int vertical = compactPhoneLayout() ? 6 : 12;
+        v.setPadding(dp(14), dp(vertical), dp(14), dp(vertical)); return v;
     }
     void build() {
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Home.BG);
