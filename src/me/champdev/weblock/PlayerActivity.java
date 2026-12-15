@@ -138,6 +138,7 @@ public class PlayerActivity extends Activity {
     long jellyfinResumeTargetMs;
     int jellyfinAudioStreamIndex = -1, jellyfinSubtitleStreamIndex = -1;
     org.json.JSONArray jellyfinStreams = new org.json.JSONArray();
+    boolean jellyfinDefaultsApplied;
     final java.util.concurrent.ExecutorService jellyfinReportQueue = java.util.concurrent.Executors.newSingleThreadExecutor();
     int saveTicks;
     final Runnable tick = new Runnable() {
@@ -1455,7 +1456,7 @@ public class PlayerActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
-                if (s == Player.STATE_READY && getIntent().hasExtra("jellyfinItemId")) syncJellyfinTrackIndexes();
+                if (s == Player.STATE_READY && getIntent().hasExtra("jellyfinItemId")) { applyJellyfinDefaultTracks(); syncJellyfinTrackIndexes(); }
                 if (s == Player.STATE_READY && jellyfinResumePending && player != null) {
                     player.seekTo(jellyfinResumeTargetMs);
                     jellyfinResumePending = false;
@@ -2164,6 +2165,39 @@ public class PlayerActivity extends Activity {
             player.setTrackSelectionParameters(b.build());
             say(labels.get(i));
         });
+    }
+
+    void applyJellyfinDefaultTracks() {
+        if (jellyfinDefaultsApplied || player == null || jellyfinStreams == null) return;
+        jellyfinDefaultsApplied = true;
+        Tracks tracks = player.getCurrentTracks();
+        for (int streamType = 0; streamType < 2; streamType++) {
+            int mediaType = streamType == 0 ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_TEXT;
+            String wanted = streamType == 0 ? "Audio" : "Subtitle";
+            for (int si = 0; si < jellyfinStreams.length(); si++) {
+                org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
+                if (stream == null || !wanted.equalsIgnoreCase(stream.optString("Type")) || !stream.optBoolean("IsDefault", false)) continue;
+                int jellyfinIndex = stream.optInt("Index", -1);
+                TrackSelectionOverride match = null;
+                for (Tracks.Group group : tracks.getGroups()) {
+                    if (group.getType() != mediaType) continue;
+                    for (int ti = 0; ti < group.length; ti++) {
+                        if (!group.isTrackSupported(ti)) continue;
+                        if (jellyfinIndexForFormat(mediaType, group.getTrackFormat(ti)) == jellyfinIndex) {
+                            match = new TrackSelectionOverride(group.getMediaTrackGroup(), ti);
+                            break;
+                        }
+                    }
+                    if (match != null) break;
+                }
+                if (match != null) {
+                    androidx.media3.common.TrackSelectionParameters.Builder params = player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(mediaType).setTrackTypeDisabled(mediaType, false).addOverride(match);
+                    player.setTrackSelectionParameters(params.build());
+                }
+                break;
+            }
+        }
     }
 
     void syncJellyfinTrackIndexes() {
