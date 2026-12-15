@@ -56,24 +56,26 @@ public final class JellyfinActivity extends Activity {
     }
 
     int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    boolean landscapePhone() { return !App.tv && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE; }
     TextView text(String s, int size) {
         TextView v = new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(Home.TEXT);
         v.setPadding(dp(14), dp(12), dp(14), dp(12)); return v;
     }
     void build() {
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Home.BG);
-        root.addView(text("Jellyfin", 22));
+        TextView heading = text("Jellyfin", landscapePhone() ? 18 : 22);
+        root.addView(heading);
         LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL);
-        TextView connect = text("Server / Login", 14); connect.setBackground(Home.rounded(Home.CARD, dp(12)));
+        TextView connect = text("Server / Login", landscapePhone() ? 12 : 14); connect.setBackground(Home.rounded(Home.CARD, dp(12)));
         connect.setOnClickListener(v -> connectionDialog()); bar.addView(connect, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView refresh = text("Refresh", 14); refresh.setBackground(Home.rounded(Home.CARD, dp(12)));
+        TextView refresh = text("Refresh", landscapePhone() ? 12 : 14); refresh.setBackground(Home.rounded(Home.CARD, dp(12)));
         refresh.setOnClickListener(v -> loadLibrary()); bar.addView(refresh, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(bar);
         LinearLayout types = new LinearLayout(this); types.setOrientation(LinearLayout.HORIZONTAL);
-        TextView movies = text("MOVIES", 14); movies.setBackground(Home.rounded(Home.CARD_HI, dp(12)));
+        TextView movies = text("MOVIES", landscapePhone() ? 12 : 14); movies.setBackground(Home.rounded(Home.CARD_HI, dp(12)));
         movies.setOnClickListener(v -> { libraryType = "Movie"; loadLibrary(); });
         types.addView(movies, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView series = text("SERIES", 14); series.setBackground(Home.rounded(Home.CARD, dp(12)));
+        TextView series = text("SERIES", landscapePhone() ? 12 : 14); series.setBackground(Home.rounded(Home.CARD, dp(12)));
         series.setOnClickListener(v -> { libraryType = "Series"; loadLibrary(); });
         types.addView(series, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(types);
@@ -81,7 +83,7 @@ public final class JellyfinActivity extends Activity {
         searchBox = field("Search " + (libraryType.equals("Movie") ? "movies" : "series") + "…", searchTerm, false);
         searchBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchBox.setOnEditorActionListener((v, action, event) -> { searchTerm = searchBox.getText().toString().trim(); loadLibrary(); return true; });
-        filters.addView(searchBox, new LinearLayout.LayoutParams(0, dp(52), 2));
+        filters.addView(searchBox, new LinearLayout.LayoutParams(0, dp(landscapePhone() ? 44 : 52), 2));
         sortSpinner = new Spinner(this);
         String[] sortLabels = {"A–Z", "Newest", "Release year"};
         sortSpinner.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, sortLabels));
@@ -93,7 +95,7 @@ public final class JellyfinActivity extends Activity {
                 spinnerReady = true;
             }
         });
-        filters.addView(sortSpinner, new LinearLayout.LayoutParams(0, dp(52), 1));
+        filters.addView(sortSpinner, new LinearLayout.LayoutParams(0, dp(landscapePhone() ? 44 : 52), 1));
         root.addView(filters);
         status = text("Enter your Jellyfin server address to connect.", 13); status.setTextColor(Home.MUTED); root.addView(status);
         ScrollView sc = new ScrollView(this); list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
@@ -192,7 +194,7 @@ public final class JellyfinActivity extends Activity {
                     pageLoading = false; totalItems = total;
                     status.setText("Showing " + Math.min(startIndex + (items == null ? 0 : items.length()), totalItems) + " / " + totalItems + " " + (libraryType.equals("Movie") ? "movies" : "series") + " · " + server);
                     if (items == null || items.length() == 0) { if (startIndex == 0) addRow(searchTerm.isEmpty() ? "No items found. Check library permissions." : "No results for “" + searchTerm + "”.", null); return; }
-                    posterColumns = App.tv ? 5 : 3;
+                    posterColumns = App.tv ? 5 : landscapePhone() ? 4 : 3;
                     for (int i = 0; i < items.length(); i++) { JSONObject item = items.optJSONObject(i); if (item == null) continue;
                         String id = item.optString("Id"), name = item.optString("Name"), type = item.optString("Type"), year = item.optString("ProductionYear");
                         addPoster(id, name, year, () -> openItemDetail(id, name)); }
@@ -329,13 +331,21 @@ public final class JellyfinActivity extends Activity {
         status.setText("Preparing playback…");
         App.io.execute(() -> {
             try {
-                JSONObject r = request("POST", "/Items/" + itemId + "/PlaybackInfo", new JSONObject().put("UserId", userId).put("StartTimeTicks", 0), "");
+                JSONObject item = request("GET", "/Users/" + userId + "/Items/" + itemId, null, "Fields=RunTimeTicks%2CUserData");
+                JSONObject userData = item.optJSONObject("UserData");
+                long resumeTicks = userData == null ? 0 : userData.optLong("PlaybackPositionTicks", 0);
+                long runtimeTicks = item.optLong("RunTimeTicks", 0);
+                if (userData != null && userData.optBoolean("Played", false)) resumeTicks = 0;
+                if (runtimeTicks > 0 && resumeTicks >= runtimeTicks - 300000000L) resumeTicks = 0;
+                JSONObject r = request("POST", "/Items/" + itemId + "/PlaybackInfo",
+                    new JSONObject().put("UserId", userId).put("StartTimeTicks", resumeTicks), "");
                 JSONArray sources = r.optJSONArray("MediaSources");
                 if (sources == null || sources.length() == 0) throw new Exception("Jellyfin returned no media source");
                 JSONObject source = sources.optJSONObject(0);
                 String url = source == null ? "" : source.optString("DirectPlayUrl");
+                String sourceId = source == null ? "" : source.optString("Id");
+                String playSessionId = r.optString("PlaySessionId");
                 if (url.isEmpty() && source != null) {
-                    String sourceId = source.optString("Id");
                     url = server + "/Videos/" + itemId + "/stream?static=true&MediaSourceId=" + android.net.Uri.encode(sourceId);
                 } else if (!url.startsWith("http")) url = server + (url.startsWith("/") ? "" : "/") + url;
                 if (url.isEmpty()) throw new Exception("No playable URL");
@@ -343,7 +353,18 @@ public final class JellyfinActivity extends Activity {
                 headers.put("Authorization", "MediaBrowser Token=" + token);
                 headers.put("X-Emby-Token", token);
                 final String streamUrl = url;
-                runOnUiThread(() -> startActivity(PlayerActivity.open(this, streamUrl, "", headers, new ArrayList<>(), title)));
+                final long startMs = resumeTicks / 10000L;
+                runOnUiThread(() -> {
+                    Intent intent = PlayerActivity.open(this, streamUrl, "", headers, new ArrayList<>(), title);
+                    intent.putExtra("jellyfinServer", server);
+                    intent.putExtra("jellyfinToken", token);
+                    intent.putExtra("jellyfinUserId", userId);
+                    intent.putExtra("jellyfinItemId", itemId);
+                    intent.putExtra("jellyfinMediaSourceId", sourceId);
+                    intent.putExtra("jellyfinPlaySessionId", playSessionId);
+                    intent.putExtra("jellyfinResumeMs", startMs);
+                    startActivity(intent);
+                });
             } catch (Exception e) { runOnUiThread(() -> status.setText("Playback error: " + e.getMessage())); }
         });
     }
