@@ -134,6 +134,7 @@ public class PlayerActivity extends Activity {
     private float shownFps;
 
     long startedAt;   // where this video was resumed (0: from the start)
+    boolean jellyfinStarted, jellyfinStopped;
     int saveTicks;
     final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -1680,7 +1681,8 @@ public class PlayerActivity extends Activity {
         // Where to start: a server switch from the Servers button, else where this title was last left on any site or server
         // (Continue watching), else where this very stream was left
         Long at = null;
-        if (!getIntent().hasExtra("mime")) {
+        if (getIntent().hasExtra("jellyfinResumeMs")) at = Math.max(0, getIntent().getLongExtra("jellyfinResumeMs", 0));
+        if (at == null && !getIntent().hasExtra("mime")) {
             long saved = History.position(getIntent().getStringExtra("site"), getIntent().getStringExtra("pageTitle"), getIntent().getStringExtra("pageUrl"));
             if (saved > 0) at = saved;
         }
@@ -1693,6 +1695,7 @@ public class PlayerActivity extends Activity {
         if (at != null && at > 10000) player.setMediaItem(item.build(), at); else player.setMediaItem(item.build());
         player.prepare();
         player.play();
+        if (getIntent().hasExtra("jellyfinItemId")) reportJellyfin("Playing");
         episodeLine();
         loadSeries();
         showControls();
@@ -3110,6 +3113,7 @@ public class PlayerActivity extends Activity {
         long dur = player.getDuration(), pos = player.getCurrentPosition();
         if (pos < 10000 && startedAt > 10000) return;
         if (dur != C.TIME_UNSET && !player.isCurrentMediaItemLive() && pos < dur - 30000) resume.put(base, pos); else resume.remove(base);
+        if (getIntent().hasExtra("jellyfinItemId") && dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) reportJellyfin("Progress");
         if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) {
             Intent in = getIntent();
             // Indexed website videos can carry a MIME extra too; that does not make them live TV.
@@ -3121,6 +3125,55 @@ public class PlayerActivity extends Activity {
                 History.savePosition(site, pageTitle, pageUrl, pos, dur);
             }
         }
+    }
+
+    /** Sends native-player playback events to Jellyfin so Resume/Played history stays server-side. */
+    void reportJellyfin(String event) {
+        Intent in = getIntent();
+        String host = in.getStringExtra("jellyfinServer");
+        String itemId = in.getStringExtra("jellyfinItemId");
+        String authToken = in.getStringExtra("jellyfinToken");
+        if (host == null || itemId == null || authToken == null || jellyfinStopped) return;
+        if (event.equals("Playing")) {
+            if (jellyfinStarted) return;
+            jellyfinStarted = true;
+        }
+        if (event.equals("Stopped")) jellyfinStopped = true;
+        final String endpoint = event.equals("Playing") ? "/Sessions/Playing"
+            : event.equals("Stopped") ? "/Sessions/Playing/Stopped" : "/Sessions/Playing/Progress";
+        final long positionTicks = player == null ? 0 : Math.max(0, player.getCurrentPosition()) * 10000L;
+        final long durationTicks = player == null || player.getDuration() == C.TIME_UNSET ? 0 : Math.max(0, player.getDuration()) * 10000L;
+        final String mediaSourceId = in.getStringExtra("jellyfinMediaSourceId");
+        final String playSessionId = in.getStringExtra("jellyfinPlaySessionId");
+        final boolean paused = player == null || !player.isPlaying();
+        App.io.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                JSONObject body = new JSONObject().put("ItemId", itemId)
+                    .put("PositionTicks", positionTicks).put("PlayMethod", "DirectPlay")
+                    .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
+                if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
+                if (playSessionId != null && !playSessionId.isEmpty()) body.put("PlaySessionId", playSessionId);
+                if (durationTicks > 0) body.put("RunTimeTicks", durationTicks);
+                connection = (HttpURLConnection) new java.net.URL(host + endpoint).openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(7000);
+                connection.setReadTimeout(7000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("X-Emby-Token", authToken);
+                connection.setRequestProperty("Authorization", "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"StreamHub-Jellyfin-Android\", Version=\"1.0\", Token=\"" + authToken + "\"");
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                connection.getResponseCode();
+            } catch (Exception error) {
+                Log.w(TAG, "Jellyfin " + event + " report failed: " + error.getMessage());
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
     }
 
     // ---- Simkl, PunchPlay, Trakt, AniList, MyAnimeList ----
@@ -3285,6 +3338,7 @@ public class PlayerActivity extends Activity {
         try { unregisterReceiver(pipToggle); } catch (IllegalArgumentException ignored) { }
         if (current == this) current = null;
         scrobble("stop");
+        if (getIntent().hasExtra("jellyfinItemId")) reportJellyfin("Stopped");
         if (getIntent().hasExtra("mime")) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
         App.main.removeCallbacks(debugTick);
