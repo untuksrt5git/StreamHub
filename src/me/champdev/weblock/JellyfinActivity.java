@@ -70,8 +70,8 @@ public final class JellyfinActivity extends Activity {
     }
     void build() {
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Home.BG);
-        TextView heading = text("Jellyfin", landscapePhone() ? 18 : 22);
-        root.addView(heading);
+        TextView heading = text("Jellyfin", landscapePhone() ? 16 : 22);
+        if (!compactPhoneLayout()) root.addView(heading);
         LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL);
         TextView connect = text("Server / Login", compactPhoneLayout() ? 11 : landscapePhone() ? 12 : 14); connect.setBackground(Home.rounded(Home.CARD, dp(12)));
         connect.setOnClickListener(v -> connectionDialog()); bar.addView(connect, new LinearLayout.LayoutParams(0, -2, 1));
