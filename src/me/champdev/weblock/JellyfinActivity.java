@@ -41,6 +41,7 @@ public final class JellyfinActivity extends Activity {
     String searchTerm = "", sortBy = "SortName";
     TextView loadMoreButton;
     boolean pageLoading = false, spinnerReady = false;
+    int requestGeneration = 0;
     final String deviceId = "StreamHub-Jellyfin-Android";
 
     @Override protected void onCreate(Bundle state) {
@@ -168,7 +169,7 @@ public final class JellyfinActivity extends Activity {
 
     void loadLibrary() {
         if (token.isEmpty() || userId.isEmpty()) { connectionDialog(); return; }
-        startIndex = 0; totalItems = 0; pageLoading = false; list.removeAllViews(); posterRow = null; loadMoreButton = null;
+        requestGeneration++; startIndex = 0; totalItems = 0; pageLoading = false; list.removeAllViews(); posterRow = null; loadMoreButton = null;
         if (searchBox != null) searchBox.setHint("Search " + (libraryType.equals("Movie") ? "movies" : "series") + "…");
         status.setText("Loading Jellyfin " + libraryType + " library…"); loadItemsPage();
     }
@@ -176,6 +177,8 @@ public final class JellyfinActivity extends Activity {
     void loadItemsPage() {
         if (pageLoading) return;
         pageLoading = true;
+        final int generation = requestGeneration;
+        final int requestedStart = startIndex;
         if (loadMoreButton != null) { list.removeView(loadMoreButton); loadMoreButton = null; }
         App.io.execute(() -> {
             try {
@@ -183,9 +186,10 @@ public final class JellyfinActivity extends Activity {
                     "Recursive=true&IncludeItemTypes=" + libraryType + "&SortBy=" + sortBy + "&SortOrder=" + (sortBy.equals("SortName") ? "Ascending" : "Descending") + "&StartIndex=" + startIndex + "&Limit=250&Fields=Overview%2CPrimaryImageAspectRatio%2CProductionYear" + (searchTerm.isEmpty() ? "" : "&SearchTerm=" + android.net.Uri.encode(searchTerm)));
                 JSONArray items = result.optJSONArray("Items"); int total = result.optInt("TotalRecordCount", totalItems);
                 runOnUiThread(() -> {
+                    if (generation != requestGeneration || requestedStart != startIndex) return;
                     pageLoading = false; totalItems = total;
                     status.setText("Showing " + Math.min(startIndex + (items == null ? 0 : items.length()), totalItems) + " / " + totalItems + " " + (libraryType.equals("Movie") ? "movies" : "series") + " · " + server);
-                    if (items == null || items.length() == 0) { if (startIndex == 0) addRow("No items found. Check library permissions.", null); return; }
+                    if (items == null || items.length() == 0) { if (startIndex == 0) addRow(searchTerm.isEmpty() ? "No items found. Check library permissions." : "No results for “" + searchTerm + "”.", null); return; }
                     posterColumns = App.tv ? 5 : 3;
                     for (int i = 0; i < items.length(); i++) { JSONObject item = items.optJSONObject(i); if (item == null) continue;
                         String id = item.optString("Id"), name = item.optString("Name"), type = item.optString("Type"), year = item.optString("ProductionYear");
@@ -195,14 +199,14 @@ public final class JellyfinActivity extends Activity {
                         loadMoreButton.setOnClickListener(v -> { if (loadMoreButton != null) loadMoreButton.setText("Loading…"); loadItemsPage(); }); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(dp(8), dp(10), dp(8), dp(16)); list.addView(loadMoreButton, lp);
                     } else { TextView end = text("All " + totalItems + " " + (libraryType.equals("Movie") ? "movies" : "series") + " loaded", 12); end.setGravity(Gravity.CENTER); end.setTextColor(Home.MUTED); list.addView(end); }
                 });
-            } catch (Exception e) { runOnUiThread(() -> { pageLoading = false; status.setText("Jellyfin error: " + e.getMessage()); }); }
+            } catch (Exception e) { runOnUiThread(() -> { if (generation == requestGeneration) { pageLoading = false; status.setText("Jellyfin error: " + e.getMessage()); } }); }
         });
     }
 
     void addPoster(String itemId, String title, String year, Runnable action) {
         if (posterRow == null || posterRow.getChildCount() >= posterColumns) { posterRow = new LinearLayout(this); posterRow.setOrientation(LinearLayout.HORIZONTAL); LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2); rowLp.bottomMargin = dp(8); list.addView(posterRow, rowLp); }
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL); card.setPadding(dp(4), dp(4), dp(4), dp(6)); card.setBackground(Home.rounded(Home.CARD, dp(10))); card.setClickable(true); card.setFocusable(true); card.setOnClickListener(v -> action.run());
-        ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(Home.CARD_HI, dp(8))); LinearLayout.LayoutParams imageLp = new LinearLayout.LayoutParams(-1, dp(App.tv ? 210 : 150)); card.addView(poster, imageLp);
+        ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(Home.CARD_HI, dp(8))); poster.setAdjustViewBounds(false); LinearLayout.LayoutParams imageLp = new LinearLayout.LayoutParams(-1, dp(App.tv ? 210 : 150)); card.addView(poster, imageLp);
         TextView label = text(title + (year.isEmpty() ? "" : "\n" + year), App.tv ? 13 : 11); label.setGravity(Gravity.CENTER); label.setMaxLines(2); label.setPadding(dp(2), dp(5), dp(2), dp(2)); card.addView(label, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(0, -2, 1); cardLp.setMargins(dp(3), 0, dp(3), 0); posterRow.addView(card, cardLp);
         App.io.execute(() -> { try { String imgUrl = server + "/Items/" + itemId + "/Images/Primary?maxWidth=360"; HttpURLConnection conn = (HttpURLConnection) new URL(imgUrl).openConnection(); conn.setConnectTimeout(9000); conn.setReadTimeout(15000); conn.setRequestProperty("X-Emby-Token", token); conn.setRequestProperty("Authorization", "MediaBrowser Token=" + token); InputStream in = conn.getInputStream(); android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(in); in.close(); conn.disconnect(); if (bitmap != null) runOnUiThread(() -> poster.setImageBitmap(bitmap)); } catch (Exception ignored) { } });
