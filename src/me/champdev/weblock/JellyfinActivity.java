@@ -14,6 +14,7 @@ import android.widget.ArrayAdapter;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.FrameLayout;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -112,17 +113,17 @@ public final class JellyfinActivity extends Activity {
         boolean landscape = landscapePhone() || App.tv;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(landscape ? 16 : 12), dp(landscape ? 8 : 10), dp(landscape ? 16 : 12), 0);
+        root.setPadding(dp(landscape ? 22 : 12), dp(landscape ? 12 : 10), dp(landscape ? 22 : 12), 0);
         root.setBackgroundColor(bg());
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setOrientation(LinearLayout.HORIZONTAL);
-        TextView heading = text("Jellyfin", landscape ? 20 : 24);
+        TextView heading = text("Jellyfin", landscape ? 22 : 24);
         heading.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
         heading.setPadding(dp(4), dp(5), dp(4), dp(7));
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView theme = actionChip("◐  Theme", 12, cardColor());
+        TextView theme = actionChip("◐  Theme", 12, cardHi());
         theme.setOnClickListener(v -> chooseTheme());
         header.addView(theme);
         root.addView(header);
@@ -133,7 +134,7 @@ public final class JellyfinActivity extends Activity {
         connect.setOnClickListener(v -> connectionDialog());
         TextView refresh = actionChip("↻  Refresh", landscape ? 12 : 14, cardColor());
         refresh.setOnClickListener(v -> loadLibrary());
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(landscape ? 40 : 46), 1);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(landscape ? 38 : 46), 1);
         half.setMargins(dp(2), dp(2), dp(4), dp(2));
         actions.addView(connect, half);
         LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(landscape ? 40 : 46), 1);
@@ -184,9 +185,12 @@ public final class JellyfinActivity extends Activity {
 
         status = text("Connect to your Jellyfin server to browse your library.", landscape ? 11 : 13);
         status.setTextColor(muted());
-        status.setPadding(dp(5), dp(5), dp(5), dp(5));
+        status.setPadding(dp(12), dp(7), dp(12), dp(7));
         status.setMaxLines(2);
-        root.addView(status);
+        status.setBackground(Home.rounded(cardColor(), dp(10)));
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(-1, -2);
+        statusLp.setMargins(0, dp(6), 0, dp(4));
+        root.addView(status, statusLp);
 
         ScrollView sc = new ScrollView(this);
         sc.setFillViewport(false);
@@ -196,7 +200,18 @@ public final class JellyfinActivity extends Activity {
         list.setPadding(dp(2), dp(4), dp(2), dp(18));
         sc.addView(list);
         root.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root);
+        if (landscape) {
+            FrameLayout frame = new FrameLayout(this);
+            frame.setBackgroundColor(bg());
+            int maxContentWidth = dp(1240);
+            int availableWidth = getResources().getDisplayMetrics().widthPixels - dp(28);
+            FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
+                Math.min(maxContentWidth, availableWidth), -1, Gravity.CENTER);
+            frame.addView(root, contentLp);
+            setContentView(frame);
+        } else {
+            setContentView(root);
+        }
         getWindow().setStatusBarColor(bg());
         getWindow().setNavigationBarColor(bg());
     }
@@ -337,13 +352,13 @@ public final class JellyfinActivity extends Activity {
             long position = item.optJSONObject("UserData") == null ? 0 : item.optJSONObject("UserData").optLong("PlaybackPositionTicks");
             long duration = item.optLong("RunTimeTicks");
             LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(4), dp(4), dp(4), dp(8));
-            ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(cardColor()_HI, dp(8)));
+            ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(cardHi(), dp(8)));
             int shelfPosterWidth = compactPhoneLayout() ? dp(92) : dp(104);
             card.addView(poster, new LinearLayout.LayoutParams(shelfPosterWidth, shelfPosterWidth * 3 / 2));
             if (withProgress) {
                 android.widget.ProgressBar progress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
                 progress.setMax(100); progress.setProgress(duration > 0 ? (int)Math.max(0, Math.min(100, position * 100L / duration)) : 0);
-                card.addView(progress, new LinearLayout.LayoutParams(dp(104), dp(4)));
+                card.addView(progress, new LinearLayout.LayoutParams(shelfPosterWidth, dp(4)));
             }
             TextView caption = text(name + (year.isEmpty() ? "" : "\\n" + year), 11); caption.setMaxLines(2); caption.setWidth(shelfPosterWidth); card.addView(caption);
             card.setOnClickListener(v -> openItemDetail(id, name)); strip.addView(card);
@@ -381,7 +396,7 @@ public final class JellyfinActivity extends Activity {
     void addPoster(String itemId, String title, String year, Runnable action) {
         if (posterRow == null || posterRow.getChildCount() >= posterColumns) { posterRow = new LinearLayout(this); posterRow.setOrientation(LinearLayout.HORIZONTAL); LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2); rowLp.bottomMargin = dp(8); list.addView(posterRow, rowLp); }
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL); card.setPadding(dp(4), dp(4), dp(4), dp(6)); card.setBackground(Home.rounded(cardColor(), dp(10))); card.setClickable(true); card.setFocusable(true); card.setOnClickListener(v -> action.run());
-        ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(cardHi(), dp(8))); poster.setAdjustViewBounds(false); int availableWidth = getResources().getDisplayMetrics().widthPixels - dp(20);
+        ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(cardHi(), dp(8))); poster.setAdjustViewBounds(false); int availableWidth = Math.min(getResources().getDisplayMetrics().widthPixels - dp(48), landscapePhone() || App.tv ? dp(1200) : getResources().getDisplayMetrics().widthPixels - dp(20));
         int posterWidth = Math.max(dp(72), availableWidth / posterColumns - dp(14)); LinearLayout.LayoutParams imageLp = new LinearLayout.LayoutParams(-1, posterWidth * 3 / 2); card.addView(poster, imageLp);
         TextView label = text(title + (year.isEmpty() ? "" : "\n" + year), App.tv ? 13 : 11); label.setGravity(Gravity.CENTER); label.setMaxLines(2); label.setPadding(dp(2), dp(5), dp(2), dp(2)); card.addView(label, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(0, -2, 1); cardLp.setMargins(dp(3), 0, dp(3), 0); posterRow.addView(card, cardLp);
