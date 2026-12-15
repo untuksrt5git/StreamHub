@@ -1692,7 +1692,7 @@ public class PlayerActivity extends Activity {
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
-        if (at != null && at > 10000) player.setMediaItem(item.build(), at); else player.setMediaItem(item.build());
+        if (at != null && (at > 10000 || (getIntent().hasExtra("jellyfinItemId") && at > 0))) player.setMediaItem(item.build(), at); else player.setMediaItem(item.build());
         player.prepare();
         player.play();
         if (getIntent().hasExtra("jellyfinItemId")) reportJellyfin("Playing");
