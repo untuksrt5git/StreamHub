@@ -3169,7 +3169,6 @@ public class PlayerActivity extends Activity {
                 if (event.equals("Stopped")) body.put("Failed", false);
                 if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
                 if (playSessionId != null && !playSessionId.isEmpty()) body.put("PlaySessionId", playSessionId);
-                if (userId != null && !userId.isEmpty()) body.put("SessionId", userId);
                 if (durationTicks > 0) body.put("RunTimeTicks", durationTicks);
                 connection = (HttpURLConnection) new java.net.URL(host + endpoint).openConnection();
                 connection.setRequestMethod("POST");
@@ -3188,7 +3187,12 @@ public class PlayerActivity extends Activity {
                 if (response < 200 || response >= 300) {
                     String detail = "";
                     java.io.InputStream errorStream = connection.getErrorStream();
-                    if (errorStream != null) { byte[] bytes = errorStream.readNBytes(1024); detail = new String(bytes, java.nio.charset.StandardCharsets.UTF_8); errorStream.close(); }
+                    if (errorStream != null) {
+                        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                        byte[] chunk = new byte[512]; int count, total = 0;
+                        while ((count = errorStream.read(chunk)) != -1 && total < 1024) { int keep = Math.min(count, 1024 - total); buffer.write(chunk, 0, keep); total += keep; }
+                        detail = new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8); errorStream.close();
+                    }
                     Log.w(TAG, "Jellyfin " + event + " HTTP " + response + " " + detail);
                 }
             } catch (Exception error) {
