@@ -29,6 +29,10 @@ public final class JellyfinActivity extends Activity {
     String server, token, userId;
     LinearLayout list;
     TextView status;
+    String libraryType = "Movie";
+    int startIndex = 0, totalItems = 0;
+    LinearLayout posterRow;
+    int posterColumns;
     final String deviceId = "StreamHub-Jellyfin-Android";
 
     @Override protected void onCreate(Bundle state) {
@@ -56,6 +60,14 @@ public final class JellyfinActivity extends Activity {
         TextView refresh = text("Refresh", 14); refresh.setBackground(Home.rounded(Home.CARD, dp(12)));
         refresh.setOnClickListener(v -> loadLibrary()); bar.addView(refresh, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(bar);
+        LinearLayout types = new LinearLayout(this); types.setOrientation(LinearLayout.HORIZONTAL);
+        TextView movies = text("MOVIES", 14); movies.setBackground(Home.rounded(Home.CARD_HI, dp(12)));
+        movies.setOnClickListener(v -> { libraryType = "Movie"; loadLibrary(); });
+        types.addView(movies, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView series = text("SERIES", 14); series.setBackground(Home.rounded(Home.CARD, dp(12)));
+        series.setOnClickListener(v -> { libraryType = "Series"; loadLibrary(); });
+        types.addView(series, new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(types);
         status = text("Enter your Jellyfin server address to connect.", 13); status.setTextColor(Home.MUTED); root.addView(status);
         ScrollView sc = new ScrollView(this); list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(10), dp(4), dp(10), dp(18)); sc.addView(list); root.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -130,25 +142,39 @@ public final class JellyfinActivity extends Activity {
 
     void loadLibrary() {
         if (token.isEmpty() || userId.isEmpty()) { connectionDialog(); return; }
-        status.setText("Loading Jellyfin library…"); list.removeAllViews();
+        startIndex = 0; totalItems = 0; list.removeAllViews(); posterRow = null;
+        status.setText("Loading Jellyfin " + libraryType + " library…"); loadItemsPage();
+    }
+
+    void loadItemsPage() {
         App.io.execute(() -> {
             try {
                 JSONObject result = request("GET", "/Users/" + userId + "/Items", null,
-                    "Recursive=true&IncludeItemTypes=Movie%2CSeries&SortBy=SortName&SortOrder=Ascending&Limit=250&Fields=Overview%2CPrimaryImageAspectRatio%2CProductionYear");
-                JSONArray items = result.optJSONArray("Items");
+                    "Recursive=true&IncludeItemTypes=" + libraryType + "&SortBy=SortName&SortOrder=Ascending&StartIndex=" + startIndex + "&Limit=250&Fields=Overview%2CPrimaryImageAspectRatio%2CProductionYear");
+                JSONArray items = result.optJSONArray("Items"); int total = result.optInt("TotalRecordCount", totalItems);
                 runOnUiThread(() -> {
-                    status.setText((items == null ? 0 : items.length()) + " movies and series · " + server);
-                    if (items == null || items.length() == 0) addRow("No items found. Check library permissions.", null);
-                    else for (int i=0;i<items.length();i++) {
-                        JSONObject item = items.optJSONObject(i); if (item == null) continue;
-                        String id = item.optString("Id"), name = item.optString("Name"), type = item.optString("Type");
-                        String year = item.optString("ProductionYear");
-                        addRow((type.equals("Series") ? "▣  " : "▶  ") + name + (year.isEmpty() ? "" : "  (" + year + ")"),
-                            () -> { if (type.equals("Series")) loadSeasons(id, name); else play(id, name); });
-                    }
+                    totalItems = total;
+                    status.setText("Showing " + Math.min(startIndex + (items == null ? 0 : items.length()), totalItems) + " / " + totalItems + " " + (libraryType.equals("Movie") ? "movies" : "series") + " · " + server);
+                    if (items == null || items.length() == 0) { if (startIndex == 0) addRow("No items found. Check library permissions.", null); return; }
+                    posterColumns = App.tv ? 5 : 3;
+                    for (int i = 0; i < items.length(); i++) { JSONObject item = items.optJSONObject(i); if (item == null) continue;
+                        String id = item.optString("Id"), name = item.optString("Name"), type = item.optString("Type"), year = item.optString("ProductionYear");
+                        addPoster(id, name, year, () -> { if ("Series".equals(type)) loadSeasons(id, name); else play(id, name); }); }
+                    startIndex += items.length();
+                    if (startIndex < totalItems) { TextView more = text("LOAD MORE  (" + startIndex + " / " + totalItems + ")", 14); more.setGravity(Gravity.CENTER); more.setBackground(Home.rounded(Home.CARD_HI, dp(12)));
+                        more.setOnClickListener(v -> { more.setEnabled(false); more.setText("Loading…"); loadItemsPage(); }); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(dp(8), dp(10), dp(8), dp(16)); list.addView(more, lp); }
                 });
             } catch (Exception e) { runOnUiThread(() -> status.setText("Jellyfin error: " + e.getMessage())); }
         });
+    }
+
+    void addPoster(String itemId, String title, String year, Runnable action) {
+        if (posterRow == null || posterRow.getChildCount() >= posterColumns) { posterRow = new LinearLayout(this); posterRow.setOrientation(LinearLayout.HORIZONTAL); LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2); rowLp.bottomMargin = dp(8); list.addView(posterRow, rowLp); }
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL); card.setPadding(dp(4), dp(4), dp(4), dp(6)); card.setBackground(Home.rounded(Home.CARD, dp(10))); card.setClickable(true); card.setFocusable(true); card.setOnClickListener(v -> action.run());
+        ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(Home.CARD_HI, dp(8))); LinearLayout.LayoutParams imageLp = new LinearLayout.LayoutParams(-1, dp(App.tv ? 210 : 150)); card.addView(poster, imageLp);
+        TextView label = text(title + (year.isEmpty() ? "" : "\n" + year), App.tv ? 13 : 11); label.setGravity(Gravity.CENTER); label.setMaxLines(2); label.setPadding(dp(2), dp(5), dp(2), dp(2)); card.addView(label, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(0, -2, 1); cardLp.setMargins(dp(3), 0, dp(3), 0); posterRow.addView(card, cardLp);
+        App.imagePool.execute(() -> { try { String imgUrl = server + "/Items/" + itemId + "/Images/Primary?maxWidth=360"; HttpURLConnection conn = (HttpURLConnection) new URL(imgUrl).openConnection(); conn.setConnectTimeout(9000); conn.setReadTimeout(15000); conn.setRequestProperty("X-Emby-Token", token); conn.setRequestProperty("Authorization", "MediaBrowser Token=" + token); InputStream in = conn.getInputStream(); android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(in); in.close(); conn.disconnect(); if (bitmap != null) runOnUiThread(() -> poster.setImageBitmap(bitmap)); } catch (Exception ignored) { } });
     }
 
     void loadSeasons(String seriesId, String seriesName) {
