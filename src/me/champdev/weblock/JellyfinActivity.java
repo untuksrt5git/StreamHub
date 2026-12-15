@@ -354,6 +354,8 @@ public final class JellyfinActivity extends Activity {
                 String url = source == null ? "" : source.optString("DirectPlayUrl");
                 String sourceId = source == null ? "" : source.optString("Id");
                 String playSessionId = r.optString("PlaySessionId");
+                JSONArray mediaStreams = source == null ? new JSONArray() : source.optJSONArray("MediaStreams");
+                if (mediaStreams == null) mediaStreams = new JSONArray();
                 if (url.isEmpty() && source != null) {
                     url = server + "/Videos/" + itemId + "/stream?static=true&MediaSourceId=" + android.net.Uri.encode(sourceId);
                 } else if (!url.startsWith("http")) url = server + (url.startsWith("/") ? "" : "/") + url;
@@ -371,6 +373,7 @@ public final class JellyfinActivity extends Activity {
                     intent.putExtra("jellyfinItemId", itemId);
                     intent.putExtra("jellyfinMediaSourceId", sourceId);
                     intent.putExtra("jellyfinPlaySessionId", playSessionId);
+                    intent.putExtra("jellyfinMediaStreams", mediaStreams.toString());
                     intent.putExtra("jellyfinResumeMs", startMs);
                     startActivity(intent);
                 });
