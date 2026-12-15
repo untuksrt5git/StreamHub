@@ -134,7 +134,10 @@ public class PlayerActivity extends Activity {
     private float shownFps;
 
     long startedAt;   // where this video was resumed (0: from the start)
-    boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped, jellyfinResumePending;\n    long jellyfinResumeTargetMs;\n    long lastJellyfinReportAt;
+    boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped, jellyfinResumePending;
+    long jellyfinResumeTargetMs;
+    int jellyfinAudioStreamIndex = -1, jellyfinSubtitleStreamIndex = -1;
+    org.json.JSONArray jellyfinStreams = new org.json.JSONArray();
     final java.util.concurrent.ExecutorService jellyfinReportQueue = java.util.concurrent.Executors.newSingleThreadExecutor();
     int saveTicks;
     final Runnable tick = new Runnable() {
@@ -1361,6 +1364,27 @@ public class PlayerActivity extends Activity {
         MediaItem.Builder item = mediaItem = new MediaItem.Builder().setUri(url);
         if (!mime.isEmpty()) item.setMimeType(mime);
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
+        try { jellyfinStreams = new org.json.JSONArray(getIntent().getStringExtra("jellyfinMediaStreams")); }
+        catch (Exception ignored) { jellyfinStreams = new org.json.JSONArray(); }
+        // Register Jellyfin external subtitle resources before Media3 prepares the item.
+        for (int si = 0; si < jellyfinStreams.length(); si++) {
+            org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
+            if (stream == null || !"Subtitle".equalsIgnoreCase(stream.optString("Type")) || !stream.optBoolean("IsExternal", false)) continue;
+            String delivery = stream.optString("DeliveryUrl", "");
+            if (delivery.isEmpty()) continue;
+            String subtitleUrl = delivery.startsWith("http") ? delivery : getIntent().getStringExtra("jellyfinServer") + (delivery.startsWith("/") ? "" : "/") + delivery;
+            String codec = stream.optString("Codec", "").toLowerCase(Locale.ROOT);
+            String path = delivery.toLowerCase(Locale.ROOT);
+            String subMime = codec.contains("ass") || codec.contains("ssa") || path.endsWith(".ass") || path.endsWith(".ssa") ? MimeTypes.TEXT_SSA
+                : codec.contains("vtt") || path.endsWith(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
+            String lang = stream.optString("Language", "und");
+            String label = stream.optString("DisplayTitle", stream.optString("Title", lang));
+            int flags = (stream.optBoolean("IsDefault", false) ? C.SELECTION_FLAG_DEFAULT : 0)
+                | (stream.optBoolean("IsForced", false) ? C.SELECTION_FLAG_FORCED : 0);
+            subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
+                .setId("jellyfin-" + stream.optInt("Index", si)).setMimeType(subMime)
+                .setLanguage(lang).setLabel(label).setSelectionFlags(flags).build());
+        }
         List<String> found = getIntent().getStringArrayListExtra("subs");
         JSONObject pageSubLabels, pageSubFormats, pageSubLanguages;
         try { pageSubLabels = new JSONObject(String.valueOf(getIntent().getStringExtra("subLabels"))); }
@@ -2141,6 +2165,25 @@ public class PlayerActivity extends Activity {
         });
     }
 
+    int jellyfinIndexForFormat(int trackType, androidx.media3.common.Format format) {
+        String wantedType = trackType == C.TRACK_TYPE_AUDIO ? "Audio" : "Subtitle";
+        String lang = format.language == null ? "" : androidx.media3.common.util.Util.normalizeLanguageCode(format.language);
+        String formatId = format.id == null ? "" : format.id.trim();
+        int fallback = -1;
+        for (int i = 0; i < jellyfinStreams.length(); i++) {
+            org.json.JSONObject stream = jellyfinStreams.optJSONObject(i);
+            if (stream == null || !wantedType.equalsIgnoreCase(stream.optString("Type"))) continue;
+            int index = stream.optInt("Index", -1);
+            String id = stream.optString("Id", "");
+            if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index)) || formatId.equals(id))) return index;
+            String streamLang = stream.optString("Language", "");
+            if (!lang.isEmpty() && !streamLang.isEmpty() && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang)) {
+                if (fallback < 0) fallback = index;
+            }
+        }
+        return fallback;
+    }
+
     void pickTrack(Tracks tracks, int type, String name, boolean canOff) {
         List<String> labels = new ArrayList<>(), plain = new ArrayList<>(), langs = new ArrayList<>();   // plain, langs: the same rows without the check mark, for remembering the pick
         List<Integer> nums = new ArrayList<>();
@@ -2183,6 +2226,10 @@ public class PlayerActivity extends Activity {
             androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(type);
             if (picks.get(i) == null) b.setTrackTypeDisabled(type, true); else b.setTrackTypeDisabled(type, false).addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
+            if (getIntent().hasExtra("jellyfinItemId")) {
+                if (type == C.TRACK_TYPE_AUDIO) jellyfinAudioStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                if (type == C.TRACK_TYPE_TEXT) jellyfinSubtitleStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+            }
             // A language picked for the audio becomes the one every next video starts in, when it has it
             if (type == C.TRACK_TYPE_AUDIO && picks.get(i) != null) {
                 String lang = picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)).language;
@@ -3167,6 +3214,8 @@ public class PlayerActivity extends Activity {
                 JSONObject body = new JSONObject().put("ItemId", itemId)
                     .put("PositionTicks", positionTicks).put("PlayMethod", "DirectPlay")
                     .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
+                if (jellyfinAudioStreamIndex >= 0) body.put("AudioStreamIndex", jellyfinAudioStreamIndex);
+                if (jellyfinSubtitleStreamIndex >= 0) body.put("SubtitleStreamIndex", jellyfinSubtitleStreamIndex);
                 if (event.equals("Playing")) body.put("RepeatMode", "RepeatNone").put("PlaybackOrder", "Default");
                 if (event.equals("Stopped")) body.put("Failed", false);
                 if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
