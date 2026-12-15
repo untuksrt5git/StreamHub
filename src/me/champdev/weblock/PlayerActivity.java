@@ -134,7 +134,7 @@ public class PlayerActivity extends Activity {
     private float shownFps;
 
     long startedAt;   // where this video was resumed (0: from the start)
-    boolean jellyfinStarted, jellyfinStopped, jellyfinResumePending;\n    long jellyfinResumeTargetMs;\n    long lastJellyfinReportAt;
+    boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped, jellyfinResumePending;\n    long jellyfinResumeTargetMs;\n    long lastJellyfinReportAt;
     int saveTicks;
     final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -3147,9 +3147,10 @@ public class PlayerActivity extends Activity {
         String authToken = in.getStringExtra("jellyfinToken");
         if (host == null || itemId == null || authToken == null || jellyfinStopped) return;
         if (event.equals("Playing")) {
-            if (jellyfinStarted) return;
-            jellyfinStarted = true;
+            if (jellyfinStarted || jellyfinStartPending) return;
+            jellyfinStartPending = true;
         }
+        if (event.equals("Progress") && !jellyfinStarted) return;
         if (event.equals("Stopped")) jellyfinStopped = true;
         final String endpoint = event.equals("Playing") ? "/Sessions/Playing"
             : event.equals("Stopped") ? "/Sessions/Playing/Stopped" : "/Sessions/Playing/Progress";
@@ -3184,6 +3185,9 @@ public class PlayerActivity extends Activity {
                     output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
                 int response = connection.getResponseCode();
+                if (response >= 200 && response < 300 && event.equals("Playing")) {
+                    runOnUiThread(() -> { jellyfinStarted = true; jellyfinStartPending = false; });
+                }
                 if (response < 200 || response >= 300) {
                     String detail = "";
                     java.io.InputStream errorStream = connection.getErrorStream();
@@ -3194,8 +3198,10 @@ public class PlayerActivity extends Activity {
                         detail = new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8); errorStream.close();
                     }
                     Log.w(TAG, "Jellyfin " + event + " HTTP " + response + " " + detail);
+                    if (event.equals("Playing")) runOnUiThread(() -> jellyfinStartPending = false);
                 }
             } catch (Exception error) {
+                if (event.equals("Playing")) runOnUiThread(() -> jellyfinStartPending = false);
                 Log.w(TAG, "Jellyfin " + event + " report failed: " + error.getMessage());
             } finally {
                 if (connection != null) connection.disconnect();
