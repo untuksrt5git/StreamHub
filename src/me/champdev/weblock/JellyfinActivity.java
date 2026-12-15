@@ -366,6 +366,7 @@ public final class JellyfinActivity extends Activity {
                 headers.put("X-Emby-Token", token);
                 final String streamUrl = url;
                 final long startMs = resumeTicks / 10000L;
+                final String mediaStreamsJson = mediaStreams.toString();
                 runOnUiThread(() -> {
                     Intent intent = PlayerActivity.open(this, streamUrl, "", headers, new ArrayList<>(), title);
                     intent.putExtra("jellyfinServer", server);
@@ -374,7 +375,7 @@ public final class JellyfinActivity extends Activity {
                     intent.putExtra("jellyfinItemId", itemId);
                     intent.putExtra("jellyfinMediaSourceId", sourceId);
                     intent.putExtra("jellyfinPlaySessionId", playSessionId);
-                    intent.putExtra("jellyfinMediaStreams", mediaStreams.toString());
+                    intent.putExtra("jellyfinMediaStreams", mediaStreamsJson);
                     intent.putExtra("jellyfinResumeMs", startMs);
                     startActivity(intent);
                 });
