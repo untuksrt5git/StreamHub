@@ -65,33 +65,107 @@ public final class JellyfinActivity extends Activity {
         return Math.max(3, Math.min(6, widthDp / (landscapePhone() ? 142 : 116)));
     }
     TextView text(String s, int size) {
-        TextView v = new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(Home.TEXT);
+        TextView v = new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(themeColor("text"));
         int vertical = compactPhoneLayout() ? 6 : 12;
         v.setPadding(dp(14), dp(vertical), dp(14), dp(vertical)); return v;
     }
+    int themeColor(String key) {
+        String theme = getSharedPreferences("jellyfin", MODE_PRIVATE).getString("theme", "midnight");
+        boolean black = "black".equals(theme), graphite = "graphite".equals(theme);
+        if ("bg".equals(key)) return black ? 0xFF000000 : graphite ? 0xFF101216 : 0xFF08111F;
+        if ("card".equals(key)) return black ? 0xFF101010 : graphite ? 0xFF1A1D23 : 0xFF111E31;
+        if ("hi".equals(key)) return black ? 0xFF1D1D1D : graphite ? 0xFF292E36 : 0xFF1B2C46;
+        if ("accent".equals(key)) return black ? 0xFF00C8FF : graphite ? 0xFF69B8FF : 0xFF28B8FF;
+        if ("muted".equals(key)) return black ? 0xFFAAAAAA : graphite ? 0xFFADB5C2 : 0xFF9AAAC0;
+        return 0xFFF2F7FF;
+    }
+    int bg() { return themeColor("bg"); }
+    int cardColor() { return themeColor("card"); }
+    int cardHi() { return themeColor("hi"); }
+    int accent() { return themeColor("accent"); }
+    int muted() { return themeColor("muted"); }
+
+    void chooseTheme() {
+        String[] labels = {"Midnight blue", "OLED black", "Graphite"};
+        String[] values = {"midnight", "black", "graphite"};
+        String current = getSharedPreferences("jellyfin", MODE_PRIVATE).getString("theme", "midnight");
+        int selected = "black".equals(current) ? 1 : "graphite".equals(current) ? 2 : 0;
+        new AlertDialog.Builder(this).setTitle("Jellyfin appearance")
+            .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                getSharedPreferences("jellyfin", MODE_PRIVATE).edit().putString("theme", values[which]).apply();
+                dialog.dismiss();
+                recreate();
+            }).setNegativeButton("Cancel", null).show();
+    }
+
+    TextView actionChip(String label, int size, int color) {
+        TextView v = text(label, size);
+        v.setGravity(Gravity.CENTER);
+        v.setTextColor(themeColor("text"));
+        v.setBackground(Home.rounded(color, dp(10)));
+        v.setPadding(dp(12), dp(6), dp(12), dp(6));
+        v.setMinHeight(dp(38));
+        return v;
+    }
+
     void build() {
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Home.BG);
-        TextView heading = text("Jellyfin", landscapePhone() ? 16 : 22);
-        if (!compactPhoneLayout()) root.addView(heading);
-        LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL);
-        TextView connect = text("Server / Login", compactPhoneLayout() ? 11 : landscapePhone() ? 12 : 14); connect.setBackground(Home.rounded(Home.CARD, dp(12)));
-        connect.setOnClickListener(v -> connectionDialog()); bar.addView(connect, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView refresh = text("Refresh", compactPhoneLayout() ? 11 : landscapePhone() ? 12 : 14); refresh.setBackground(Home.rounded(Home.CARD, dp(12)));
-        refresh.setOnClickListener(v -> loadLibrary()); bar.addView(refresh, new LinearLayout.LayoutParams(0, -2, 1));
-        root.addView(bar);
-        LinearLayout types = new LinearLayout(this); types.setOrientation(LinearLayout.HORIZONTAL);
-        TextView movies = text("MOVIES", compactPhoneLayout() ? 11 : landscapePhone() ? 12 : 14); movies.setBackground(Home.rounded(Home.CARD_HI, dp(12)));
+        boolean landscape = landscapePhone() || App.tv;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(landscape ? 16 : 12), dp(landscape ? 8 : 10), dp(landscape ? 16 : 12), 0);
+        root.setBackgroundColor(bg());
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        TextView heading = text("Jellyfin", landscape ? 20 : 24);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        heading.setPadding(dp(4), dp(5), dp(4), dp(7));
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView theme = actionChip("◐  Theme", 12, cardColor());
+        theme.setOnClickListener(v -> chooseTheme());
+        header.addView(theme);
+        root.addView(header);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView connect = actionChip("Server / Login", landscape ? 12 : 14, cardColor());
+        connect.setOnClickListener(v -> connectionDialog());
+        TextView refresh = actionChip("↻  Refresh", landscape ? 12 : 14, cardColor());
+        refresh.setOnClickListener(v -> loadLibrary());
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(landscape ? 40 : 46), 1);
+        half.setMargins(dp(2), dp(2), dp(4), dp(2));
+        actions.addView(connect, half);
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(landscape ? 40 : 46), 1);
+        half2.setMargins(dp(4), dp(2), dp(2), dp(2));
+        actions.addView(refresh, half2);
+        root.addView(actions);
+
+        LinearLayout types = new LinearLayout(this);
+        types.setOrientation(LinearLayout.HORIZONTAL);
+        TextView movies = actionChip("MOVIES", landscape ? 12 : 14, cardHi());
         movies.setOnClickListener(v -> { libraryType = "Movie"; loadLibrary(); });
-        types.addView(movies, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView series = text("SERIES", compactPhoneLayout() ? 11 : landscapePhone() ? 12 : 14); series.setBackground(Home.rounded(Home.CARD, dp(12)));
+        TextView series = actionChip("SERIES", landscape ? 12 : 14, cardColor());
         series.setOnClickListener(v -> { libraryType = "Series"; loadLibrary(); });
-        types.addView(series, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams type1 = new LinearLayout.LayoutParams(0, dp(landscape ? 40 : 46), 1);
+        type1.setMargins(dp(2), dp(2), dp(4), dp(4));
+        LinearLayout.LayoutParams type2 = new LinearLayout.LayoutParams(0, dp(landscape ? 40 : 46), 1);
+        type2.setMargins(dp(4), dp(2), dp(2), dp(4));
+        types.addView(movies, type1);
+        types.addView(series, type2);
         root.addView(types);
-        LinearLayout filters = new LinearLayout(this); filters.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout filters = new LinearLayout(this);
+        filters.setGravity(Gravity.CENTER_VERTICAL);
+        filters.setOrientation(LinearLayout.HORIZONTAL);
         searchBox = field("Search " + (libraryType.equals("Movie") ? "movies" : "series") + "…", searchTerm, false);
+        searchBox.setSingleLine(true);
+        searchBox.setTextSize(landscape ? 14 : 16);
         searchBox.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchBox.setOnEditorActionListener((v, action, event) -> { searchTerm = searchBox.getText().toString().trim(); loadLibrary(); return true; });
-        filters.addView(searchBox, new LinearLayout.LayoutParams(0, dp(landscapePhone() ? 44 : 52), 2));
+        searchBox.setBackground(Home.rounded(cardColor(), dp(10)));
+        searchBox.setPadding(dp(12), 0, dp(8), 0);
+        filters.addView(searchBox, new LinearLayout.LayoutParams(0, dp(landscape ? 42 : 48), 2));
         sortSpinner = new Spinner(this);
         String[] sortLabels = {"A–Z", "Newest", "Release year"};
         sortSpinner.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, sortLabels));
@@ -103,17 +177,33 @@ public final class JellyfinActivity extends Activity {
                 spinnerReady = true;
             }
         });
-        filters.addView(sortSpinner, new LinearLayout.LayoutParams(0, dp(landscapePhone() ? 44 : 52), 1));
+        LinearLayout.LayoutParams sortLp = new LinearLayout.LayoutParams(0, dp(landscape ? 42 : 48), 1);
+        sortLp.setMargins(dp(8), 0, 0, 0);
+        filters.addView(sortSpinner, sortLp);
         root.addView(filters);
-        status = text("Enter your Jellyfin server address to connect.", compactPhoneLayout() ? 11 : 13); status.setTextColor(Home.MUTED); root.addView(status);
-        ScrollView sc = new ScrollView(this); list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(10), dp(4), dp(10), dp(18)); sc.addView(list); root.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        status = text("Connect to your Jellyfin server to browse your library.", landscape ? 11 : 13);
+        status.setTextColor(muted());
+        status.setPadding(dp(5), dp(5), dp(5), dp(5));
+        status.setMaxLines(2);
+        root.addView(status);
+
+        ScrollView sc = new ScrollView(this);
+        sc.setFillViewport(false);
+        sc.setClipToPadding(false);
+        list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(2), dp(4), dp(2), dp(18));
+        sc.addView(list);
+        root.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        getWindow().setStatusBarColor(bg());
+        getWindow().setNavigationBarColor(bg());
     }
 
     EditText field(String hint, String value, boolean password) {
         EditText e = new EditText(this); e.setSingleLine(true); e.setHint(hint); e.setText(value);
-        e.setTextColor(Home.TEXT); e.setHintTextColor(Home.MUTED);
+        e.setTextColor(Home.TEXT); e.setHintTextColor(muted());
         if (password) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         else e.setInputType(InputType.TYPE_CLASS_TEXT | (hint.toLowerCase().contains("address") ? InputType.TYPE_TEXT_VARIATION_URI : InputType.TYPE_TEXT_VARIATION_NORMAL));
         return e;
@@ -207,7 +297,7 @@ public final class JellyfinActivity extends Activity {
                         String id = item.optString("Id"), name = item.optString("Name"), type = item.optString("Type"), year = item.optString("ProductionYear");
                         addPoster(id, name, year, () -> openItemDetail(id, name)); }
                     startIndex += items.length();
-                    if (startIndex < totalItems) { loadMoreButton = text("Load " + Math.min(250, totalItems - startIndex) + " more  ·  " + startIndex + " / " + totalItems, 14); loadMoreButton.setGravity(Gravity.CENTER); loadMoreButton.setBackground(Home.rounded(Home.CARD_HI, dp(12)));
+                    if (startIndex < totalItems) { loadMoreButton = text("Load " + Math.min(250, totalItems - startIndex) + " more  ·  " + startIndex + " / " + totalItems, 14); loadMoreButton.setGravity(Gravity.CENTER); loadMoreButton.setBackground(Home.rounded(cardHi(), dp(12)));
                         loadMoreButton.setOnClickListener(v -> { if (loadMoreButton != null) loadMoreButton.setText("Loading…"); loadItemsPage(); }); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(dp(8), dp(10), dp(8), dp(16)); list.addView(loadMoreButton, lp);
                     } else { TextView end = text("All " + totalItems + " " + (libraryType.equals("Movie") ? "movies" : "series") + " loaded", 12); end.setGravity(Gravity.CENTER); end.setTextColor(Home.MUTED); list.addView(end); }
                 });
@@ -237,7 +327,7 @@ public final class JellyfinActivity extends Activity {
     }
 
     void addHighlightRow(LinearLayout parent, String heading, JSONArray items, boolean withProgress) {
-        TextView title = text(heading, 14); title.setTextColor(Home.ACCENT); parent.addView(title);
+        TextView title = text(heading, 14); title.setTextColor(accent()); parent.addView(title);
         android.widget.HorizontalScrollView horizontal = new android.widget.HorizontalScrollView(this);
         horizontal.setHorizontalScrollBarEnabled(false);
         LinearLayout strip = new LinearLayout(this); strip.setOrientation(LinearLayout.HORIZONTAL);
@@ -247,7 +337,7 @@ public final class JellyfinActivity extends Activity {
             long position = item.optJSONObject("UserData") == null ? 0 : item.optJSONObject("UserData").optLong("PlaybackPositionTicks");
             long duration = item.optLong("RunTimeTicks");
             LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(4), dp(4), dp(4), dp(8));
-            ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(Home.CARD_HI, dp(8)));
+            ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(cardColor()_HI, dp(8)));
             int shelfPosterWidth = compactPhoneLayout() ? dp(92) : dp(104);
             card.addView(poster, new LinearLayout.LayoutParams(shelfPosterWidth, shelfPosterWidth * 3 / 2));
             if (withProgress) {
