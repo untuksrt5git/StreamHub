@@ -110,8 +110,10 @@ public final class JellyfinActivity extends Activity {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method); c.setConnectTimeout(9000); c.setReadTimeout(15000);
         c.setRequestProperty("Accept", "application/json");
-        c.setRequestProperty("X-Emby-Authorization", "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"" + deviceId + "\", Version=\"1.0\", Token=\"" + token + "\"");
-        c.setRequestProperty("Authorization", "MediaBrowser Token=" + token);
+        String authHeader = "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"" + deviceId + "\", Version=\"1.0\"";
+        if (token != null && !token.isEmpty()) authHeader += ", Token=\"" + token + "\"";
+        // Jellyfin requires client identity in Authorization even before a token is issued.
+        c.setRequestProperty("Authorization", authHeader);
         if (body != null) {
             c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json");
             try (OutputStream os = c.getOutputStream()) { os.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
