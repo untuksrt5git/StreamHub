@@ -2193,7 +2193,7 @@ public class PlayerActivity extends Activity {
             if (stream == null || !wantedType.equalsIgnoreCase(stream.optString("Type"))) continue;
             int index = stream.optInt("Index", -1);
             String id = stream.optString("Id", "");
-            if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index)) || formatId.equals(id))) return index;
+            if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index)) || formatId.equals("jellyfin-" + index) || formatId.equals(id))) return index;
             String streamLang = stream.optString("Language", "");
             if (!lang.isEmpty() && !streamLang.isEmpty() && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang)) {
                 if (fallback < 0) fallback = index;
@@ -2247,6 +2247,7 @@ public class PlayerActivity extends Activity {
             if (getIntent().hasExtra("jellyfinItemId")) {
                 if (type == C.TRACK_TYPE_AUDIO) jellyfinAudioStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
                 if (type == C.TRACK_TYPE_TEXT) jellyfinSubtitleStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                reportJellyfin("Progress");
             }
             // A language picked for the audio becomes the one every next video starts in, when it has it
             if (type == C.TRACK_TYPE_AUDIO && picks.get(i) != null) {
