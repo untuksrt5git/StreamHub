@@ -1368,24 +1368,47 @@ public class PlayerActivity extends Activity {
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
         try { jellyfinStreams = new org.json.JSONArray(getIntent().getStringExtra("jellyfinMediaStreams")); }
         catch (Exception ignored) { jellyfinStreams = new org.json.JSONArray(); }
-        // Register Jellyfin external subtitle resources before Media3 prepares the item.
+        // Register every Jellyfin external subtitle before prepare(). DeliveryUrl can be absent
+        // on some server responses; in that case use Jellyfin's documented subtitle stream route.
+        String jellyfinServer = getIntent().getStringExtra("jellyfinServer");
+        String jellyfinItemId = getIntent().getStringExtra("jellyfinItemId");
+        String jellyfinMediaSourceId = getIntent().getStringExtra("jellyfinMediaSourceId");
         for (int si = 0; si < jellyfinStreams.length(); si++) {
             org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
             if (stream == null || !"Subtitle".equalsIgnoreCase(stream.optString("Type")) || !stream.optBoolean("IsExternal", false)) continue;
-            String delivery = stream.optString("DeliveryUrl", "");
-            if (delivery.isEmpty()) continue;
-            String subtitleUrl = delivery.startsWith("http") ? delivery : getIntent().getStringExtra("jellyfinServer") + (delivery.startsWith("/") ? "" : "/") + delivery;
+            int streamIndex = stream.optInt("Index", -1);
+            if (streamIndex < 0) continue;
+            String delivery = stream.optString("DeliveryUrl", "").trim();
             String codec = stream.optString("Codec", "").toLowerCase(Locale.ROOT);
+            String format = codec.contains("ass") ? "ass" : codec.contains("ssa") ? "ssa"
+                : codec.contains("vtt") ? "vtt" : codec.contains("subrip") ? "subrip" : "srt";
+            if (delivery.isEmpty() && jellyfinServer != null && jellyfinItemId != null && jellyfinMediaSourceId != null) {
+                delivery = "/Videos/" + Uri.encode(jellyfinItemId) + "/" + Uri.encode(jellyfinMediaSourceId)
+                    + "/Subtitles/" + streamIndex + "/0/Stream." + format;
+            }
+            if (delivery.isEmpty()) continue;
+            String subtitleUrl;
+            if (delivery.matches("(?i)^https?://.*")) subtitleUrl = delivery;
+            else {
+                try {
+                    java.net.URI base = new java.net.URI(jellyfinServer.endsWith("/") ? jellyfinServer : jellyfinServer + "/");
+                    subtitleUrl = base.resolve(delivery).toString();
+                } catch (Exception invalidUrl) {
+                    subtitleUrl = jellyfinServer + (delivery.startsWith("/") ? "" : "/") + delivery;
+                }
+            }
             String path = delivery.toLowerCase(Locale.ROOT);
-            String subMime = codec.contains("ass") || codec.contains("ssa") || path.endsWith(".ass") || path.endsWith(".ssa") ? MimeTypes.TEXT_SSA
-                : codec.contains("vtt") || path.endsWith(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
-            String lang = stream.optString("Language", "und");
-            String label = stream.optString("DisplayTitle", stream.optString("Title", lang));
+            String subMime = codec.contains("ass") || codec.contains("ssa") || path.contains(".ass") || path.contains(".ssa") ? MimeTypes.TEXT_SSA
+                : codec.contains("vtt") || path.contains(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
+            String lang = stream.optString("Language", "").trim();
+            if (lang.isEmpty() || "null".equalsIgnoreCase(lang)) lang = "und";
+            String label = jellyfinSubtitleMetadataLabel(stream, streamIndex, true);
             int flags = (stream.optBoolean("IsDefault", false) ? C.SELECTION_FLAG_DEFAULT : 0)
                 | (stream.optBoolean("IsForced", false) ? C.SELECTION_FLAG_FORCED : 0);
-            subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
-                .setId("jellyfin-" + stream.optInt("Index", si)).setMimeType(subMime)
-                .setLanguage(lang).setLabel(label).setSelectionFlags(flags).build());
+            MediaItem.SubtitleConfiguration.Builder config = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
+                .setId("jellyfin-" + streamIndex).setMimeType(subMime).setLabel(label).setSelectionFlags(flags);
+            if (!lang.equals("und")) config.setLanguage(lang);
+            subs.add(config.build());
         }
         List<String> found = getIntent().getStringArrayListExtra("subs");
         JSONObject pageSubLabels, pageSubFormats, pageSubLanguages;
@@ -2218,6 +2241,31 @@ public class PlayerActivity extends Activity {
         if (subtitle >= 0) jellyfinSubtitleStreamIndex = subtitle;
     }
 
+    String jellyfinSubtitleMetadataLabel(org.json.JSONObject stream, int index, boolean external) {
+        String[] keys = {"DisplayTitle", "Title", "Language", "Codec", "Format"};
+        for (String key : keys) {
+            String value = stream.optString(key, "").trim();
+            if (!value.isEmpty() && !"null".equalsIgnoreCase(value) && !"und".equalsIgnoreCase(value)) return value;
+        }
+        return "Subtitle #" + index + (external ? " · Eksternal" : " · Internal");
+    }
+
+    String jellyfinSubtitleLabel(androidx.media3.common.Format format, int number) {
+        int index = jellyfinIndexForFormat(C.TRACK_TYPE_TEXT, format);
+        if (index >= 0) {
+            for (int i = 0; i < jellyfinStreams.length(); i++) {
+                org.json.JSONObject stream = jellyfinStreams.optJSONObject(i);
+                if (stream != null && "Subtitle".equalsIgnoreCase(stream.optString("Type"))
+                    && stream.optInt("Index", -1) == index) {
+                    String metadata = jellyfinSubtitleMetadataLabel(stream, index, stream.optBoolean("IsExternal", false));
+                    if (metadata != null && !metadata.isEmpty()) return metadata;
+                }
+            }
+        }
+        String label = labelOf(format, R.string.player_subs_n, number);
+        return label == null || label.trim().isEmpty() ? "Subtitle #" + number : label;
+    }
+
     int jellyfinIndexForFormat(int trackType, androidx.media3.common.Format format) {
         String wantedType = trackType == C.TRACK_TYPE_AUDIO ? "Audio" : "Subtitle";
         String lang = format.language == null ? "" : androidx.media3.common.util.Util.normalizeLanguageCode(format.language);
@@ -2249,7 +2297,10 @@ public class PlayerActivity extends Activity {
             for (int t = 0; t < g.length; t++) {
                 if (!g.isTrackSupported(t)) continue;
                 androidx.media3.common.Format f = g.getTrackFormat(t);
-                String label = labelOf(f, type == C.TRACK_TYPE_TEXT ? R.string.player_subs_n : R.string.player_audio_n, ++n);
+                ++n;
+                String label = type == C.TRACK_TYPE_TEXT && getIntent().hasExtra("jellyfinItemId")
+                    ? jellyfinSubtitleLabel(f, n)
+                    : labelOf(f, type == C.TRACK_TYPE_TEXT ? R.string.player_subs_n : R.string.player_audio_n, n);
                 labels.add(label + (g.isTrackSelected(t) ? "  ✓" : ""));
                 picks.add(new TrackSelectionOverride(tg, t));
                 plain.add(label);
