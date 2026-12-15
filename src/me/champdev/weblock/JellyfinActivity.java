@@ -267,7 +267,7 @@ public final class JellyfinActivity extends Activity {
                     String overview = item.optString("Overview", "No description available.");
                     String type = item.optString("Type");
                     String year = item.optString("ProductionYear");
-                    String summary = (year.isEmpty() ? "" : year + " · ") + type + "\\n\\n" + android.text.Html.fromHtml(overview, android.text.Html.FROM_HTML_MODE_COMPACT).toString();
+                    String summary = (year.isEmpty() ? "" : year + " · ") + type + "\\n\\n" + android.text.Html.fromHtml(overview).toString();
                     AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setMessage(summary)
                         .setNegativeButton("Close", null)
                         .setPositiveButton("Play", (d,w) -> { if ("Series".equals(type)) loadSeasons(itemId, title); else play(itemId, title); }).create();
@@ -280,7 +280,7 @@ public final class JellyfinActivity extends Activity {
     void addPoster(String itemId, String title, String year, Runnable action) {
         if (posterRow == null || posterRow.getChildCount() >= posterColumns) { posterRow = new LinearLayout(this); posterRow.setOrientation(LinearLayout.HORIZONTAL); LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2); rowLp.bottomMargin = dp(8); list.addView(posterRow, rowLp); }
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL); card.setPadding(dp(4), dp(4), dp(4), dp(6)); card.setBackground(Home.rounded(Home.CARD, dp(10))); card.setClickable(true); card.setFocusable(true); card.setOnClickListener(v -> action.run());
-        ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(Home.CARD_HI, dp(8))); poster.setAdjustViewBounds(false); LinearLayout.LayoutParams imageLp = new LinearLayout.LayoutParams(-1, dp(App.tv ? 210 : 150)); card.addView(poster, imageLp);
+        ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(Home.CARD_HI, dp(8))); poster.setAdjustViewBounds(false); int posterWidth = Math.max(dp(72), getResources().getDisplayMetrics().widthPixels / posterColumns - dp(24)); LinearLayout.LayoutParams imageLp = new LinearLayout.LayoutParams(-1, posterWidth * 3 / 2); card.addView(poster, imageLp);
         TextView label = text(title + (year.isEmpty() ? "" : "\n" + year), App.tv ? 13 : 11); label.setGravity(Gravity.CENTER); label.setMaxLines(2); label.setPadding(dp(2), dp(5), dp(2), dp(2)); card.addView(label, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(0, -2, 1); cardLp.setMargins(dp(3), 0, dp(3), 0); posterRow.addView(card, cardLp);
         App.io.execute(() -> { try { String imgUrl = server + "/Items/" + itemId + "/Images/Primary?maxWidth=360"; HttpURLConnection conn = (HttpURLConnection) new URL(imgUrl).openConnection(); conn.setConnectTimeout(9000); conn.setReadTimeout(15000); conn.setRequestProperty("X-Emby-Token", token); conn.setRequestProperty("Authorization", "MediaBrowser Token=" + token); InputStream in = conn.getInputStream(); android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(in); in.close(); conn.disconnect(); if (bitmap != null) runOnUiThread(() -> poster.setImageBitmap(bitmap)); } catch (Exception ignored) { } });
