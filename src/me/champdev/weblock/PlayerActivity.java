@@ -134,13 +134,13 @@ public class PlayerActivity extends Activity {
     private float shownFps;
 
     long startedAt;   // where this video was resumed (0: from the start)
-    boolean jellyfinStarted, jellyfinStopped;
+    boolean jellyfinStarted, jellyfinStopped, jellyfinResumePending;\n    long jellyfinResumeTargetMs;\n    long lastJellyfinReportAt;
     int saveTicks;
     final Runnable tick = new Runnable() {
         @Override public void run() {
             update();
             checkSkip();
-            if (++saveTicks >= 20) { saveTicks = 0; if (player != null && player.isPlaying()) savePosition(); }   // every 10 s: a killed app still has the place
+            if (++saveTicks >= 10) { saveTicks = 0; if (player != null && player.isPlaying()) savePosition(); }   // every 10 s: a killed app still has the place
             if (Math.round(measuredFps) != Math.round(shownFps)) { shownFps = measuredFps; refreshChips(); }
             App.main.postDelayed(this, 500);
         }
@@ -1430,6 +1430,12 @@ public class PlayerActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
+                if (s == Player.STATE_READY && jellyfinResumePending && player != null) {
+                    player.seekTo(jellyfinResumeTargetMs);
+                    jellyfinResumePending = false;
+                    say(App.t(R.string.player_resumed_at, clock(jellyfinResumeTargetMs)));
+                }
+                if (s == Player.STATE_READY && getIntent().hasExtra("jellyfinItemId") && !jellyfinStarted) reportJellyfin("Playing");
                 spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (s == Player.STATE_READY && getIntent().hasExtra("mime")) Iptv.played(channel());
                 if (s == Player.STATE_READY && !scrobbled && player.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
@@ -1446,6 +1452,8 @@ public class PlayerActivity extends Activity {
             // Play and pause by the user (not buffering) go to Simkl; leaving the player sends the stop
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
                 if (scrobbled && !isFinishing()) scrobble(play ? "start" : "pause");
+                if (getIntent().hasExtra("jellyfinItemId") && jellyfinStarted && !isFinishing())
+                    reportJellyfin("Progress");
             }
 
             @Override public void onIsPlayingChanged(boolean playing) {
@@ -1692,10 +1700,14 @@ public class PlayerActivity extends Activity {
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
-        if (at != null && (at > 10000 || (getIntent().hasExtra("jellyfinItemId") && at > 0))) player.setMediaItem(item.build(), at); else player.setMediaItem(item.build());
+        if (getIntent().hasExtra("jellyfinItemId") && at != null && at > 0) {
+            jellyfinResumePending = true;
+            jellyfinResumeTargetMs = at;
+            player.setMediaItem(item.build());
+        } else if (at != null && at > 10000) player.setMediaItem(item.build(), at);
+        else player.setMediaItem(item.build());
         player.prepare();
         player.play();
-        if (getIntent().hasExtra("jellyfinItemId")) reportJellyfin("Playing");
         episodeLine();
         loadSeries();
         showControls();
@@ -3145,6 +3157,7 @@ public class PlayerActivity extends Activity {
         final long durationTicks = player == null || player.getDuration() == C.TIME_UNSET ? 0 : Math.max(0, player.getDuration()) * 10000L;
         final String mediaSourceId = in.getStringExtra("jellyfinMediaSourceId");
         final String playSessionId = in.getStringExtra("jellyfinPlaySessionId");
+        final String userId = in.getStringExtra("jellyfinUserId");
         final boolean paused = player == null || !player.isPlaying();
         App.io.execute(() -> {
             HttpURLConnection connection = null;
@@ -3152,8 +3165,11 @@ public class PlayerActivity extends Activity {
                 JSONObject body = new JSONObject().put("ItemId", itemId)
                     .put("PositionTicks", positionTicks).put("PlayMethod", "DirectPlay")
                     .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
+                if (event.equals("Playing")) body.put("RepeatMode", "RepeatNone").put("PlaybackOrder", "Default");
+                if (event.equals("Stopped")) body.put("Failed", false);
                 if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
                 if (playSessionId != null && !playSessionId.isEmpty()) body.put("PlaySessionId", playSessionId);
+                if (userId != null && !userId.isEmpty()) body.put("SessionId", userId);
                 if (durationTicks > 0) body.put("RunTimeTicks", durationTicks);
                 connection = (HttpURLConnection) new java.net.URL(host + endpoint).openConnection();
                 connection.setRequestMethod("POST");
@@ -3163,11 +3179,18 @@ public class PlayerActivity extends Activity {
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setRequestProperty("Accept", "application/json");
                 connection.setRequestProperty("X-Emby-Token", authToken);
+                connection.setRequestProperty("X-Emby-Authorization", "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"StreamHub-Jellyfin-Android\", Version=\"1.0\", Token=\"" + authToken + "\"");
                 connection.setRequestProperty("Authorization", "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"StreamHub-Jellyfin-Android\", Version=\"1.0\", Token=\"" + authToken + "\"");
                 try (java.io.OutputStream output = connection.getOutputStream()) {
                     output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
-                connection.getResponseCode();
+                int response = connection.getResponseCode();
+                if (response < 200 || response >= 300) {
+                    String detail = "";
+                    java.io.InputStream errorStream = connection.getErrorStream();
+                    if (errorStream != null) { byte[] bytes = errorStream.readNBytes(1024); detail = new String(bytes, java.nio.charset.StandardCharsets.UTF_8); errorStream.close(); }
+                    Log.w(TAG, "Jellyfin " + event + " HTTP " + response + " " + detail);
+                }
             } catch (Exception error) {
                 Log.w(TAG, "Jellyfin " + event + " report failed: " + error.getMessage());
             } finally {
