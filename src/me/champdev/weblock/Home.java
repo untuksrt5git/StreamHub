@@ -1946,6 +1946,12 @@ public class Home extends Activity {
         boolean local = Catalog.languages(region).length > 0;
         regionValue.setText(local ? new java.util.Locale("", region).getDisplayCountry() : App.t(App.prefs.getString("region", "").equals("-") ? R.string.home_off : R.string.warp_dns_auto));
         regionValue.setTextColor(local ? GREEN : MUTED);
+        TextView jellyfinValue = new TextView(this);
+        boolean jellyfinConnected = !App.prefs.getString("jellyfin_token", "").isEmpty();
+        secBox.addView(settingRow(R.drawable.ic_p_servers, "Jellyfin", "Connect your Jellyfin server and browse its library", jellyfinValue,
+            v -> startActivity(new Intent(this, JellyfinActivity.class))));
+        jellyfinValue.setText(App.t(jellyfinConnected ? R.string.home_ready : R.string.home_connect));
+        jellyfinValue.setTextColor(jellyfinConnected ? GREEN : ACCENT);
         section(App.t(R.string.home_connection), R.drawable.ic_shield);
         warpValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_shield_check, "WARP", App.t(R.string.home_warp_help), warpValue, v -> toggleWarp()));
