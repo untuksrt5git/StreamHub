@@ -212,9 +212,9 @@ public final class JellyfinActivity extends Activity {
         App.io.execute(() -> {
             try {
                 JSONObject resume = request("GET", "/Users/" + userId + "/Items/Resume", null,
-                    "Limit=8&MediaTypes=Video&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData");
+                    "Limit=8&IncludeItemTypes=" + libraryType + "&MediaTypes=Video&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData");
                 JSONObject recent = request("GET", "/Users/" + userId + "/Items", null,
-                    "Recursive=true&IncludeItemTypes=Movie%2CSeries&SortBy=DateCreated&SortOrder=Descending&Limit=8&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData");
+                    "Recursive=true&IncludeItemTypes=" + libraryType + "&SortBy=DateCreated&SortOrder=Descending&Limit=8&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData");
                 JSONArray resumeItems = resume.optJSONArray("Items");
                 JSONArray recentItems = recent.optJSONArray("Items");
                 runOnUiThread(() -> {
