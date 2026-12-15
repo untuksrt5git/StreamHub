@@ -171,7 +171,9 @@ public final class JellyfinActivity extends Activity {
         if (token.isEmpty() || userId.isEmpty()) { connectionDialog(); return; }
         requestGeneration++; startIndex = 0; totalItems = 0; pageLoading = false; list.removeAllViews(); posterRow = null; loadMoreButton = null;
         if (searchBox != null) searchBox.setHint("Search " + (libraryType.equals("Movie") ? "movies" : "series") + "…");
-        status.setText("Loading Jellyfin " + libraryType + " library…"); loadItemsPage();
+        status.setText("Loading Jellyfin " + libraryType + " library…");
+        if (searchTerm.isEmpty()) loadHighlights();
+        loadItemsPage();
     }
 
     void loadItemsPage() {
@@ -193,13 +195,85 @@ public final class JellyfinActivity extends Activity {
                     posterColumns = App.tv ? 5 : 3;
                     for (int i = 0; i < items.length(); i++) { JSONObject item = items.optJSONObject(i); if (item == null) continue;
                         String id = item.optString("Id"), name = item.optString("Name"), type = item.optString("Type"), year = item.optString("ProductionYear");
-                        addPoster(id, name, year, () -> { if ("Series".equals(type)) loadSeasons(id, name); else play(id, name); }); }
+                        addPoster(id, name, year, () -> openItemDetail(id, name)); }
                     startIndex += items.length();
                     if (startIndex < totalItems) { loadMoreButton = text("Load " + Math.min(250, totalItems - startIndex) + " more  ·  " + startIndex + " / " + totalItems, 14); loadMoreButton.setGravity(Gravity.CENTER); loadMoreButton.setBackground(Home.rounded(Home.CARD_HI, dp(12)));
                         loadMoreButton.setOnClickListener(v -> { if (loadMoreButton != null) loadMoreButton.setText("Loading…"); loadItemsPage(); }); LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(dp(8), dp(10), dp(8), dp(16)); list.addView(loadMoreButton, lp);
                     } else { TextView end = text("All " + totalItems + " " + (libraryType.equals("Movie") ? "movies" : "series") + " loaded", 12); end.setGravity(Gravity.CENTER); end.setTextColor(Home.MUTED); list.addView(end); }
                 });
             } catch (Exception e) { runOnUiThread(() -> { if (generation == requestGeneration) { pageLoading = false; status.setText("Jellyfin error: " + e.getMessage()); } }); }
+        });
+    }
+
+    void loadHighlights() {
+        final int generation = requestGeneration;
+        App.io.execute(() -> {
+            try {
+                JSONObject resume = request("GET", "/Users/" + userId + "/Items/Resume", null,
+                    "Limit=8&MediaTypes=Video&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData");
+                JSONObject recent = request("GET", "/Users/" + userId + "/Items", null,
+                    "Recursive=true&IncludeItemTypes=Movie%2CSeries&SortBy=DateCreated&SortOrder=Descending&Limit=8&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData");
+                JSONArray resumeItems = resume.optJSONArray("Items");
+                JSONArray recentItems = recent.optJSONArray("Items");
+                runOnUiThread(() -> {
+                    if (generation != requestGeneration || !searchTerm.isEmpty()) return;
+                    LinearLayout highlights = new LinearLayout(this); highlights.setOrientation(LinearLayout.VERTICAL);
+                    if (resumeItems != null && resumeItems.length() > 0) addHighlightRow(highlights, "CONTINUE WATCHING", resumeItems, true);
+                    if (recentItems != null && recentItems.length() > 0) addHighlightRow(highlights, "NEWLY ADDED", recentItems, false);
+                    if (highlights.getChildCount() > 0) list.addView(highlights, 0);
+                });
+            } catch (Exception ignored) { }
+        });
+    }
+
+    void addHighlightRow(LinearLayout parent, String heading, JSONArray items, boolean withProgress) {
+        TextView title = text(heading, 14); title.setTextColor(Home.ACCENT); parent.addView(title);
+        android.widget.HorizontalScrollView horizontal = new android.widget.HorizontalScrollView(this);
+        horizontal.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip = new LinearLayout(this); strip.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i); if (item == null) continue;
+            String id = item.optString("Id"), name = item.optString("Name"), year = item.optString("ProductionYear");
+            long position = item.optJSONObject("UserData") == null ? 0 : item.optJSONObject("UserData").optLong("PlaybackPositionTicks");
+            long duration = item.optLong("RunTimeTicks");
+            LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(4), dp(4), dp(4), dp(8));
+            ImageView poster = new ImageView(this); poster.setScaleType(ImageView.ScaleType.CENTER_CROP); poster.setBackground(Home.rounded(Home.CARD_HI, dp(8)));
+            card.addView(poster, new LinearLayout.LayoutParams(dp(104), dp(156)));
+            if (withProgress) {
+                android.widget.ProgressBar progress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                progress.setMax(100); progress.setProgress(duration > 0 ? (int)Math.max(0, Math.min(100, position * 100L / duration)) : 0);
+                card.addView(progress, new LinearLayout.LayoutParams(dp(104), dp(4)));
+            }
+            TextView caption = text(name + (year.isEmpty() ? "" : "\\n" + year), 11); caption.setMaxLines(2); caption.setWidth(dp(104)); card.addView(caption);
+            card.setOnClickListener(v -> openItemDetail(id, name)); strip.addView(card);
+            App.io.execute(() -> {
+                try {
+                    HttpURLConnection conn = (HttpURLConnection)new URL(server + "/Items/" + id + "/Images/Primary?maxWidth=240").openConnection();
+                    conn.setConnectTimeout(9000); conn.setReadTimeout(15000); conn.setRequestProperty("X-Emby-Token", token);
+                    android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(conn.getInputStream()); conn.disconnect();
+                    if (bitmap != null) runOnUiThread(() -> poster.setImageBitmap(bitmap));
+                } catch (Exception ignored) { }
+            });
+        }
+        horizontal.addView(strip); parent.addView(horizontal);
+    }
+
+    void openItemDetail(String itemId, String title) {
+        status.setText("Loading details…");
+        App.io.execute(() -> {
+            try {
+                JSONObject item = request("GET", "/Users/" + userId + "/Items/" + itemId, null, "Fields=Overview%2CGenres%2CProductionYear%2CRunTimeTicks%2CUserData");
+                runOnUiThread(() -> {
+                    String overview = item.optString("Overview", "No description available.");
+                    String type = item.optString("Type");
+                    String year = item.optString("ProductionYear");
+                    String summary = (year.isEmpty() ? "" : year + " · ") + type + "\\n\\n" + android.text.Html.fromHtml(overview, android.text.Html.FROM_HTML_MODE_COMPACT).toString();
+                    AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setMessage(summary)
+                        .setNegativeButton("Close", null)
+                        .setPositiveButton("Play", (d,w) -> { if ("Series".equals(type)) loadSeasons(itemId, title); else play(itemId, title); }).create();
+                    dialog.show();
+                });
+            } catch (Exception e) { runOnUiThread(() -> status.setText("Detail error: " + e.getMessage())); }
         });
     }
 
