@@ -1455,6 +1455,7 @@ public class PlayerActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
+                if (s == Player.STATE_READY && getIntent().hasExtra("jellyfinItemId")) syncJellyfinTrackIndexes();
                 if (s == Player.STATE_READY && jellyfinResumePending && player != null) {
                     player.seekTo(jellyfinResumeTargetMs);
                     jellyfinResumePending = false;
@@ -2163,6 +2164,23 @@ public class PlayerActivity extends Activity {
             player.setTrackSelectionParameters(b.build());
             say(labels.get(i));
         });
+    }
+
+    void syncJellyfinTrackIndexes() {
+        if (player == null || jellyfinStreams == null) return;
+        int audio = -1, subtitle = -1;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            int type = group.getType();
+            if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSelected(i)) continue;
+                int index = jellyfinIndexForFormat(type, group.getTrackFormat(i));
+                if (type == C.TRACK_TYPE_AUDIO && audio < 0) audio = index;
+                if (type == C.TRACK_TYPE_TEXT && subtitle < 0) subtitle = index;
+            }
+        }
+        if (audio >= 0) jellyfinAudioStreamIndex = audio;
+        if (subtitle >= 0) jellyfinSubtitleStreamIndex = subtitle;
     }
 
     int jellyfinIndexForFormat(int trackType, androidx.media3.common.Format format) {
@@ -3214,8 +3232,8 @@ public class PlayerActivity extends Activity {
                 JSONObject body = new JSONObject().put("ItemId", itemId)
                     .put("PositionTicks", positionTicks).put("PlayMethod", "DirectPlay")
                     .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
-                if (jellyfinAudioStreamIndex >= 0) body.put("AudioStreamIndex", jellyfinAudioStreamIndex);
-                if (jellyfinSubtitleStreamIndex >= 0) body.put("SubtitleStreamIndex", jellyfinSubtitleStreamIndex);
+                body.put("AudioStreamIndex", jellyfinAudioStreamIndex >= 0 ? jellyfinAudioStreamIndex : org.json.JSONObject.NULL);
+                body.put("SubtitleStreamIndex", jellyfinSubtitleStreamIndex >= 0 ? jellyfinSubtitleStreamIndex : org.json.JSONObject.NULL);
                 if (event.equals("Playing")) body.put("RepeatMode", "RepeatNone").put("PlaybackOrder", "Default");
                 if (event.equals("Stopped")) body.put("Failed", false);
                 if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
