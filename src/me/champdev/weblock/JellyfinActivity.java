@@ -84,6 +84,7 @@ public final class JellyfinActivity extends Activity {
             })
             .setPositiveButton("Connect", (d,w) -> {
                 server = address.getText().toString().trim().replaceAll("/+$", "");
+                if (!server.matches("(?i)^https?://.*")) server = "http://" + server;
                 String u = username.getText().toString().trim(), pw = password.getText().toString();
                 if (server.isEmpty() || u.isEmpty() || pw.isEmpty()) { toast("Enter server, username and password."); return; }
                 status.setText("Signing in…");
