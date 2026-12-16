@@ -73,8 +73,13 @@ final class PublicMediaDataSource implements DataSource {
                 boolean sameOrigin = sameOrigin(original, target);
                 applyHeaders(connection, defaultHeaders, sameOrigin);
                 applyHeaders(connection, spec.httpRequestHeaders, sameOrigin);
-                String cookie = CookieManager.getInstance().getCookie(target.toExternalForm());
-                if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+                // WebView cookies are session credentials. Keep them on the original
+                // media origin only; a redirect to a different host must not gain
+                // access to cookies already stored for that destination.
+                if (sameOrigin) {
+                    String cookie = CookieManager.getInstance().getCookie(target.toExternalForm());
+                    if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+                }
                 if (spec.position > 0 || spec.length != C.LENGTH_UNSET) {
                     String range = "bytes=" + spec.position + "-";
                     if (spec.length != C.LENGTH_UNSET) range += Long.toString(spec.position + spec.length - 1);
