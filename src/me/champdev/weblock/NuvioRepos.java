@@ -257,7 +257,8 @@ final class NuvioRepos {
                 ||raw.optBoolean("requiresAuth",false)||raw.optBoolean("requiresApiKey",false)
                 ||raw.optBoolean("requiresToken",false)||raw.optBoolean("requiresSetup",false))return true;
         String key=id.toLowerCase(java.util.Locale.ROOT);
-        if(key.contains("showbox")||key.contains("torrentio")||key.equals("torrents"))return true;
+        if (key.contains("showbox") || key.contains("moviebox") || key.contains("torrent")
+                || key.contains("debrid") || key.contains("torbox") || key.contains("premiumize")) return true;
         JSONArray required=raw.optJSONArray("requiredSettings");
         if(required!=null&&required.length()>0)return true;
         JSONArray settingsList=raw.optJSONArray("settings");
@@ -282,8 +283,10 @@ final class NuvioRepos {
         String hint=raw.optString("setupHint","").trim();
         if(!hint.isEmpty())return hint;
         String key=id.toLowerCase(java.util.Locale.ROOT);
-        if(key.contains("showbox"))return "Memerlukan token akun/layanan.";
-        if(key.contains("torrentio")||key.equals("torrents"))return "P2P/magnet; memerlukan layanan debrid untuk pemutaran.";
+        if (key.contains("showbox")) return "Memerlukan token akun/layanan.";
+        if (key.contains("moviebox")) return "Memerlukan konfigurasi/token layanan; aktifkan setelah pengaturan selesai.";
+        if (key.contains("torrent") || key.contains("debrid") || key.contains("torbox") || key.contains("premiumize"))
+            return "Provider torrent/debrid; memerlukan layanan debrid atau kredensial terkait untuk pemutaran.";
         if(requiresManualSetup(raw,id))return "Memerlukan pengaturan, token, atau kredensial tambahan.";
         return "";
     }
