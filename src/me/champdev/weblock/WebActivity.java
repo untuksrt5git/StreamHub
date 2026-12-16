@@ -196,9 +196,11 @@ public class WebActivity extends Activity {
         }
 
         @Override public void onPermissionRequest(PermissionRequest r) {
-            List<String> ok = new ArrayList<>();   // what needs no device permission, such as protected (DRM) video
+            // Streaming sites may need the protected-media identifier for DRM.
+            // Do not grant unknown future WebView capabilities by default.
+            List<String> ok = new ArrayList<>();
             for (String res : r.getResources())
-                if (!res.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && !res.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ok.add(res);
+                if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) ok.add(res);
             if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
         }
 
