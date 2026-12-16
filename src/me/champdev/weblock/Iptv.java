@@ -39,7 +39,10 @@ final class Iptv {
             connection.setReadTimeout(readMs);
             connection.setRequestProperty("User-Agent", userAgent == null || userAgent.isEmpty()
                 ? "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36" : userAgent);
-            if (referer != null && !referer.isEmpty()) connection.setRequestProperty("Referer", referer);
+            // A playlist's Referer may contain signed query parameters; do not leak it
+            // to a different redirect origin.
+            if (referer != null && !referer.isEmpty() && sameOrigin(initial, current))
+                connection.setRequestProperty("Referer", referer);
             int code;
             try { code = connection.getResponseCode(); }
             catch (IOException error) { connection.disconnect(); throw error; }
@@ -56,6 +59,13 @@ final class Iptv {
             return connection;
         }
         throw new IOException("Too many IPTV redirects");
+    }
+
+    private static boolean sameOrigin(java.net.URL a, java.net.URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
     }
 
     static String download(String url) throws IOException {
