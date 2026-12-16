@@ -27,6 +27,10 @@ public final class NuvioNetworkGuardTest {
 
     public static void main(String[] args) throws Exception {
         blocked("IPv4 loopback", "http://127.0.0.1/");
+        blocked("IPv4 shortened loopback notation", "http://127.1/");
+        blocked("IPv4 integer loopback notation", "http://2130706433/");
+        blocked("IPv4 hexadecimal loopback notation", "http://0x7f000001/");
+        blocked("IPv4 octal loopback notation", "http://0177.0.0.1/");
         blocked("RFC1918 private address", "http://192.168.1.1/");
         blocked("shared address space", "http://100.64.0.1/");
         blocked("link local", "http://169.254.1.1/");
@@ -61,6 +65,7 @@ public final class NuvioNetworkGuardTest {
         blocked("home.arpa suffix", "http://router.home.arpa/");
         blocked("onion suffix", "http://hidden.onion/");
         blocked("absolute localhost name", "http://localhost./");
+        blocked("mixed-case local suffix with terminal dot", "http://printer.LOCAL./");
         blocked("reserved test suffix", "http://provider.test/");
         blocked("reserved invalid suffix", "http://provider.invalid/");
         blocked("URL credentials", "https://user:pass@example.com/");
