@@ -1539,8 +1539,38 @@ public class PlayerActivity extends Activity {
             return cookie == null || cookie.isEmpty()
                 ? spec : spec.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
         });
+        // Media3 may follow HTTP redirects inside DefaultHttpDataSource. Validate the
+        // effective response URI after open as well, before any bytes are handed to the decoder.
+        // Combined with the pre-request resolver above, this blocks redirect escapes for
+        // Jellyfin and prevents ordinary streams from reaching private/LAN destinations.
+        DataSource.Factory guardedWeb = () -> new DataSource() {
+            final DataSource upstream = web.createDataSource();
+            @Override public long open(androidx.media3.datasource.DataSpec spec) throws IOException {
+                long length = upstream.open(spec);
+                android.net.Uri effective = upstream.getUri();
+                try {
+                    if (effective == null) throw new SecurityException("Missing effective media URL");
+                    if (jellyfinPlayback) JellyfinNetworkPolicy.validateMedia(PlayerActivity.this,
+                        guardedJellyfinServer, effective.toString());
+                    else NuvioNetworkGuard.validate(new URL(effective.toString()));
+                    return length;
+                } catch (Exception blocked) {
+                    try { upstream.close(); } catch (Exception ignored) { }
+                    throw new IOException("Media redirect was blocked by StreamHub network policy", blocked);
+                }
+            }
+            @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+                return upstream.read(buffer, offset, length);
+            }
+            @Override public android.net.Uri getUri() { return upstream.getUri(); }
+            @Override public Map<String, List<String>> getResponseHeaders() { return upstream.getResponseHeaders(); }
+            @Override public void addTransferListener(androidx.media3.datasource.TransferListener listener) {
+                upstream.addTransferListener(listener);
+            }
+            @Override public void close() throws IOException { upstream.close(); }
+        };
         // Keep AnantPlay's Unpng transport compatibility: some sites wrap video chunks as PNG images.
-        DataSource.Factory pieces = () -> new Unwrapped(web.createDataSource());
+        DataSource.Factory pieces = () -> new Unwrapped(guardedWeb.createDataSource());
         DataSource.Factory data = new androidx.media3.datasource.DefaultDataSource.Factory(this, pieces);   // downloaded subtitles are local files
 
         // IPTV passes its own media type ("" = let ExoPlayer read it off the URL); pages hand over HLS, DASH or a live FLV
