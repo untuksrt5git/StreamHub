@@ -198,26 +198,7 @@ final class Cast {
     // ---- TV: the receiver ----
 
     static void start(Context c) {
-        // LAN receiver deliberately disabled: StreamHub does not open a TCP port or advertise itself.
-        return;
-        /*new Thread(Cast::serve, "cast").start();
-        for (String type : new String[]{TYPE, LEGACY_TYPE, OLD_TYPE}) {
-            NsdServiceInfo info = new NsdServiceInfo();
-            // Some TVs refuse a second service with a name already announced (Google's remote uses the TV's name), so ours is prefixed
-            info.setServiceName(PREFIX + tvName(c));
-            info.setServiceType(type);
-            info.setPort(PORT);
-            try {
-                c.getSystemService(NsdManager.class).registerService(info, NsdManager.PROTOCOL_DNS_SD, new NsdManager.RegistrationListener() {
-                    @Override public void onServiceRegistered(NsdServiceInfo i) { Log.i(TAG, "announced as " + i.getServiceName()); }
-                    @Override public void onRegistrationFailed(NsdServiceInfo i, int e) { Log.w(TAG, "announce failed " + e); }
-                    @Override public void onServiceUnregistered(NsdServiceInfo i) { }
-                    @Override public void onUnregistrationFailed(NsdServiceInfo i, int e) { }
-                });
-            } catch (Exception e) { Log.w(TAG, e); }
-        }
-        // A foreground service keeps the process (and so the server) alive after AnantPlay is left; some TVs refuse it, the server runs anyway
-        try { c.startForegroundService(new Intent(c, Keep.class)); } catch (Exception e) { Log.w(TAG, "no foreground service: " + e); }*/
+        // LAN receiver intentionally disabled: no listening socket, mDNS advertisement, or keep-alive service.
     }
 
     static String tvName(Context c) {
@@ -442,29 +423,9 @@ final class Cast {
 
     /** Looks for AnantPlay TVs and Cast devices on the Wi-Fi, from app start (the phone), so the player's Cast button is ready. */
     static void discover(Context c, Runnable onChange) {
-        // LAN discovery (mDNS/SSDP) deliberately disabled.
-        changed = onChange;
-        if (onChange != null) onChange.run();
-        return;
-        /*
-        if (!finding.isEmpty()) return;
-        searchDlna();
-        NsdManager nsd = c.getSystemService(NsdManager.class);
-        for (String type : new String[]{TYPE, LEGACY_TYPE, OLD_TYPE, CHROMECAST}) {
-            Map<String, String> into = type.equals(CHROMECAST) ? chromecasts : tvs;   // a TV on both names is one entry (same name)
-            NsdManager.DiscoveryListener l = new NsdManager.DiscoveryListener() {
-                @Override public void onServiceFound(NsdServiceInfo i) { resolve(nsd, i, into, 0); }
-                @Override public void onServiceLost(NsdServiceInfo i) {
-                    // A Cast device is listed by its friendly name, which only the resolve gives; it is dropped on a Re-scan instead
-                    if (into == tvs) { synchronized (tvs) { tvs.remove(shown(i.getServiceName())); } changed.run(); }
-                }
-                @Override public void onDiscoveryStarted(String t) { }
-                @Override public void onDiscoveryStopped(String t) { }
-                @Override public void onStartDiscoveryFailed(String t, int e) { Log.w(TAG, "discovery failed " + t + " " + e); }
-                @Override public void onStopDiscoveryFailed(String t, int e) { }
-            };
-            try { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, l); finding.add(l); } catch (Exception e) { Log.w(TAG, e); }
-        } */
+        // LAN device discovery (mDNS/SSDP) intentionally disabled.
+        changed = onChange == null ? () -> { } : onChange;
+        changed.run();
     }
 
     // ponytail: one resolve at a time is all older Android allows, so a busy resolver retries; the newer callback API needs API 34
@@ -488,16 +449,8 @@ final class Cast {
 
     /** Re-scan: forget what was found and look again. */
     static void rescan(Context c) {
-        // No LAN devices are discovered in LAN-closed mode.
         synchronized (tvs) { tvs.clear(); chromecasts.clear(); renderers.clear(); }
         changed.run();
-        return;
-        /*NsdManager nsd = c.getSystemService(NsdManager.class);
-        for (NsdManager.DiscoveryListener l : finding) try { nsd.stopServiceDiscovery(l); } catch (Exception ignored) { }
-        finding.clear();
-        synchronized (tvs) { tvs.clear(); chromecasts.clear(); renderers.clear(); }
-        changed.run();
-        discover(c, changed);*/
     }
 
     static boolean any() { return false; }
@@ -510,15 +463,8 @@ final class Cast {
      * then Cast devices ("Name - Chromecast"). Each entry: label, kind ("app" or "cast"), name, host:port.
      */
     static List<String[]> targets() {
-        // Casting requires LAN discovery and a local HTTP relay; keep it unavailable.
+        // No LAN targets are exposed in LAN-closed mode.
         return new ArrayList<>();
-        /*List<String[]> out = new ArrayList<>();
-        synchronized (tvs) {
-            for (Map.Entry<String, String> t : tvs.entrySet()) out.add(new String[]{App.t(R.string.cast_label_app, t.getKey()), "app", t.getKey(), t.getValue()});
-            for (Map.Entry<String, String> c : chromecasts.entrySet()) out.add(new String[]{App.t(R.string.cast_label_chromecast, c.getKey()), "cast", c.getKey(), c.getValue()});
-            for (Map.Entry<String, String> d : renderers.entrySet()) out.add(new String[]{App.t(R.string.cast_label_dlna, d.getKey()), "dlna", d.getKey(), d.getValue()});
-        }
-        return out;*/
     }
 
     /** A TV being cast to, as the remote screen drives it. */
