@@ -157,7 +157,7 @@ final class WebsiteIndexer {
         URL initial = new URL(address), current = initial;
         validateHttpUrl(initial);
         for (int hop = 0; hop <= 5; hop++) {
-            if (!allowPrivateInitial || !sameOrigin(initial, current)) {
+            if (!allowPrivateInitial || !sameHost(initial, current)) {
                 try { NuvioNetworkGuard.validate(current); }
                 catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
             }
@@ -177,7 +177,7 @@ final class WebsiteIndexer {
                 validateHttpUrl(next);
                 if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
                     throw new java.io.IOException("Blocked HTTPS to HTTP site redirect");
-                if (!allowPrivateInitial || !sameOrigin(initial, next)) {
+                if (!allowPrivateInitial || !sameHost(initial, next)) {
                     try { NuvioNetworkGuard.validate(next); }
                     catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
                 }
@@ -196,11 +196,9 @@ final class WebsiteIndexer {
             throw new java.io.IOException("Invalid site URL");
     }
 
-    private static boolean sameOrigin(URL a, URL b) {
-        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
-        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
-        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
-            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    private static boolean sameHost(URL a, URL b) {
+        return a.getHost() != null && b.getHost() != null
+            && a.getHost().equalsIgnoreCase(b.getHost());
     }
 
     private static Page fetch(String address) {
