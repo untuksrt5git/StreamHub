@@ -433,9 +433,13 @@ public final class JellyfinActivity extends Activity {
             if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol))
                 throw new SecurityException("Unsupported Jellyfin image URL scheme");
             if (current.getUserInfo() != null) throw new SecurityException("Jellyfin image URL credentials are not allowed");
-            if (!origin.getHost().equalsIgnoreCase(current.getHost()))
-                throw new SecurityException("Jellyfin image redirects must stay on the configured server");
-            boolean sameOrigin = sameOrigin(origin, current);
+            // Jellyfin artwork is part of the configured server, not an arbitrary
+            // LAN resource. Require the complete origin (scheme, host and port)
+            // before opening each redirect hop; never follow a redirect to another
+            // local device or service, even without forwarding the token.
+            if (!sameOrigin(origin, current))
+                throw new SecurityException("Jellyfin image redirects must stay on the configured server origin");
+            boolean sameOrigin = true;
             if ("https".equalsIgnoreCase(origin.getProtocol()) && !"https".equalsIgnoreCase(protocol))
                 throw new SecurityException("Jellyfin image redirect downgraded HTTPS");
             HttpURLConnection conn = (HttpURLConnection) current.openConnection();
