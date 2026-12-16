@@ -96,7 +96,6 @@ final class CloudstreamImport {
                     repos.add(new Repo(name.isEmpty() ? url : name, url));
                 }
             } catch (Exception e) { problem = e.getMessage(); }
-            finally { if (c != null) c.disconnect(); }
             final List<Repo> result = repos;
             final String error = problem;
             home.runOnUiThread(() -> {
@@ -150,7 +149,6 @@ final class CloudstreamImport {
     }
 
     private static List<Entry> readManifest(String address) throws Exception {
-        try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = Warp.openPublic(address, 12000, 20000)) {
                 byte[] b = new byte[8192]; int n, total = 0;
@@ -183,7 +181,6 @@ final class CloudstreamImport {
                 if (!unique.containsKey(url)) unique.put(url, entry);
             }
             return new ArrayList<>(unique.values());
-        }
     }
 
     private static String domainFromIcon(String raw) {
