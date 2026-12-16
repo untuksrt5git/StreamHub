@@ -35,6 +35,9 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} default void onCheckpoint(List<JSONObject> streams, String provider, int nextOffset, int totalProviders) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
+    private static final int MAX_RESULT_JSON = 1024 * 1024;
+    private static final int MAX_STREAMS_PER_PROVIDER = 100;
+    private static final int MAX_TOTAL_STREAMS = 500;
     private static final int MAX_REQUEST_BODY = 256 * 1024;
     private static final int MAX_REQUEST_HEADERS = 16 * 1024;
     private static final int MAX_REQUEST_URL = 8192;
@@ -589,7 +592,8 @@ final class NuvioRuntime {
 
     private final class Bridge {
         @JavascriptInterface public void log(String id, String message) {
-            if (id == null || activeProvider == null || !activeProvider.id.equals(id) || message == null) return;
+            if (id == null || id.length() > 128 || activeProvider == null || !activeProvider.id.equals(id) || message == null) return;
+            if (message.length() > 1024) message = message.substring(0, 1024);
             String clean = message.replace('\n', ' ').replace('\r', ' ')
                     .replaceAll("https?://[^\\s]+", "[URL]");
             if (clean.length() > 240) clean = clean.substring(0, 240);
@@ -662,13 +666,25 @@ final class NuvioRuntime {
             catch (Exception ignored) { return "unknown-host"; }
         }
         @JavascriptInterface public void complete(String id, String json, int runId) {
+            if (id == null || id.length() > 128 || json == null || json.length() > MAX_RESULT_JSON) {
+                main.post(() -> {
+                    if (done || runId != activeRunId || activeProvider == null || activeReturned == null || activeReturned[0]) return;
+                    activeReturned[0] = true;
+                    failed++;
+                    addFailure(activeProvider.name, "hasil scraper kosong atau melebihi batas 1 MB");
+                    waiting = false;
+                    notifyCheckpoint(activeProvider.name);
+                    runNext();
+                });
+                return;
+            }
             main.post(() -> {
                 if (done || runId != activeRunId || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
                 activeReturned[0]=true; completed++;
                 int streamCountBefore = streams.size();
                 try {
                     JSONArray a=normalizeStreams(new org.json.JSONTokener(json).nextValue());
-                    for(int i=0;i<a.length();i++){
+                    for(int i=0;i<a.length() && i<MAX_STREAMS_PER_PROVIDER && streams.size()<MAX_TOTAL_STREAMS;i++){
                         JSONObject item=a.optJSONObject(i); if(item==null)continue;
                         String url=item.optString("url","").trim();
                         if(!url.matches("(?i)^https?://.+") || isAdOrRedirectUrl(url))continue;
@@ -695,9 +711,12 @@ final class NuvioRuntime {
             });
         }
         @JavascriptInterface public void fail(String id, String message, int runId) {
+            if (id == null || id.length() > 128) return;
+            if (message != null && message.length() > 512) message = message.substring(0, 512);
+            final String safeMessage = message;
             main.post(() -> {
                 if (done || runId != activeRunId || activeProvider == null || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
-                activeReturned[0]=true; failed++; addFailure(activeProvider.name, message); waiting=false; notifyCheckpoint(activeProvider.name); runNext();
+                activeReturned[0]=true; failed++; addFailure(activeProvider.name, safeMessage); waiting=false; notifyCheckpoint(activeProvider.name); runNext();
             });
         }
     }
