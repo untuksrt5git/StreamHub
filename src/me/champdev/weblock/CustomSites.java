@@ -160,17 +160,21 @@ final class CustomSites {
         String html = "", finalUrl = address;
         HttpURLConnection c = null;
         try {
-            c = Warp.open(address);
-            c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout(8000); c.setReadTimeout(8000);
+            c = WebsiteIndexer.openSafe(address, 8000, 8000, true);
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Safari/537.36");
             c.connect(); finalUrl = c.getURL().toString();
             String type = c.getContentType();
             if (c.getResponseCode() >= 200 && c.getResponseCode() < 400 &&
                     (type == null || type.toLowerCase(Locale.ROOT).contains("html"))) {
+                long declared = c.getContentLengthLong();
+                if (declared > 384 * 1024) throw new java.io.IOException("Website metadata exceeds 384 KB");
                 try (InputStream in = c.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                     byte[] b = new byte[8192]; int n, total = 0;
-                    while ((n = in.read(b)) > 0 && total < 384 * 1024) { out.write(b, 0, n); total += n; }
+                    while ((n = in.read(b)) > 0) {
+                        total += n;
+                        if (total > 384 * 1024) throw new java.io.IOException("Website metadata exceeds 384 KB");
+                        out.write(b, 0, n);
+                    }
                     html = out.toString("UTF-8");
                 }
             }
