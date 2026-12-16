@@ -91,6 +91,24 @@ public class WebActivity extends Activity {
         + "else{s.position='fixed';s.top='50%';s.left='';s.right='0';s.transform='translateY(-50%)';s.borderRadius='10px 0 0 10px'}};"
         + "place();const t=setInterval(()=>{if(!document.contains(b))clearInterval(t);else place()},1000);"
         + "b.onclick=e=>{e.stopPropagation();location.href='streamhub://open-native'};document.documentElement.appendChild(b)})()";
+    private static final String WEB_BRIDGE_HOOK =
+        "(function(){'use strict';" +
+        "function send(name,args){var m={__streamhubBridge:1,name:name,args:args||[]};" +
+        "if(window===top){try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(e){}}" +
+        "else{try{parent.postMessage(m,'*');}catch(e){}}}" +
+        "window.AnantPlay={" +
+        "servers:function(){send('servers',arguments);},subtitle:function(){send('subtitle',arguments);}," +
+        "html5:function(){send('html5',arguments);},stream:function(){send('stream',arguments);}," +
+        "episodeFound:function(){send('episodeFound',arguments);},scanDone:function(){send('scanDone',arguments);}," +
+        "searched:function(){send('searched',arguments);},picked:function(){send('picked',arguments);}," +
+        "poster:function(){send('poster',arguments);},videoPlaying:function(){send('videoPlaying',arguments);}" +
+        "};" +
+        "if(window===top)addEventListener('message',function(e){var m=e.data;" +
+        "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
+        "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
+        "try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
+        "},true);" +
+        "})();";
     // Remember <a download="name"> so blob downloads keep the page's filename
     static final String DL_HOOK = "if(!window.__wl){window.__wl=1;const c=HTMLAnchorElement.prototype.click;"
         + "HTMLAnchorElement.prototype.click=function(){window.__dl=this.download;return c.call(this)};"
@@ -564,11 +582,23 @@ public class WebActivity extends Activity {
         });
         web.setWebChromeClient(chrome);
         web.setDownloadListener(this::download);
-        web.addJavascriptInterface(new Bridge(), "AnantPlay");
 
-        // assets/frame.js: pauses the page's players and finds its server list, in every frame
+        // The native bridge is exposed only in the main frame. Iframes may relay only
+        // passive media metadata through postMessage; they cannot invoke native methods.
+        boolean secureBridge = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
+        if (secureBridge) {
+            WebViewCompat.addWebMessageListener(web, "StreamHubNativeBridge", Collections.singleton("*"),
+                (view, message, sourceOrigin, isMainFrame, replyProxy) ->
+                    handleWebBridgeMessage(message == null ? null : message.getData(), isMainFrame));
+        }
+
+        // assets/frame.js: pauses the page's players and finds its server list, in every frame.
+        // If the installed WebView provider lacks WebMessageListener, do not fall back to the
+        // unsafe all-frame JavascriptInterface. The page remains usable, but native hand-off
+        // metadata is disabled on that obsolete provider.
         try {
-            String frameHook = "window.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"));
+            String bridgeHook = secureBridge ? WEB_BRIDGE_HOOK : "window.AnantPlay=window.AnantPlay||{};";
+            String frameHook = bridgeHook + "\\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"));
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(web, frameHook, Collections.singleton("*"));
         } catch (IOException ignored) { }
@@ -979,6 +1009,41 @@ public class WebActivity extends Activity {
         } catch (Exception blocked) {
             return false;
         }
+    }
+
+    private void handleWebBridgeMessage(String raw, boolean isMainFrame) {
+        if (!isMainFrame || raw == null || raw.length() > 65536) return;
+        try {
+            JSONObject message = new JSONObject(raw);
+            if (message.optInt("__streamhubBridge", 0) != 1) return;
+            String name = message.optString("name", "");
+            JSONArray args = message.optJSONArray("args");
+            if (args == null || args.length() > 4) return;
+            Bridge bridge = new Bridge();
+            // Only media metadata can be forwarded from an iframe by WEB_BRIDGE_HOOK.
+            // State-changing UI actions remain callable only by the top-level document.
+            switch (name) {
+                case "servers":
+                    if (args.length() >= 2) bridge.servers(args.optString(0), args.optInt(1));
+                    break;
+                case "subtitle":
+                    if (args.length() >= 3) bridge.subtitle(args.optString(0), args.optString(1), args.optString(2));
+                    break;
+                case "html5":
+                    if (args.length() >= 3) bridge.html5(args.optString(0), args.optString(1), args.optString(2));
+                    break;
+                case "stream":
+                    if (args.length() >= 4) bridge.stream(args.optString(0), args.optBoolean(1), args.optString(2), args.optString(3));
+                    break;
+                case "episodeFound": bridge.episodeFound(); break;
+                case "scanDone": bridge.scanDone(); break;
+                case "searched": bridge.searched(); break;
+                case "picked": bridge.picked(); break;
+                case "poster": if (args.length() >= 1) bridge.poster(args.optString(0)); break;
+                case "videoPlaying": bridge.videoPlaying(); break;
+                default: break;
+            }
+        } catch (Exception ignored) { }
     }
 
     public class Bridge {
