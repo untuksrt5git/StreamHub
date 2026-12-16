@@ -16,8 +16,8 @@
 
 <p align="center">
   <a href="https://github.com/untuksrt5git/StreamHub/releases/latest">Download</a> ·
-  <a href="https://anantplay.github.io/android/">Documentation</a> ·
-  <a href="https://anantplay.github.io/android/guide.html">User guide</a> ·
+  <a href="docs/index.html">Documentation</a> ·
+  <a href="docs/guide.html">User guide</a>
 </p>
 
 <p align="center">
@@ -35,7 +35,7 @@
 - Optional in-app Cloudflare WARP, no VPN permission, no root
 - Ships with no sites or channels: you add sources in *Settings, Sources*. No account, no analytics
 
-Everything else is in the [user guide](https://anantplay.github.io/android/guide.html).
+Everything else is in the [user guide](docs/guide.html).
 
 ## Install
 
@@ -52,7 +52,7 @@ warp/build.sh   # WARP helper (Go, Android NDK)
 ./build.sh      # Android SDK 34, JDK 17+
 ```
 
-Details in the [build guide](https://anantplay.github.io/android/build.html).
+Details in the [build guide](docs/build.html).
 
 
 ## Legal
