@@ -191,6 +191,13 @@ public class PlayerActivity extends Activity {
                 finish();
                 return;
             }
+        } else {
+            try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
+            catch (Exception blocked) {
+                android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
         }
         base = Sniffer.path(url);
         Subs.delayMs = 0;   // timing belongs to one video
