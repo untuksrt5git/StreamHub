@@ -1,5 +1,5 @@
 name: StreamHub Android APK
-run-name: "Jellyfin Player — Default & Manual Subtitle Track Fix"
+run-name: "StreamHub — Release & Auto-update Pipeline Fix"
 
 on:
   push:
