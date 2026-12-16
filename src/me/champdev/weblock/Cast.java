@@ -33,9 +33,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -242,9 +245,38 @@ final class Cast {
         finally { workers.shutdownNow(); }
     }
 
+    /** Cast is a same-LAN feature: reject peers that are not on a directly connected local subnet. */
+    private static boolean isLocalPeer(InetAddress peer) {
+        if (peer == null) return false;
+        try {
+            java.util.Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface network = interfaces.nextElement();
+                if (!network.isUp() || network.isLoopback() || network.isPointToPoint()) continue;
+                for (InterfaceAddress local : network.getInterfaceAddresses()) {
+                    InetAddress address = local.getAddress();
+                    if (address == null) continue;
+                    byte[] a = address.getAddress(), b = peer.getAddress();
+                    int prefix = local.getNetworkPrefixLength();
+                    if (a.length != b.length || prefix < 0 || prefix > a.length * 8) continue;
+                    int whole = prefix / 8, remainder = prefix % 8;
+                    boolean match = true;
+                    for (int i = 0; i < whole; i++) if (a[i] != b[i]) { match = false; break; }
+                    if (match && remainder > 0) {
+                        int mask = 0xff << (8 - remainder);
+                        match = ((a[whole] & 255) & mask) == ((b[whole] & 255) & mask);
+                    }
+                    if (match) return true;
+                }
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
     static void answer(Socket s) {
         try (Socket sock = s) {
             sock.setSoTimeout(10000);
+            if (!isLocalPeer(sock.getInetAddress())) return;
             InputStream in = sock.getInputStream();
             String requestLine = line(in);
             String[] req = requestLine.split(" ");
