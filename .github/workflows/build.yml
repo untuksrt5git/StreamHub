@@ -63,6 +63,12 @@ jobs:
       - name: Test website control classification
         run: node test/roles.test.mjs
 
+      - name: Test Nuvio network guard
+        run: |
+          mkdir -p build/network-guard-test
+          javac -d build/network-guard-test src/me/champdev/weblock/NuvioNetworkGuard.java test/NuvioNetworkGuardTest.java
+          java -cp build/network-guard-test me.champdev.weblock.NuvioNetworkGuardTest
+
       - name: Build the WARP helper
         run: warp/build.sh
 
