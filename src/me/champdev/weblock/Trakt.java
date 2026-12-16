@@ -125,7 +125,8 @@ final class Trakt {
     /** One JSON POST; returns the reply, also on errors (status[0] says which). */
     private static String call(String path, JSONObject body, int[] status, String token) throws IOException {
         String endpoint = API + path;
-        NuvioNetworkGuard.validate(new java.net.URL(endpoint));
+        try { NuvioNetworkGuard.validate(new java.net.URL(endpoint)); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe Trakt API destination", blocked); }
         HttpURLConnection c = Warp.open(endpoint);
         // Never replay Trakt credentials or scrobble mutations to a redirect destination.
         c.setInstanceFollowRedirects(false);
