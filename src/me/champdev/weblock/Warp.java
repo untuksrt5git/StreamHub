@@ -268,7 +268,8 @@ final class Warp {
         String referer = initialReferer;
         for (int hop = 0; hop <= 5; hop++) {
             if (!("http".equalsIgnoreCase(current.getProtocol()) || "https".equalsIgnoreCase(current.getProtocol()))
-                    || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null)
+                    || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null
+                    || current.toExternalForm().length() > 8192)
                 throw new IOException("unsafe public resource URL");
             HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);
             c.setInstanceFollowRedirects(false);
@@ -355,7 +356,14 @@ final class Warp {
         c.setRequestProperty("Accept", "image/webp,image/apng,image/svg+xml,image/jpeg,image/*,*/*;q=0.8");
         c.setRequestProperty("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
         c.setRequestProperty("Cache-Control", "no-cache");
-        if (referer != null && !referer.trim().isEmpty()) c.setRequestProperty("Referer", referer);
+        if (referer != null && !referer.trim().isEmpty() && referer.length() <= 8192) {
+            try {
+                URL r = new URL(referer);
+                if (("http".equalsIgnoreCase(r.getProtocol()) || "https".equalsIgnoreCase(r.getProtocol()))
+                        && r.getHost() != null && !r.getHost().isEmpty() && r.getUserInfo() == null)
+                    c.setRequestProperty("Referer", r.toExternalForm());
+            } catch (Exception ignored) { }
+        }
         try {
             android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
             String cookie = imageUrl == null ? null : cookies.getCookie(imageUrl);
