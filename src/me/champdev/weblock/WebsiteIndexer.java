@@ -73,7 +73,7 @@ final class WebsiteIndexer {
                 if (!visited.add(key)) continue;
                 // Only the URL explicitly supplied as the site root may target a LAN host.
                 // Crawled links from that page must pass the public-destination guard.
-                Page page = fetch(task.url, task.depth == 0);
+                Page page = fetch(task.url);
                 checked++;
                 if (page == null) { failed++; continue; }
                 if (task.depth == 0) rootHost = host(new URL(page.url).getHost()); // follow a site's redirect before crawling its new domain
@@ -149,12 +149,11 @@ final class WebsiteIndexer {
     }
 
     /**
-     * Open a bounded site request with redirects checked hop by hop. A user may
-     * explicitly add a LAN site, but a public site may not redirect the indexer
-     * into a private/local destination. Embedded URLs are never allowed to start
-     * on private destinations.
+     * Open a bounded public-site request with redirects checked hop by hop.
+     * LAN/private destinations are blocked at every hop; Jellyfin is handled
+     * only by the separate Jelly Lokal application.
      */
-    static HttpURLConnection openSafe(String address, int connectMs, int readMs, boolean allowPrivateInitial) throws Exception {
+    static HttpURLConnection openSafe(String address, int connectMs, int readMs) throws Exception {
         if (address == null || address.length() > 8192) throw new java.io.IOException("Site URL is missing or too long");
         URL initial = new URL(address), current = initial;
         validateHttpUrl(initial);
@@ -200,10 +199,10 @@ final class WebsiteIndexer {
             && a.getHost().equalsIgnoreCase(b.getHost());
     }
 
-    private static Page fetch(String address, boolean allowPrivateInitial) {
+    private static Page fetch(String address) {
         HttpURLConnection c = null;
         try {
-            c = openSafe(address, (int) TIMEOUT, (int) TIMEOUT, allowPrivateInitial);
+            c = openSafe(address, (int) TIMEOUT, (int) TIMEOUT);
             int code = c.getResponseCode();
             String type = c.getContentType();
             if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
@@ -251,7 +250,7 @@ final class WebsiteIndexer {
     private static Page fetchEmbedMetadata(String address) {
         HttpURLConnection c = null;
         try {
-            c = openSafe(address, 3500, 3500, false);
+            c = openSafe(address, 3500, 3500);
             int code = c.getResponseCode();
             String type = c.getContentType();
             if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
