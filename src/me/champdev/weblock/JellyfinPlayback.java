@@ -21,7 +21,7 @@ final class JellyfinPlayback {
             boolean transcoding = source.optBoolean("SupportsTranscoding", false);
             String directUrl = source.optString("DirectPlayUrl", "");
             String transcodeUrl = source.optString("TranscodingUrl", "");
-            int score = !directUrl.isEmpty() && directPlay ? 5
+            int score = !directUrl.isEmpty() ? 5
                 : !transcodeUrl.isEmpty() ? 4
                 : directStream ? 3
                 : transcoding ? 2
@@ -36,7 +36,7 @@ final class JellyfinPlayback {
     }
 
     static String playMethod(JSONObject source) {
-        if (source.optBoolean("SupportsDirectPlay", false) && !source.optString("DirectPlayUrl", "").isEmpty())
+        if (!source.optString("DirectPlayUrl", "").isEmpty())
             return "DirectPlay";
         if (!source.optString("TranscodingUrl", "").isEmpty()) return "Transcode";
         if (source.optBoolean("SupportsDirectStream", false)) return "DirectStream";
