@@ -111,7 +111,8 @@ final class Mal {
     }
 
     private static String request(String method, String url, String body, String token, int[] status) throws IOException {
-        NuvioNetworkGuard.validate(new java.net.URL(url));
+        try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe MAL API destination", blocked); }
         HttpURLConnection c = Warp.open(url);
         // MAL API credentials and mutation bodies are never replayed to redirects.
         c.setInstanceFollowRedirects(false);
