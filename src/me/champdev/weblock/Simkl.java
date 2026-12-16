@@ -141,7 +141,8 @@ final class Simkl {
     private static String call(String method, String path, String body, boolean json, int[] status, String token) throws IOException {
         String version = Update.installed();
         String endpoint = API + path + "?client_id=" + CLIENT_ID + "&app-name=anantplay&app-version=" + version;
-        NuvioNetworkGuard.validate(new java.net.URL(endpoint));
+        try { NuvioNetworkGuard.validate(new java.net.URL(endpoint)); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe Simkl API destination", blocked); }
         HttpURLConnection c = Warp.open(endpoint);
         // Never replay Simkl bearer tokens or mutation bodies to a redirect host.
         c.setInstanceFollowRedirects(false);
