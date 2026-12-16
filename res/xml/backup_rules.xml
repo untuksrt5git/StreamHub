@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Jellyfin access tokens are credentials; keep them out of cloud backups. -->
+    <exclude domain="sharedpref" path="jellyfin.xml"/>
+</full-backup-content>
