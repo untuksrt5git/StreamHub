@@ -666,9 +666,11 @@ final class NuvioRuntime {
             catch (Exception ignored) { return "unknown-host"; }
         }
         @JavascriptInterface public void complete(String id, String json, int runId) {
-            if (id == null || id.length() > 128 || json == null || json.length() > MAX_RESULT_JSON) {
+            if (id == null || id.length() > 128) return;
+            if (json == null || json.length() > MAX_RESULT_JSON) {
                 main.post(() -> {
-                    if (done || runId != activeRunId || activeProvider == null || activeReturned == null || activeReturned[0]) return;
+                    if (done || runId != activeRunId || activeProvider == null
+                            || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
                     activeReturned[0] = true;
                     failed++;
                     addFailure(activeProvider.name, "hasil scraper kosong atau melebihi batas 1 MB");
