@@ -1453,8 +1453,34 @@ final class Downloads {
         return u;
     }
 
+    /**
+     * A LAN stream is allowed only when the user explicitly started the download from
+     * a host that resolves exclusively to local/private addresses. That exception is
+     * limited to that exact host; playlist-provided CDN hosts and redirects are checked.
+     */
+    private static boolean explicitPrivateSource(URL source) {
+        try {
+            java.net.InetAddress[] addresses = java.net.InetAddress.getAllByName(source.getHost());
+            if (addresses.length == 0) return false;
+            for (java.net.InetAddress address : addresses) {
+                if (!(address.isAnyLocalAddress() || address.isLoopbackAddress()
+                        || address.isLinkLocalAddress() || address.isSiteLocalAddress())) return false;
+            }
+            return true;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static void validateDownloadTarget(URL source, URL target, boolean allowExplicitLanHost) throws IOException {
+        if (allowExplicitLanHost && source.getHost().equalsIgnoreCase(target.getHost())) return;
+        try { NuvioNetworkGuard.validate(target); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe download destination", blocked); }
+    }
+
     private static HttpURLConnection connect(Item it, String url, long from, long to) throws IOException {
+        URL source = checkedDownloadUrl(it.url);
         URL current = checkedDownloadUrl(url);
+        boolean explicitLanSource = explicitPrivateSource(source);
+        validateDownloadTarget(source, current, explicitLanSource);
         URL original = current;
         for (int hop = 0; hop <= 5; hop++) {
             String cur = current.toString();
@@ -1491,6 +1517,7 @@ final class Downloads {
                 URL next = checkedDownloadUrl(new URL(current, where).toString());
                 if ("https".equalsIgnoreCase(current.getProtocol()) && "http".equalsIgnoreCase(next.getProtocol()))
                     throw new IOException("blocked HTTPS to HTTP redirect downgrade");
+                validateDownloadTarget(source, next, explicitLanSource);
                 current = next;
                 continue;
             }
