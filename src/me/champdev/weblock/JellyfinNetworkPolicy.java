@@ -82,6 +82,17 @@ final class JellyfinNetworkPolicy {
         }
     }
 
+    static void validateMedia(Context context, String serverAddress, String mediaAddress) throws Exception {
+        validate(context, serverAddress);
+        URL server = new URL(serverAddress);
+        URL media = new URL(mediaAddress);
+        validate(context, media);
+        int serverPort = server.getPort() >= 0 ? server.getPort() : ("https".equalsIgnoreCase(server.getProtocol()) ? 443 : 80);
+        int mediaPort = media.getPort() >= 0 ? media.getPort() : ("https".equalsIgnoreCase(media.getProtocol()) ? 443 : 80);
+        if (!server.getHost().equalsIgnoreCase(media.getHost()) || serverPort != mediaPort)
+            throw new SecurityException("Jellyfin media and subtitle URLs must stay on the configured server");
+    }
+
     private static void requireLocalAddress(InetAddress address) {
         if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isMulticastAddress()
                 || !(address.isSiteLocalAddress() || address.isLinkLocalAddress()))
