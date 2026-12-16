@@ -36,7 +36,7 @@ final class NuvioNetworkGuard {
             int a = b[0] & 255, second = b[1] & 255, third = b[2] & 255;
             if (a == 0 || a >= 224) return true; // "this" network, multicast and reserved
             if (a == 100 && second >= 64 && second <= 127) return true; // shared address space (100.64/10)
-            if (a == 192 && second == 0) return true; // IETF protocol assignments (192.0.0/24)
+            if (a == 192 && second == 0 && third == 0) return true; // IETF protocol assignments (192.0.0/24)
             if (a == 192 && second == 0 && third == 2) return true; // TEST-NET-1 documentation
             if (a == 192 && second == 88 && third == 99) return true; // deprecated 6to4 relay anycast
             if (a == 198 && (second == 18 || second == 19 || (second == 51 && third == 100))) return true;
