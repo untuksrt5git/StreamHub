@@ -161,6 +161,8 @@ final class NuvioRepos {
                 }
                 int importLimit = Math.min(MAX_PROVIDERS_PER_REPOSITORY,
                     Math.max(0, MAX_TOTAL_PROVIDERS - retained));
+                if (importLimit == 0 && scrapers.length() > 0)
+                    throw new Exception("Batas total provider tercapai; provider repository yang sudah tersimpan dipertahankan.");
                 int imported=0;
                 for(int i=0;i<scrapers.length() && imported<importLimit;i++){
                     JSONObject raw=scrapers.optJSONObject(i);if(raw==null)continue;
