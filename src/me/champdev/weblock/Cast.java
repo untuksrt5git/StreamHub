@@ -104,8 +104,41 @@ final class Cast {
     private static final int MAX_PAIRED_DEVICES = 8;
 
     private static Set<String> pairedTokens() {
-        return new HashSet<>(App.app.getSharedPreferences("cast_security", Context.MODE_PRIVATE)
-            .getStringSet("paired_tokens", new HashSet<>()));
+        android.content.SharedPreferences prefs = App.app.getSharedPreferences("cast_security", Context.MODE_PRIVATE);
+        String encrypted = SecretStore.get(App.app, "cast_paired_tokens");
+        if (!encrypted.isEmpty()) {
+            try {
+                JSONArray array = new JSONArray(encrypted);
+                Set<String> result = new HashSet<>();
+                for (int i = 0; i < array.length(); i++) {
+                    String token = array.optString(i, "");
+                    if (token.length() >= 40) result.add(token);
+                }
+                return result;
+            } catch (Exception invalid) {
+                SecretStore.remove(App.app, "cast_paired_tokens");
+                return new HashSet<>();
+            }
+        }
+        // One-time migration from the previous plaintext StringSet.
+        Set<String> legacy = new HashSet<>(prefs.getStringSet("paired_tokens", new HashSet<>()));
+        if (legacy.isEmpty()) return legacy;
+        try {
+            JSONArray array = new JSONArray();
+            for (String token : legacy) if (token != null && token.length() >= 40) array.put(token);
+            SecretStore.put(App.app, "cast_paired_tokens", array.toString());
+            prefs.edit().remove("paired_tokens").apply();
+            return legacy;
+        } catch (Exception migrationFailure) {
+            prefs.edit().remove("paired_tokens").apply();
+            return new HashSet<>();
+        }
+    }
+
+    private static void savePairedTokens(Set<String> tokens) throws Exception {
+        JSONArray array = new JSONArray();
+        for (String token : tokens) if (token != null && token.length() >= 40) array.put(token);
+        SecretStore.put(App.app, "cast_paired_tokens", array.toString());
     }
 
     private static boolean authorized(String supplied) {
@@ -127,13 +160,25 @@ final class Cast {
         new SecureRandom().nextBytes(random);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
         tokens.add(token);
-        App.app.getSharedPreferences("cast_security", Context.MODE_PRIVATE).edit().putStringSet("paired_tokens", tokens).apply();
+        savePairedTokens(tokens);
         return new JSONObject().put("ok", true).put("token", token);
     }
 
     static String pairedToken(String hostPort) {
-        return App.app.getSharedPreferences("cast_security_phone", Context.MODE_PRIVATE)
-            .getString("tv_" + Integer.toHexString(hostPort.hashCode()), "");
+        String key = "tv_" + Integer.toHexString(hostPort.hashCode());
+        String encrypted = SecretStore.get(App.app, "cast_phone_" + key);
+        if (!encrypted.isEmpty()) return encrypted;
+        android.content.SharedPreferences prefs = App.app.getSharedPreferences("cast_security_phone", Context.MODE_PRIVATE);
+        String legacy = prefs.getString(key, "");
+        if (legacy.isEmpty()) return "";
+        try {
+            SecretStore.put(App.app, "cast_phone_" + key, legacy);
+            prefs.edit().remove(key).apply();
+            return legacy;
+        } catch (Exception migrationFailure) {
+            prefs.edit().remove(key).apply();
+            return "";
+        }
     }
 
     static String pair(String hostPort, String code) throws Exception {
@@ -141,8 +186,7 @@ final class Cast {
         if (!result.optBoolean("ok")) throw new IOException(result.optString("why", "TV pairing failed"));
         String token = result.optString("token", "");
         if (token.length() < 40) throw new IOException("invalid pairing response");
-        App.app.getSharedPreferences("cast_security_phone", Context.MODE_PRIVATE).edit()
-            .putString("tv_" + Integer.toHexString(hostPort.hashCode()), token).apply();
+        SecretStore.put(App.app, "cast_phone_tv_" + Integer.toHexString(hostPort.hashCode()), token);
         return token;
     }
 
