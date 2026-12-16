@@ -970,6 +970,17 @@ public class WebActivity extends Activity {
         } catch (Exception ignored) { return false; }
     }
 
+    /** Reject local/reserved targets before handing a page-discovered media URL to native networking. */
+    private static boolean safeRemoteMediaUrl(String value) {
+        if (!safeBridgeUrl(value)) return false;
+        try {
+            NuvioNetworkGuard.validate(new java.net.URL(value));
+            return true;
+        } catch (Exception blocked) {
+            return false;
+        }
+    }
+
     public class Bridge {
         // A frame found server buttons: keep them for the native player's Servers list
         @JavascriptInterface public void servers(String json, int gen) {
@@ -994,7 +1005,7 @@ public class WebActivity extends Activity {
 
         // A frame's player exposes a subtitle file it has not downloaded yet (a <track> or its settings).
         @JavascriptInterface public void subtitle(String url, String label, String page) {
-            if (!safeBridgeUrl(url)) return;
+            if (!safeRemoteMediaUrl(url)) return;
             if (label != null && label.length() > 160) label = label.substring(0, 160);
             Map<String, String> h = new HashMap<>();
             try {
@@ -1009,7 +1020,7 @@ public class WebActivity extends Activity {
 
         // A real HTML5 <video> element selected this MP4 source. Preserve the signed URL and page origin.
         @JavascriptInterface public void html5(String url, String type, String page) {
-            if (!safeBridgeUrl(url)) return;
+            if (!safeRemoteMediaUrl(url)) return;
             String clean = url.toLowerCase(java.util.Locale.ROOT);
             boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
@@ -1028,7 +1039,7 @@ public class WebActivity extends Activity {
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
-            if (!safeBridgeUrl(url)) return;
+            if (!safeRemoteMediaUrl(url)) return;
             Map<String, String> h = new HashMap<>();
             if (safeBridgeUrl(referer)) h.put("Referer", referer);
             if (safeBridgeUrl(origin)) h.put("Origin", origin);
