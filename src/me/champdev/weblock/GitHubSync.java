@@ -192,17 +192,11 @@ final class GitHubSync {
     private static void download(Context c) throws Exception {
         // The repository is public: restore directly from raw.githubusercontent.com without PAT.
         String rawUrl = "https://raw.githubusercontent.com/" + OWNER + "/" + REPO + "/main/" + PATH;
-        HttpURLConnection get = (HttpURLConnection) new URL(rawUrl).openConnection();
-        get.setRequestMethod("GET");
-        get.setConnectTimeout(12000);
-        get.setReadTimeout(15000);
-        get.setRequestProperty("Accept", "application/json");
-        get.setRequestProperty("User-Agent", "StreamHub-Website-Sync");
-        int code = get.getResponseCode();
-        String body = read(get);
-        get.disconnect();
-        if (code == 404) throw new Exception("websites.json belum ada di repository publik.");
-        if (code != 200) throw new Exception("GitHub HTTP " + code + ": " + safe(body));
+        String body;
+        try (InputStream in = Warp.openPublic(rawUrl, 12000, 15000)) {
+            body = Sites.readAll(in);
+        }
+        if (body.isEmpty()) throw new Exception("websites.json kosong atau tidak dapat dibaca.");
         JSONObject data = new JSONObject(body);
         if (data.optInt("version", 0) < 1 || data.optJSONArray("sites") == null)
             throw new Exception("Format websites.json tidak dikenal. Dibutuhkan version: 1 dan sites: [].");
@@ -210,7 +204,10 @@ final class GitHubSync {
     }
 
     private static HttpURLConnection request(String method, String access) throws Exception {
-        HttpURLConnection h = (HttpURLConnection) new URL(API).openConnection();
+        NuvioNetworkGuard.validate(new URL(API));
+        HttpURLConnection h = Warp.open(API);
+        // The GitHub PAT is never replayed to a redirect target.
+        h.setInstanceFollowRedirects(false);
         h.setRequestMethod(method);
         h.setConnectTimeout(12000);
         h.setReadTimeout(15000);
