@@ -3450,7 +3450,11 @@ public class PlayerActivity extends Activity {
                 throw new SecurityException("Unsupported subtitle redirect URL");
             if ("https".equalsIgnoreCase(original.getProtocol()) && !"https".equalsIgnoreCase(current.getProtocol()))
                 throw new SecurityException("Subtitle redirect from HTTPS to HTTP is blocked");
-            HttpURLConnection connection = Warp.open(current.toString());
+            // Site/add-on subtitles are public resources, not a LAN exception.
+            // Validate DNS and the destination on every hop before selecting a proxy.
+            NuvioNetworkGuard.validate(current);
+            HttpURLConnection connection = Warp.connect(current.toString(),
+                Warp.proxyFor(current.getHost()), 12000, 20000);
             connection.setConnectTimeout(12000);
             connection.setReadTimeout(20000);
             connection.setInstanceFollowRedirects(false);
