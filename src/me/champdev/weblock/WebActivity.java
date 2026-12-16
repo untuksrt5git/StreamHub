@@ -445,6 +445,13 @@ public class WebActivity extends Activity {
         }
 
         WebSettings s = web.getSettings();
+        // These pages are untrusted Internet content. JavaScript remains enabled for playback,
+        // but pages must not be able to read app-private files or content-provider URIs.
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
