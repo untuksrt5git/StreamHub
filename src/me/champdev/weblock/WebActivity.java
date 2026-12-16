@@ -527,7 +527,16 @@ public class WebActivity extends Activity {
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                sniffer.request(r.getUrl().toString(), r.getRequestHeaders());
+                String requestUrl = r.getUrl().toString();
+                String requestScheme = String.valueOf(r.getUrl().getScheme()).toLowerCase(java.util.Locale.ROOT);
+                if (requestScheme.equals("http") || requestScheme.equals("https")) {
+                    try { NuvioNetworkGuard.validate(new java.net.URL(requestUrl)); }
+                    catch (Exception blockedPrivateDestination) {
+                        android.util.Log.w(TAG, "Blocked private/LAN WebView request: " + r.getUrl().getHost());
+                        return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                    }
+                }
+                sniffer.request(requestUrl, r.getRequestHeaders());
                 String host = r.getUrl().getHost();
                 boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
                     || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
