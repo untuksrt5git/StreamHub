@@ -1510,11 +1510,29 @@ public class PlayerActivity extends Activity {
         for (String key : new ArrayList<>(headers.keySet())) {
             if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
         }
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+        final boolean jellyfinPlayback = getIntent().hasExtra("jellyfinItemId");
+        final String guardedJellyfinServer = getIntent().getStringExtra("jellyfinServer");
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua)
+            // Jellyfin must never downgrade or leave its configured server during a redirect.
+            // Other streaming sites retain the existing cross-protocol compatibility.
+            .setAllowCrossProtocolRedirects(!jellyfinPlayback)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(30000).setDefaultRequestProperties(headers);
-        // Resolve cookies against the final URL being requested (manifest, key, init map or segment),
-        // never reuse another host's session cookie. This also applies to redirected CDN resources.
+        // Validate every manifest, segment, key, initialization map and subtitle request,
+        // not only the first URL supplied by the calling Activity. This keeps HLS/DASH
+        // child resources inside the same Jellyfin Wi-Fi server boundary and blocks LAN
+        // destinations for ordinary sources.
         DataSource.Factory web = new ResolvingDataSource.Factory(http, spec -> {
+            try {
+                if (jellyfinPlayback) {
+                    JellyfinNetworkPolicy.validateMedia(PlayerActivity.this, guardedJellyfinServer, spec.uri.toString());
+                } else {
+                    NuvioNetworkGuard.validate(new URL(spec.uri.toString()));
+                }
+            } catch (Exception blocked) {
+                throw new IOException(jellyfinPlayback
+                    ? "Blocked Jellyfin media request outside the configured Wi-Fi server"
+                    : "Blocked private or unsafe media request", blocked);
+            }
             String cookie = CookieManager.getInstance().getCookie(spec.uri.toString());
             return cookie == null || cookie.isEmpty()
                 ? spec : spec.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
