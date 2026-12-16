@@ -82,7 +82,11 @@ final class PublicMediaDataSource implements DataSource {
                 }
                 if (spec.position > 0 || spec.length != C.LENGTH_UNSET) {
                     String range = "bytes=" + spec.position + "-";
-                    if (spec.length != C.LENGTH_UNSET) range += Long.toString(spec.position + spec.length - 1);
+                    if (spec.length != C.LENGTH_UNSET) {
+                        if (spec.length <= 0 || spec.length - 1 > Long.MAX_VALUE - spec.position)
+                            throw new IOException("Invalid or overflowing media byte range");
+                        range += Long.toString(spec.position + spec.length - 1);
+                    }
                     connection.setRequestProperty("Range", range);
                 }
                 if (method == DataSpec.HTTP_METHOD_POST && body != null) {
