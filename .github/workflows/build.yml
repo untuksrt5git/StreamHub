@@ -41,10 +41,10 @@ jobs:
           VERSION=2.0.12.9
           BASE=https://dl.frostwire.com/maven/com/frostwire
           mkdir -p libs jni/armeabi-v7a jni/arm64-v8a
-          curl -fL "$BASE/jlibtorrent/$VERSION/jlibtorrent-$VERSION.jar" -o "libs/jlibtorrent-$VERSION.jar"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "$BASE/jlibtorrent/$VERSION/jlibtorrent-$VERSION.jar" -o "libs/jlibtorrent-$VERSION.jar"
           for ABI in arm arm64; do
             ARTIFACT="jlibtorrent-android-$ABI"
-            curl -fL "$BASE/$ARTIFACT/$VERSION/$ARTIFACT-$VERSION.jar" -o "libs/$ARTIFACT-$VERSION.jar"
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "$BASE/$ARTIFACT/$VERSION/$ARTIFACT-$VERSION.jar" -o "libs/$ARTIFACT-$VERSION.jar"
             case "$ABI" in arm) TARGET=armeabi-v7a ;; arm64) TARGET=arm64-v8a ;; esac
             ENTRY=$(jar tf "libs/$ARTIFACT-$VERSION.jar" | grep -E "(^|/)libjlibtorrent[^/]*\\.so$" | grep "$ABI" | head -1)
             if [ -z "$ENTRY" ]; then
