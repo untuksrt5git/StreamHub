@@ -121,6 +121,8 @@ public class WebActivity extends Activity {
     volatile String lastClicked, lastPoster;
     volatile long lastPosterAt;
     volatile long lastClickedAt;
+    // Native hand-off is allowed only shortly after an actual touch/key interaction with the WebView.
+    volatile long userGestureAt;
     ValueCallback<Uri[]> fileCb;
     WebChromeClient.FileChooserParams fileParams;
     View fullscreen;
@@ -322,6 +324,11 @@ public class WebActivity extends Activity {
         // was created from alive forever, and an activity context would leak the whole screen on every site visit.
         // Dialogs the page triggers are shown by our own client below, on this activity.
         web = new WebView(new android.view.ContextThemeWrapper(getApplicationContext(), R.style.AppTheme));
+        web.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN)
+                userGestureAt = SystemClock.uptimeMillis();
+            return false;
+        });
         FrameLayout.LayoutParams wl = new FrameLayout.LayoutParams(-1, -1);
         // Settings, Address bar: the page's address on top; tap it (or click it with the cursor) to type another one
         if (App.prefs.getBoolean("urlbar", false)) {
@@ -1042,9 +1049,10 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public void openNative() {
-            // Keep the same hand-off path as AnantPlay: use the streams observed by Sniffer.
-            // Reading the visible <video> here can select a pre-roll ad element instead of the
-            // actual content player, and can replace the page's stream history with that ad.
+            // A hostile page/frame must not be able to launch the native player in the background.
+            // Require a recent physical interaction with this WebView; the visible StreamHub
+            // Player chip is itself a normal WebView click and therefore satisfies this check.
+            if (SystemClock.uptimeMillis() - userGestureAt > 3000L) return;
             runOnUiThread(WebActivity.this::playNative);
         }
 
@@ -1064,25 +1072,9 @@ public class WebActivity extends Activity {
             });
         }
 
-        // ponytail: whole file goes through a base64 string, very large blobs (100MB+) may OOM
-        @JavascriptInterface public void save(String dataUrl, String name) {
-            if (dataUrl == null || dataUrl.length() > 32 * 1024 * 1024
-                    || !dataUrl.startsWith("data:") || !dataUrl.contains(";base64,")) {
-                runOnUiThread(() -> toast("Unduhan blob terlalu besar atau format tidak didukung"));
-                return;
-            }
-            String safe = new File(name == null ? "download" : name).getName();
-            try {
-                String mime = dataUrl.substring(5, dataUrl.indexOf(';'));
-                byte[] bytes = Base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1), Base64.DEFAULT);
-                try (OutputStream out = openDownload(safe, mime.isEmpty() ? "application/octet-stream" : mime)) {
-                    out.write(bytes);
-                }
-                runOnUiThread(() -> toast(App.t(R.string.web_saved, safe)));
-            } catch (Exception e) {
-                runOnUiThread(() -> toast(App.t(R.string.web_download_failed, e.getMessage())));
-            }
-        }
+        // Blob writes are intentionally not exposed to page JavaScript. No in-repository
+        // page script uses this legacy method; normal downloads go through DownloadManager
+        // and the user-visible WebView download flow.
 
         @JavascriptInterface public void poster(String src) {
             if (!safeBridgeUrl(src)) return;
@@ -1170,6 +1162,8 @@ public class WebActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getAction() == KeyEvent.ACTION_DOWN)
+            userGestureAt = SystemClock.uptimeMillis();
         if (Home.holdBack(this, e)) return true;
         int k = e.getKeyCode();
         // OK on the remote while the "Opening" screen is up shows the page (and is not pressed on the page behind it). Only a press that
