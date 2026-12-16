@@ -351,6 +351,7 @@ public class PlayerActivity extends Activity {
                 final String readyUrl = streamUrl;
                 final String readySourceId = sourceId;
                 final String streamJson = streams.toString();
+                final long readyResumeMs = Math.max(0, resumeTicks / 10000L);
                 runOnUiThread(() -> {
                     Intent next = PlayerActivity.open(this, readyUrl, "", Collections.singletonMap("X-Emby-Token", auth), new ArrayList<>(), itemTitle);
                     next.putExtra("jellyfinServer", host);
@@ -360,7 +361,7 @@ public class PlayerActivity extends Activity {
                     next.putExtra("jellyfinMediaSourceId", readySourceId);
                     next.putExtra("jellyfinPlaySessionId", playback.optString("PlaySessionId"));
                     next.putExtra("jellyfinMediaStreams", streamJson);
-                    next.putExtra("jellyfinResumeMs", Math.max(0, resumeTicks / 10000L));
+                    next.putExtra("jellyfinResumeMs", readyResumeMs);
                     startActivity(next);
                     finish();
                 });
