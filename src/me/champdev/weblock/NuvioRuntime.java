@@ -881,7 +881,10 @@ final class NuvioRuntime {
                 if ("https".equalsIgnoreCase(current.getProtocol()) && "http".equalsIgnoreCase(next.getProtocol()))
                     throw new SecurityException("Scraper redirect from HTTPS to HTTP is blocked");
                 c.disconnect();
-                if (status == 303 || ((status == 301 || status == 302)
+                // Never replay a provider POST payload to a different origin, even when
+                // the redirect uses 307/308 (which normally preserves the method/body).
+                // Provider credentials are independently filtered by headersForHop().
+                if (!sameOrigin(current, next) || status == 303 || ((status == 301 || status == 302)
                         && !"GET".equals(requestMethod) && !"HEAD".equals(requestMethod))) {
                     requestMethod = "GET";
                     requestBody = "";
