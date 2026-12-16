@@ -25,7 +25,13 @@ final class NuvioNetworkGuard {
                 || name.endsWith(".test") || name.endsWith(".example") || name.endsWith(".invalid")
                 || name.endsWith(".onion"))
             throw new SecurityException("Local or special-use network destinations are blocked");
-        InetAddress[] addresses = InetAddress.getAllByName(host);
+        final InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(host);
+        } catch (java.net.UnknownHostException invalidOrUnresolved) {
+            // Fail closed for malformed numeric host encodings and unresolved names.
+            throw new SecurityException("URL host did not resolve to a valid address", invalidOrUnresolved);
+        }
         if (addresses.length == 0) throw new SecurityException("URL host did not resolve");
         for (InetAddress address : addresses) {
             if (isNonPublic(address)) throw new SecurityException("Local or reserved network destinations are blocked");
