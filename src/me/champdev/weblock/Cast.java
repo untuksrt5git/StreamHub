@@ -69,14 +69,36 @@ final class Cast {
     static final String PREFIX = "StreamHub on ";
     private static final String PAIR_CODE = String.format(java.util.Locale.ROOT, "%08d", new SecureRandom().nextInt(100000000));
     private static final Map<String, long[]> PAIR_ATTEMPTS = new ConcurrentHashMap<>();
+    private static final long PAIR_WINDOW_MS = 5 * 60_000L;
+    private static final int MAX_PAIR_IPS = 256;
+    private static long pairGlobalWindowAt;
+    private static int pairGlobalAttempts;
 
-    private static boolean allowPairAttempt(String address) {
+    // Pairing is reachable by every device on the LAN. Bound both per-address and
+    // global attempts, and cap the address table so spoofed source addresses cannot
+    // grow this process-wide map without limit.
+    private static synchronized boolean allowPairAttempt(String address) {
         long now = System.currentTimeMillis();
-        long[] window = PAIR_ATTEMPTS.compute(address, (key, old) -> {
-            if (old == null || now - old[0] > 5 * 60_000L) return new long[]{now, 1};
-            old[1]++;
-            return old;
-        });
+        if (now - pairGlobalWindowAt >= PAIR_WINDOW_MS || now < pairGlobalWindowAt) {
+            pairGlobalWindowAt = now;
+            pairGlobalAttempts = 0;
+        }
+        if (pairGlobalAttempts >= 40) return false;
+        pairGlobalAttempts++;
+
+        java.util.Iterator<Map.Entry<String, long[]>> it = PAIR_ATTEMPTS.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, long[]> entry = it.next();
+            if (now - entry.getValue()[0] >= PAIR_WINDOW_MS || now < entry.getValue()[0]) it.remove();
+        }
+        long[] window = PAIR_ATTEMPTS.get(address);
+        if (window == null) {
+            if (PAIR_ATTEMPTS.size() >= MAX_PAIR_IPS) return false;
+            window = new long[]{now, 1};
+            PAIR_ATTEMPTS.put(address, window);
+        } else {
+            window[1]++;
+        }
         return window[1] <= 6;
     }
     private static final int MAX_PAIRED_DEVICES = 8;
