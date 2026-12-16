@@ -41,6 +41,17 @@ type account struct {
 	Endpoint   string `json:"endpoint"`
 }
 
+// endpointFallbacks keeps the last successful endpoint out of the parallel retry set.
+func endpointFallbacks(last string) []string {
+	out := make([]string, 0, len(endpoints))
+	for _, ep := range endpoints {
+		if ep != last {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
 // WARP answers on many UDP ports; ISPs that block 2408 usually miss the others.
 var endpoints = []string{
 	"162.159.192.1:2408", "162.159.192.1:500", "162.159.192.1:1701", "162.159.192.1:4500",
@@ -273,8 +284,9 @@ func up(a *account) (*netstack.Net, string, error) {
 	var mu sync.Mutex
 	var all []*tunnel
 	done := false
-	ch := make(chan *tunnel, len(endpoints))
-	for _, ep := range endpoints {
+	candidates := endpointFallbacks(a.Endpoint)
+	ch := make(chan *tunnel, len(candidates))
+	for _, ep := range candidates {
 		go func(ep string) {
 			t := start(addrs, dns, priv, peer, ep)
 			if t == nil {
@@ -298,7 +310,7 @@ func up(a *account) (*netstack.Net, string, error) {
 			ch <- t
 		}(ep)
 	}
-	for range endpoints {
+	for range candidates {
 		if t := <-ch; t != nil {
 			mu.Lock()
 			done = true
