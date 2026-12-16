@@ -207,8 +207,6 @@ final class WebsiteIndexer {
         HttpURLConnection c = null;
         try {
             c = openSafe(address, (int) TIMEOUT, (int) TIMEOUT, true);
-            c.setConnectTimeout((int) TIMEOUT);
-            c.setReadTimeout((int) TIMEOUT);
             int code = c.getResponseCode();
             String type = c.getContentType();
             if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
@@ -257,8 +255,6 @@ final class WebsiteIndexer {
         HttpURLConnection c = null;
         try {
             c = openSafe(address, 3500, 3500, false);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
             int code = c.getResponseCode();
             String type = c.getContentType();
             if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
