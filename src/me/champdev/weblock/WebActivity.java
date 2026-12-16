@@ -90,7 +90,7 @@ public class WebActivity extends Activity {
         + "if(r){s.position='absolute';s.top=(r.top+scrollY+8)+'px';s.left=(r.left+scrollX+8)+'px';s.right='';s.transform='';s.borderRadius='8px'}"
         + "else{s.position='fixed';s.top='50%';s.left='';s.right='0';s.transform='translateY(-50%)';s.borderRadius='10px 0 0 10px'}};"
         + "place();const t=setInterval(()=>{if(!document.contains(b))clearInterval(t);else place()},1000);"
-        + "b.onclick=e=>{e.stopPropagation();AnantPlay.openNative()};document.documentElement.appendChild(b)})()";
+        + "b.onclick=e=>{e.stopPropagation();location.href='streamhub://open-native'};document.documentElement.appendChild(b)})()";
     // Remember <a download="name"> so blob downloads keep the page's filename
     static final String DL_HOOK = "if(!window.__wl){window.__wl=1;const c=HTMLAnchorElement.prototype.click;"
         + "HTMLAnchorElement.prototype.click=function(){window.__dl=this.download;return c.call(this)};"
@@ -485,6 +485,12 @@ public class WebActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String url = r.getUrl().toString(), link = clickedLink();
                 String scheme = String.valueOf(r.getUrl().getScheme()).toLowerCase();
+                if ("streamhub".equals(scheme)) {
+                    if (r.isForMainFrame() && "open-native".equalsIgnoreCase(r.getUrl().getHost())
+                            && SystemClock.uptimeMillis() - userGestureAt <= 3000L)
+                        playNative();
+                    return true;
+                }
                 if (scheme.matches("about|data|blob|javascript")) return false;
                 if (scheme.matches("https?")) {
                     String host = r.getUrl().getHost();
@@ -1048,13 +1054,8 @@ public class WebActivity extends Activity {
             }, 250);
         }
 
-        @JavascriptInterface public void openNative() {
-            // A hostile page/frame must not be able to launch the native player in the background.
-            // Require a recent physical interaction with this WebView; the visible StreamHub
-            // Player chip is itself a normal WebView click and therefore satisfies this check.
-            if (SystemClock.uptimeMillis() - userGestureAt > 3000L) return;
-            runOnUiThread(WebActivity.this::playNative);
-        }
+        // Native player hand-off uses a main-frame-only custom URL handled by WebViewClient.
+        // It is deliberately not exposed as a JavascriptInterface callable by arbitrary iframes.
 
         @JavascriptInterface public void searched() {
             pendingQuery = null;
