@@ -52,19 +52,20 @@ import java.util.concurrent.TimeUnit;
  * GET /status, POST /play (JSON body), POST /do?a=toggle|seek|stop|vol+|vol-&to=ms.
  */
 final class Cast {
-    static final String TAG = "cast", TYPE = "_anantplay._tcp";
+    static final String TAG = "cast", TYPE = "_streamhub._tcp";
+    static final String LEGACY_TYPE = "_anantplay._tcp";
     // ponytail: the name before the rename, announced and looked for too so phones and TVs on either version still find each other; drop it a release or two on
     static final String OLD_TYPE = "_fmhyplay._tcp";
     static final int PORT = 8765;
-    static final String PREFIX = "AnantPlay on ";
+    static final String PREFIX = "StreamHub on ";
 
-    static String shown(String service) { return service.replaceFirst("^(AnantPlay|FMHYPlay) on ", ""); }
+    static String shown(String service) { return service.replaceFirst("^(StreamHub|AnantPlay|FMHYPlay) on ", ""); }
 
     // ---- TV: the receiver ----
 
     static void start(Context c) {
         new Thread(Cast::serve, "cast").start();
-        for (String type : new String[]{TYPE, OLD_TYPE}) {
+        for (String type : new String[]{TYPE, LEGACY_TYPE, OLD_TYPE}) {
             NsdServiceInfo info = new NsdServiceInfo();
             // Some TVs refuse a second service with a name already announced (Google's remote uses the TV's name), so ours is prefixed
             info.setServiceName(PREFIX + tvName(c));
@@ -241,7 +242,7 @@ final class Cast {
         if (!finding.isEmpty()) return;
         searchDlna();
         NsdManager nsd = c.getSystemService(NsdManager.class);
-        for (String type : new String[]{TYPE, OLD_TYPE, CHROMECAST}) {
+        for (String type : new String[]{TYPE, LEGACY_TYPE, OLD_TYPE, CHROMECAST}) {
             Map<String, String> into = type.equals(CHROMECAST) ? chromecasts : tvs;   // a TV on both names is one entry (same name)
             NsdManager.DiscoveryListener l = new NsdManager.DiscoveryListener() {
                 @Override public void onServiceFound(NsdServiceInfo i) { resolve(nsd, i, into, 0); }
