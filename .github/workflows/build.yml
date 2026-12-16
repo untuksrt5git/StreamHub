@@ -1,5 +1,5 @@
 name: StreamHub Android APK
-run-name: "Jellyfin Player — More to Watch & Subtitle Fix"
+run-name: "Jellyfin Connection — URL & Login Reliability"
 
 on:
   push:
