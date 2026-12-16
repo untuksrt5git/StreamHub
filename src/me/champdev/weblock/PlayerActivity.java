@@ -1679,6 +1679,13 @@ public class PlayerActivity extends Activity {
                 }
             }
 
+            // A seek can happen while paused, when the periodic playing-only progress tick is idle.
+            // Report the new position immediately so Jellyfin Resume is not left at the pre-seek time.
+            @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+                if (getIntent().hasExtra("jellyfinItemId") && jellyfinStarted && !isFinishing())
+                    reportJellyfin("Progress");
+            }
+
             @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) { refreshChips(); }
 
             @Override public void onCues(CueGroup group) { showCues(group); }
