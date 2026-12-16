@@ -1,0 +1,194 @@
+package me.champdev.weblock;
+
+import android.content.Context;
+import android.net.Uri;
+import android.webkit.CookieManager;
+import androidx.media3.common.C;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.TransferListener;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Public-media transport for ordinary StreamHub sources. Unlike HttpURLConnection's
+ * automatic redirects, this validates every redirect destination before opening it.
+ * Credentials/cookies are scoped to their original host; byte ranges remain enabled.
+ */
+final class PublicMediaDataSource implements DataSource {
+    private final Context context;
+    private final String userAgent;
+    private final Map<String, String> defaultHeaders;
+    private HttpURLConnection connection;
+    private InputStream input;
+    private Uri openedUri;
+    private long bytesRemaining = C.LENGTH_UNSET;
+
+    PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers) {
+        this.context = context.getApplicationContext();
+        this.userAgent = userAgent == null ? "StreamHub/1.0" : userAgent;
+        this.defaultHeaders = headers == null ? Collections.emptyMap() : new java.util.HashMap<>(headers);
+    }
+
+    static final class Factory implements DataSource.Factory {
+        private final Context context;
+        private final String userAgent;
+        private final Map<String, String> headers;
+        Factory(Context context, String userAgent, Map<String, String> headers) {
+            this.context = context.getApplicationContext();
+            this.userAgent = userAgent;
+            this.headers = headers == null ? Collections.emptyMap() : new java.util.HashMap<>(headers);
+        }
+        @Override public DataSource createDataSource() {
+            return new PublicMediaDataSource(context, userAgent, headers);
+        }
+    }
+
+    @Override public void addTransferListener(TransferListener listener) { }
+
+    @Override public long open(DataSpec spec) throws IOException {
+        closeQuietly();
+        URL original = new URL(spec.uri.toString());
+        URL target = original;
+        int method = spec.httpMethod;
+        byte[] body = spec.httpBody;
+        for (int hop = 0; ; hop++) {
+            try {
+                NuvioNetworkGuard.validate(target);
+                connection = Warp.connect(target.toExternalForm(), Warp.proxyFor(target.getHost()), 15000, 30000);
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(30000);
+                connection.setRequestMethod(method == DataSpec.HTTP_METHOD_HEAD ? "HEAD"
+                    : method == DataSpec.HTTP_METHOD_POST ? "POST" : "GET");
+                connection.setRequestProperty("User-Agent", userAgent);
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                boolean sameOrigin = sameOrigin(original, target);
+                applyHeaders(connection, defaultHeaders, sameOrigin);
+                applyHeaders(connection, spec.httpRequestHeaders, sameOrigin);
+                String cookie = CookieManager.getInstance().getCookie(target.toExternalForm());
+                if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+                if (spec.position > 0 || spec.length != C.LENGTH_UNSET) {
+                    String range = "bytes=" + spec.position + "-";
+                    if (spec.length != C.LENGTH_UNSET) range += Long.toString(spec.position + spec.length - 1);
+                    connection.setRequestProperty("Range", range);
+                }
+                if (method == DataSpec.HTTP_METHOD_POST && body != null) {
+                    connection.setDoOutput(true);
+                    if (spec.httpBody != null) {
+                        try (OutputStream out = connection.getOutputStream()) { out.write(body); }
+                    }
+                }
+                int status = connection.getResponseCode();
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    String location = connection.getHeaderField("Location");
+                    connection.disconnect();
+                    connection = null;
+                    if (location == null || location.trim().isEmpty() || hop >= 5)
+                        throw new IOException("Invalid or excessive media redirect");
+                    URL next = new URL(target, location);
+                    if ("https".equalsIgnoreCase(target.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
+                        throw new SecurityException("Media redirect from HTTPS to HTTP is blocked");
+                    if ((status == 303 || ((status == 301 || status == 302) && method == DataSpec.HTTP_METHOD_POST))) {
+                        method = DataSpec.HTTP_METHOD_GET;
+                        body = null;
+                    }
+                    target = next;
+                    continue;
+                }
+                if (status < 200 || status >= 300) throw new IOException("Media HTTP " + status);
+                if (method == DataSpec.HTTP_METHOD_HEAD) {
+                    input = InputStream.nullInputStream();
+                } else if (spec.position > 0 && status == HttpURLConnection.HTTP_OK) {
+                    input = connection.getInputStream();
+                    long skipped = 0;
+                    while (skipped < spec.position) {
+                        long n = input.skip(spec.position - skipped);
+                        if (n <= 0) {
+                            if (input.read() == -1) throw new IOException("Server ignored byte range and stream ended before seek position");
+                            n = 1;
+                        }
+                        skipped += n;
+                    }
+                } else {
+                    input = connection.getInputStream();
+                }
+                openedUri = Uri.parse(target.toExternalForm());
+                long responseLength = connection.getHeaderFieldLong("Content-Length", C.LENGTH_UNSET);
+                bytesRemaining = spec.length != C.LENGTH_UNSET ? spec.length : responseLength;
+                return bytesRemaining;
+            } catch (SecurityException e) {
+                closeQuietly();
+                throw new IOException("Media network policy blocked the request: " + e.getMessage(), e);
+            } catch (IOException e) {
+                closeQuietly();
+                throw e;
+            } catch (Exception e) {
+                closeQuietly();
+                throw new IOException("Unable to open public media source", e);
+            }
+        }
+    }
+
+    private static void applyHeaders(HttpURLConnection connection, Map<String, String> headers, boolean sameOrigin) {
+        if (headers == null) return;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || entry.getValue() == null) continue;
+            String lower = key.toLowerCase(java.util.Locale.ROOT);
+            if (lower.equals("host") || lower.equals("content-length") || lower.equals("connection")
+                    || lower.equals("proxy-authorization") || lower.equals("cookie")) continue;
+            boolean safe = lower.equals("user-agent") || lower.equals("accept") || lower.equals("accept-language");
+            if (sameOrigin || safe) connection.setRequestProperty(key, entry.getValue());
+        }
+    }
+
+    private static boolean sameOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
+    @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+        if (length == 0) return 0;
+        if (input == null) throw new IOException("Media data source is not open");
+        if (bytesRemaining == 0) return C.RESULT_END_OF_INPUT;
+        int requested = bytesRemaining == C.LENGTH_UNSET ? length : (int) Math.min(length, bytesRemaining);
+        int count = input.read(buffer, offset, requested);
+        if (count == -1) {
+            if (bytesRemaining != C.LENGTH_UNSET && bytesRemaining > 0)
+                throw new IOException("Media response ended before the requested range was complete");
+            return C.RESULT_END_OF_INPUT;
+        }
+        if (bytesRemaining != C.LENGTH_UNSET) bytesRemaining -= count;
+        return count;
+    }
+
+    @Override public Uri getUri() { return openedUri; }
+
+    @Override public Map<String, List<String>> getResponseHeaders() {
+        return connection == null ? Collections.emptyMap() : connection.getHeaderFields();
+    }
+
+    @Override public void close() throws IOException {
+        IOException failure = null;
+        try { if (input != null) input.close(); } catch (IOException e) { failure = e; }
+        input = null;
+        if (connection != null) connection.disconnect();
+        connection = null;
+        openedUri = null;
+        bytesRemaining = C.LENGTH_UNSET;
+        if (failure != null) throw failure;
+    }
+
+    private void closeQuietly() {
+        try { close(); } catch (IOException ignored) { }
+    }
+}
