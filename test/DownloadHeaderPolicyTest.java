@@ -24,9 +24,9 @@ public final class DownloadHeaderPolicyTest {
         check("cross-origin authorization stripped",
             DownloadHeaderPolicy.allow("Authorization", "Bearer secret", false), false);
         check("CRLF injection rejected",
-            DownloadHeaderPolicy.allow("X-Test", "ok\\r\\nHost: 127.0.0.1", true), false);
+            DownloadHeaderPolicy.allow("X-Test", "ok\r\nHost: 127.0.0.1", true), false);
         check("bare LF injection rejected",
-            DownloadHeaderPolicy.allow("X-Test", "ok\\nHost: 127.0.0.1", true), false);
+            DownloadHeaderPolicy.allow("X-Test", "ok\nHost: 127.0.0.1", true), false);
         check("host override rejected",
             DownloadHeaderPolicy.allow("Host", "127.0.0.1", true), false);
         check("content length override rejected",
