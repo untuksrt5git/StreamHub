@@ -111,7 +111,10 @@ final class Mal {
     }
 
     private static String request(String method, String url, String body, String token, int[] status) throws IOException {
+        NuvioNetworkGuard.validate(new java.net.URL(url));
         HttpURLConnection c = Warp.open(url);
+        // MAL API credentials and mutation bodies are never replayed to redirects.
+        c.setInstanceFollowRedirects(false);
         c.setRequestProperty("User-Agent", "AnantPlay/" + Update.installed());
         if (token != null) c.setRequestProperty("Authorization", "Bearer " + token);
         c.setRequestMethod(method);   // PATCH is fine on Android 8+ (the minimum)
