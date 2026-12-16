@@ -62,10 +62,10 @@ public final class JellyfinActivity extends Activity {
     boolean landscapePhone() { return !App.tv && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE; }
     boolean compactPhoneLayout() { return landscapePhone() && getResources().getDisplayMetrics().heightPixels / getResources().getDisplayMetrics().density < 500f; }
     int columnsForWidth() {
-        // Match the main Movies / TV catalog: three full-width poster columns
-        // on phones in landscape, while keeping the wider TV grid.
+        // Four balanced poster columns on landscape phones; portrait adapts
+        // from three to six columns as screen width grows. Android TV stays six.
         if (App.tv) return 6;
-        if (landscapePhone()) return 3;
+        if (landscapePhone()) return 4;
         int widthDp = Math.round(getResources().getDisplayMetrics().widthPixels
             / getResources().getDisplayMetrics().density);
         return Math.max(3, Math.min(6, widthDp / 150));
@@ -275,6 +275,15 @@ public final class JellyfinActivity extends Activity {
                 if (!server.matches("(?i)^https?://.*")) server = "http://" + server;
                 String u = username.getText().toString().trim(), pw = password.getText().toString();
                 if (server.isEmpty() || u.isEmpty() || pw.isEmpty()) { toast("Enter server, username and password."); return; }
+                // Persist the server and username immediately, even if login fails,
+                // so the address is prefilled next time this screen is opened.
+                android.content.SharedPreferences prefs = getSharedPreferences("jellyfin", MODE_PRIVATE);
+                String previousServer = prefs.getString("server", "");
+                android.content.SharedPreferences.Editor saved = prefs.edit()
+                    .putString("server", server).putString("username", u);
+                if (!previousServer.equals(server)) saved.remove("token").remove("userId");
+                saved.apply();
+                if (!previousServer.equals(server)) { token = ""; userId = ""; }
                 status.setText("Signing in…");
                 App.io.execute(() -> {
                     try {
