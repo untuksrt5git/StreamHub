@@ -198,12 +198,14 @@ final class Update {
             Context app = App.app;
             PackageInstaller pi = app.getPackageManager().getPackageInstaller();
             PackageInstaller.Session session = null;
+            HttpURLConnection connection = null;
             try {
                 PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(app.getPackageName());
                 int id = pi.createSession(params);
                 session = pi.openSession(id);
-                HttpURLConnection c = openTrustedAsset(url);
+                connection = openTrustedAsset(url);
+                HttpURLConnection c = connection;
                 c.setReadTimeout(60000);
                 long total = c.getContentLengthLong(), done = 0;
                 int shown = -1;
@@ -239,6 +241,7 @@ final class Update {
                 if (session != null) session.abandon();
                 post(status, App.t(R.string.update_failed, e.getMessage()));
             } finally {
+                if (connection != null) connection.disconnect();
                 if (session != null) session.close();
             }
         });
