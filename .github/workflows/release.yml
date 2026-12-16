@@ -20,6 +20,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # This project does not publish Maven packages; never persist GITHUB_TOKEN in ~/.m2/settings.xml.
+          server-id: streamhub-no-publish
+          server-username: unused
+          server-password: unused
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
