@@ -243,19 +243,42 @@ final class Warp {
 
     /** Fetches hotlink-protected site artwork with the page URL and that WebView's cookies. */
     static InputStream openPublic(String url, int connectMs, int readMs, String referer) throws IOException {
+        // Jellyfin is the only permitted local-network exception. Never send its
+        // authenticated image URL (api_key query parameter) to the WARP proxy,
+        // even as a fallback after a direct connection failure.
+        boolean jellyfinLocalOrigin = isConfiguredJellyfinLocal(url);
         IOException directError;
         try {
             return openPublicWithProxy(url, connectMs, readMs, referer, Proxy.NO_PROXY);
         } catch (IOException direct) {
             directError = direct;
         }
-        if (state != State.ON || port <= 0) throw directError;
+        if (jellyfinLocalOrigin || state != State.ON || port <= 0) throw directError;
         try {
             return openPublicWithProxy(url, connectMs, readMs, referer,
                 new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)));
         } catch (IOException viaWarp) {
             viaWarp.addSuppressed(directError);
             throw viaWarp;
+        }
+    }
+
+    /** True only for the exact configured Jellyfin origin on the currently connected Wi-Fi. */
+    private static boolean isConfiguredJellyfinLocal(String address) throws IOException {
+        final URL candidate;
+        try {
+            candidate = new URL(address);
+            NuvioNetworkGuard.validate(candidate);
+            return false;
+        } catch (SecurityException nonPublicDestination) {
+            try {
+                JellyfinNetworkPolicy.validateConfiguredMedia(App.app, new URL(address));
+                return true;
+            } catch (Exception blocked) {
+                throw new IOException("Blocked private or unsafe public resource URL", blocked);
+            }
+        } catch (Exception invalid) {
+            throw new IOException("Invalid public resource URL", invalid);
         }
     }
 
