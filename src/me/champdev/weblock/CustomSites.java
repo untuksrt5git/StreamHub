@@ -199,7 +199,7 @@ final class CustomSites {
             if (("http".equalsIgnoreCase(canonicalAddress.getProtocol()) || "https".equalsIgnoreCase(canonicalAddress.getProtocol()))
                     && canonicalAddress.getHost() != null && !canonicalAddress.getHost().isEmpty()
                     && u.getHost() != null && !canonicalAddress.getHost().equalsIgnoreCase(u.getHost())
-                    && !("https".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(canonicalAddress.getProtocol()))) {
+                    && !("https".equalsIgnoreCase(u.getScheme()) && !"https".equalsIgnoreCase(canonicalAddress.getProtocol()))) {
                 // Canonical tags are page-controlled input. Do not let a public page
                 // redirect the later index pass to loopback, private or reserved hosts.
                 NuvioNetworkGuard.validate(canonicalAddress);
