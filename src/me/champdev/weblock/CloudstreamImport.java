@@ -75,16 +75,9 @@ final class CloudstreamImport {
         App.io.execute(() -> {
             List<Repo> repos = new ArrayList<>();
             String problem = null;
-            HttpURLConnection c = null;
             try {
-                c = (HttpURLConnection) new URL(REPO_REGISTRY + "?t=" + System.currentTimeMillis()).openConnection();
-                c.setConnectTimeout(10000);
-                c.setReadTimeout(15000);
-                c.setRequestProperty("Accept", "application/json");
-                int code = c.getResponseCode();
-                if (code < 200 || code >= 300) throw new Exception("Registry HTTP " + code);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
-                try (InputStream in = c.getInputStream()) {
+                try (InputStream in = Warp.openPublic(REPO_REGISTRY + "?t=" + System.currentTimeMillis(), 10000, 15000)) {
                     byte[] b = new byte[4096]; int n, total = 0;
                     while ((n = in.read(b)) > 0) {
                         total += n;
@@ -157,18 +150,9 @@ final class CloudstreamImport {
     }
 
     private static List<Entry> readManifest(String address) throws Exception {
-        HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(address).openConnection();
-            c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout(12000);
-            c.setReadTimeout(20000);
-            c.setRequestProperty("Accept", "application/json");
-            c.setRequestProperty("User-Agent", "StreamHub-Cloudstream-Importer");
-            int code = c.getResponseCode();
-            if (code < 200 || code >= 300) throw new Exception("Manifest mengembalikan HTTP " + code + ".");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            try (InputStream in = c.getInputStream()) {
+            try (InputStream in = Warp.openPublic(address, 12000, 20000)) {
                 byte[] b = new byte[8192]; int n, total = 0;
                 while ((n = in.read(b)) > 0) {
                     total += n;
@@ -199,8 +183,6 @@ final class CloudstreamImport {
                 if (!unique.containsKey(url)) unique.put(url, entry);
             }
             return new ArrayList<>(unique.values());
-        } finally {
-            if (c != null) c.disconnect();
         }
     }
 
