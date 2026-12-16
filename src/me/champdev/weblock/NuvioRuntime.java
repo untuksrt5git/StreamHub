@@ -808,7 +808,7 @@ final class NuvioRuntime {
                 if (status == 403 && !viaWarp && warpProxy != null
                         && warpProxy.type() != java.net.Proxy.Type.DIRECT) {
                     c.disconnect();
-                    c = openFetchConnection(current, requestMethod, headersJson, requestBody, "manual", warpProxy);
+                    c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", warpProxy);
                     viaWarp = true;
                     status = c.getResponseCode();
                 }
