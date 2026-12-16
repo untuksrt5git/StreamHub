@@ -256,7 +256,7 @@ final class NuvioRepos {
         if(raw.optBoolean("requiresLogin",false)||raw.optBoolean("loginRequired",false)
                 ||raw.optBoolean("requiresAuth",false)||raw.optBoolean("requiresApiKey",false)
                 ||raw.optBoolean("requiresToken",false)||raw.optBoolean("requiresSetup",false))return true;
-        String key=id.toLowerCase(java.util.Locale.ROOT);
+        String key=(id+" "+raw.optString("name","")+" "+raw.optString("title","")).toLowerCase(java.util.Locale.ROOT);
         if (key.contains("showbox") || key.contains("moviebox") || key.contains("torrent")
                 || key.contains("debrid") || key.contains("torbox") || key.contains("premiumize")) return true;
         JSONArray required=raw.optJSONArray("requiredSettings");
