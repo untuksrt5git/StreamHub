@@ -148,18 +148,29 @@ final class PublicMediaDataSource implements DataSource {
         if (headers == null) return;
         for (Map.Entry<String, String> entry : headers.entrySet()) {
             String key = entry.getKey();
-            if (key == null || entry.getValue() == null) continue;
+            String value = entry.getValue();
+            if (key == null || value == null || key.length() > 128 || value.length() > 8192
+                    || !key.matches("[!#$%&'*+.^_\\x60|~0-9A-Za-z-]+")
+                    || value.indexOf('\\r') >= 0 || value.indexOf('\\n') >= 0) continue;
             String lower = key.toLowerCase(java.util.Locale.ROOT);
+            // Never allow a website/provider to control HTTP framing, proxy
+            // routing, connection reuse, cookies, or content decoding. In
+            // particular, preserve the identity encoding used for byte ranges.
             if (lower.equals("host") || lower.equals("content-length") || lower.equals("connection")
-                    || lower.equals("proxy-authorization") || lower.equals("cookie")) continue;
+                    || lower.equals("keep-alive") || lower.equals("proxy-connection")
+                    || lower.startsWith("proxy-") || lower.equals("transfer-encoding")
+                    || lower.equals("te") || lower.equals("trailer") || lower.equals("upgrade")
+                    || lower.equals("expect") || lower.equals("accept-encoding")
+                    || lower.equals("cookie") || lower.equals("authorization")
+                    || lower.equals("x-emby-token")) continue;
             boolean safe = lower.equals("user-agent") || lower.equals("accept") || lower.equals("accept-language");
             if (sameOrigin || safe) {
-                connection.setRequestProperty(key, entry.getValue());
+                connection.setRequestProperty(key, value);
             } else if (lower.equals("referer") || lower.equals("origin")) {
                 // Keep compatibility with CDNs that check Referer/Origin, but strip
                 // paths and query strings so signed page URLs cannot leak cross-origin.
                 try {
-                    URL ref = new URL(entry.getValue());
+                    URL ref = new URL(value);
                     if (ref.getUserInfo() == null && ("http".equalsIgnoreCase(ref.getProtocol())
                             || "https".equalsIgnoreCase(ref.getProtocol()))) {
                         String origin = ref.getProtocol() + "://" + ref.getAuthority();
