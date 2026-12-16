@@ -76,7 +76,7 @@ final class PublicMediaDataSource implements DataSource {
                 // WebView cookies are session credentials. Keep them on the original
                 // media origin only; a redirect to a different host must not gain
                 // access to cookies already stored for that destination.
-                if (sameOrigin) {
+                if (Downloads.shouldAttachWebViewCookies(original, target)) {
                     String cookie = CookieManager.getInstance().getCookie(target.toExternalForm());
                     if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
                 }
