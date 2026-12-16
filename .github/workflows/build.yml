@@ -1,5 +1,5 @@
 name: StreamHub Android APK
-run-name: "StreamHub — Release & Auto-update Pipeline Fix"
+run-name: "StreamHub — Android APK & WARP Validation"
 
 on:
   push:
