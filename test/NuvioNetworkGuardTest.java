@@ -32,12 +32,15 @@ public final class NuvioNetworkGuardTest {
         blocked("link local", "http://169.254.1.1/");
         blocked("documentation address", "http://192.0.2.1/");
         blocked("IETF special-use address", "http://192.0.0.8/");
+        blocked("IETF protocol assignment network", "http://192.0.0.9/");
         allowed("adjacent public IPv4 range", "https://192.0.1.1/");
         blocked("deprecated 6to4 relay", "http://192.88.99.1/");
         blocked("AS112 IPv4 anycast 1", "http://192.31.196.1/");
         blocked("AS112 IPv4 anycast 2", "http://192.52.193.1/");
         blocked("AS112 IPv4 anycast 3", "http://192.175.48.1/");
         blocked("benchmarking network", "http://198.19.0.1/");
+        blocked("TEST-NET-2 documentation", "http://198.51.100.1/");
+        blocked("TEST-NET-3 documentation", "http://203.0.113.1/");
         blocked("reserved IPv4", "http://240.0.0.1/");
         blocked("IPv6 loopback", "http://[::1]/");
         blocked("IPv6 unique local", "http://[fc00::1]/");
@@ -52,6 +55,11 @@ public final class NuvioNetworkGuardTest {
         blocked("IPv6 AS112 special-purpose range", "http://[2620:4f:8000::1]/");
         blocked("IPv6 non-global mapped range", "http://[::ffff:127.0.0.1]/");
         blocked("localhost name", "http://printer.localhost/");
+        blocked("localdomain suffix", "http://printer.localdomain/");
+        blocked("internal suffix", "http://nas.internal/");
+        blocked("LAN suffix", "http://media.lan/");
+        blocked("home.arpa suffix", "http://router.home.arpa/");
+        blocked("onion suffix", "http://hidden.onion/");
         blocked("absolute localhost name", "http://localhost./");
         blocked("reserved test suffix", "http://provider.test/");
         blocked("reserved invalid suffix", "http://provider.invalid/");
