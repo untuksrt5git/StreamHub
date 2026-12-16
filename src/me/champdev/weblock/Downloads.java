@@ -1447,7 +1447,8 @@ final class Downloads {
         URL u = new URL(value);
         String scheme = u.getProtocol();
         if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                || u.getHost() == null || u.getHost().isEmpty() || u.getUserInfo() != null)
+                || u.getHost() == null || u.getHost().isEmpty() || u.getUserInfo() != null
+                || value.length() > 8192)
             throw new IOException("unsafe download redirect URL");
         return u;
     }
