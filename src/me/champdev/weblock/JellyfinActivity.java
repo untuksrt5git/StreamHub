@@ -347,7 +347,9 @@ public final class JellyfinActivity extends Activity {
             c.setRequestMethod(method);
             c.setConnectTimeout(9000);
             c.setReadTimeout(15000);
-            c.setInstanceFollowRedirects(true);
+            // Never forward Jellyfin Authorization tokens to a redirect target.
+            // The user can configure the canonical server URL explicitly instead.
+            c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Accept", "application/json");
             String authHeader = "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"" + deviceId + "\", Version=\"1.0\"";
             if (token != null && !token.isEmpty()) authHeader += ", Token=\"" + token + "\"";
@@ -361,7 +363,7 @@ public final class JellyfinActivity extends Activity {
                 }
             }
             int code = c.getResponseCode();
-            InputStream in = code >= 200 && code < 400 ? c.getInputStream() : c.getErrorStream();
+            InputStream in = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             if (in != null) {
                 try (InputStream stream = in) {
@@ -374,6 +376,10 @@ public final class JellyfinActivity extends Activity {
                 }
             }
             String response = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            if (code >= 300 && code < 400) {
+                throw new Exception("Jellyfin redirected the API request (HTTP " + code
+                    + "). Update the saved server address to its final HTTPS/HTTP URL.");
+            }
             if (code < 200 || code >= 300) {
                 String detail = response.isEmpty() ? "" : ": " + response.substring(0, Math.min(180, response.length()));
                 if (code == 401 || code == 403) throw new Exception("HTTP " + code + " — session rejected; sign in again");
