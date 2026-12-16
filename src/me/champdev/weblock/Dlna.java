@@ -37,29 +37,7 @@ final class Dlna implements Cast.Tv {
 
     /** One SSDP search (about 4 s): every renderer that answers is described and put into `into` as name -> "avtUrl|rcUrl". */
     static void search(Map<String, String> into, Object lock, Runnable changed) {
-        Set<String> seen = new HashSet<>();
-        try (DatagramSocket s = new DatagramSocket()) {
-            s.setSoTimeout(800);
-            byte[] m = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
-                + "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
-            InetSocketAddress group = new InetSocketAddress(InetAddress.getByName("239.255.255.250"), 1900);
-            long end = System.currentTimeMillis() + 4000;
-            int sent = 0;
-            byte[] buf = new byte[4096];
-            while (System.currentTimeMillis() < end) {
-                if (sent < 3 && System.currentTimeMillis() > end - 4000 + sent * 1000L) { s.send(new DatagramPacket(m, m.length, group)); sent++; }
-                DatagramPacket p = new DatagramPacket(buf, buf.length);
-                try { s.receive(p); } catch (SocketTimeoutException e) { continue; }
-                String location = header(new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8), "LOCATION");
-                if (location == null || !seen.add(location)) continue;
-                try {
-                    String[] r = describe(location, get(location));
-                    if (r == null) continue;
-                    synchronized (lock) { into.put(r[0], r[1] + "|" + r[2]); }
-                    changed.run();
-                } catch (IOException ignored) { }
-            }
-        } catch (IOException ignored) { }
+        // SSDP discovery is disabled: StreamHub must not scan or contact LAN renderers.
     }
 
     static String header(String response, String name) {
@@ -176,43 +154,7 @@ final class Dlna implements Cast.Tv {
     }
 
     @Override public String start(JSONObject v) throws Exception {
-        title = v.optString("title");
-        live = v.optBoolean("live");
-        Map<String, String> headers = new HashMap<>();
-        JSONObject h = new JSONObject(v.optString("headers", "{}"));
-        for (Iterator<String> it = h.keys(); it.hasNext(); ) { String k = it.next(); headers.put(k, h.getString(k)); }
-        // The phone address the TV can reach: the one a socket towards the TV would use
-        InetAddress local;
-        try (DatagramSocket probe = new DatagramSocket()) {
-            probe.connect(InetAddress.getByName(new URL(avt).getHost()), 9);
-            local = probe.getLocalAddress();
-        }
-        relay = new Chromecast.Relay(local, headers);
-        String url = relay.wrap(v.getString("url"));
-        String mime = Chromecast.type(v, v.getString("url"));
-        try {
-            soap(avt, AVT, "Stop", "<InstanceID>0</InstanceID>");   // some TVs refuse a new URI while something is loaded
-        } catch (IOException ignored) { }
-        try {
-            soap(avt, AVT, "SetAVTransportURI", "<InstanceID>0</InstanceID><CurrentURI>" + escape(url) + "</CurrentURI><CurrentURIMetaData>"
-                + escape(didl(title, url, mime)) + "</CurrentURIMetaData>");
-            soap(avt, AVT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
-        } catch (IOException e) {
-            close();
-            return App.t(R.string.cast_dlna_refused);
-        }
-        Chromecast.awake(true);
-        long at = v.optLong("at");
-        if (!live && at > 10000) new Thread(() -> {
-            // TVs only seek once the video has loaded
-            for (int n = 0; n < 20 && !closed; n++) {
-                try {
-                    Thread.sleep(1000);
-                    if (state().equals("PLAYING")) { send("seek", at); return; }
-                } catch (Exception ignored) { }
-            }
-        }, "dlna-seek").start();
-        return null;
+        throw new IOException("DLNA/LAN playback is disabled in StreamHub; Jellyfin uses Jelly Lokal.");
     }
 
     String state() throws IOException {
