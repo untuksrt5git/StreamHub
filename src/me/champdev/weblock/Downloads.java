@@ -1463,6 +1463,22 @@ final class Downloads {
         catch (Exception blocked) { throw new IOException("Blocked unsafe download destination", blocked); }
     }
 
+    /** Header allowlist shared by same-origin and redirect requests; rejects injection and HTTP framing overrides. */
+    static boolean allowDownloadHeader(String key, String value, boolean sameOrigin) {
+        if (key == null || value == null || key.length() > 128 || value.length() > 8192
+                || !key.matches("[!#$%&'*+.^_|~0-9A-Za-z-]+")
+                || value.indexOf('\\r') >= 0 || value.indexOf('\\n') >= 0) return false;
+        String lower = key.toLowerCase(Locale.ROOT);
+        if (lower.equals("host") || lower.equals("content-length") || lower.equals("connection")
+                || lower.equals("keep-alive") || lower.equals("proxy-connection")
+                || lower.startsWith("proxy-") || lower.equals("transfer-encoding")
+                || lower.equals("te") || lower.equals("trailer") || lower.equals("upgrade")
+                || lower.equals("expect") || lower.equals("accept-encoding")
+                || lower.equals("cookie")) return false;
+        if (sameOrigin) return true;
+        return lower.equals("user-agent") || lower.equals("accept") || lower.equals("accept-language");
+    }
+
     private static HttpURLConnection connect(Item it, String url, long from, long to) throws IOException {
         checkedDownloadUrl(it.url);
         URL current = checkedDownloadUrl(url);
@@ -1477,14 +1493,11 @@ final class Downloads {
                 JSONObject h = new JSONObject(it.headers);
                 for (Iterator<String> k = h.keys(); k.hasNext(); ) {
                     String key = k.next();
-                    String lower = key.toLowerCase(Locale.ROOT);
-                    // Never replay credentials or hop-by-hop/host-specific headers on a redirect.
-                    if (lower.equals("cookie") || lower.equals("authorization") || lower.equals("proxy-authorization")
-                            || lower.equals("host") || lower.equals("content-length") || lower.equals("connection")) continue;
-                    if (!sameAsOriginal && !(lower.equals("user-agent") || lower.equals("accept")
-                            || lower.equals("accept-language"))) continue;
-                    if ((lower.equals("origin") || lower.equals("referer")) && !sameAsOriginal) continue;
-                    c.setRequestProperty(key, h.getString(key));
+                    String value = h.optString(key, null);
+                    // Reject CR/LF injection, framing overrides and proxy controls
+                    // before handing provider-controlled headers to HttpURLConnection.
+                    if (!allowDownloadHeader(key, value, sameAsOriginal)) continue;
+                    c.setRequestProperty(key, value);
                 }
             } catch (JSONException ignored) { }
             // Only attach this WebView's cookies to the original request origin.
