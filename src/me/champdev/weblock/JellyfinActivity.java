@@ -62,12 +62,13 @@ public final class JellyfinActivity extends Activity {
     boolean landscapePhone() { return !App.tv && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE; }
     boolean compactPhoneLayout() { return landscapePhone() && getResources().getDisplayMetrics().heightPixels / getResources().getDisplayMetrics().density < 500f; }
     int columnsForWidth() {
-        // Match AnantPlay's poster grid: six columns on TV, phone grids use
-        // roughly 150dp per poster and never become narrower than three columns.
+        // Match the main Movies / TV catalog: three full-width poster columns
+        // on phones in landscape, while keeping the wider TV grid.
+        if (App.tv) return 6;
+        if (landscapePhone()) return 3;
         int widthDp = Math.round(getResources().getDisplayMetrics().widthPixels
             / getResources().getDisplayMetrics().density);
-        if (App.tv) return 6;
-        return Math.max(3, widthDp / 150);
+        return Math.max(3, Math.min(6, widthDp / 150));
     }
     TextView text(String s, int size) {
         TextView v = new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(themeColor("text"));
