@@ -821,7 +821,23 @@ final class NuvioRuntime {
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
             JSONObject h=new JSONObject(headersJson);Iterator<String> keys=h.keys();
-            while(keys.hasNext()){String k=keys.next();String v=h.optString(k,"");if(!k.equalsIgnoreCase("Host")&&!k.equalsIgnoreCase("Content-Length")&&!k.equalsIgnoreCase("Accept-Encoding"))c.setRequestProperty(k,v);}
+            while(keys.hasNext()){
+                String k=keys.next(), v=h.optString(k,"");
+                String lower=k.toLowerCase(java.util.Locale.ROOT);
+                // Provider code is untrusted. Never let it control HTTP framing,
+                // proxy routing, connection reuse, or hop-by-hop transport headers.
+                if (!k.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]{1,80}")
+                        || lower.equals("host") || lower.equals("content-length")
+                        || lower.equals("accept-encoding") || lower.equals("connection")
+                        || lower.equals("keep-alive") || lower.equals("proxy-connection")
+                        || lower.equals("proxy-authorization") || lower.equals("proxy-authenticate")
+                        || lower.equals("transfer-encoding") || lower.equals("te")
+                        || lower.equals("trailer") || lower.equals("upgrade")
+                        || lower.equals("expect")) continue;
+                if (v.length() > 8192 || v.indexOf('\\r') >= 0 || v.indexOf('\\n') >= 0)
+                    throw new SecurityException("Invalid provider HTTP header value");
+                c.setRequestProperty(k,v);
+            }
         }
         // Scraper providers often request gzip/deflate as if running in Node. HttpURLConnection
         // does not consistently negotiate/decode every encoding; request identity to keep JSON bytes intact.
