@@ -69,7 +69,10 @@ final class AniList {
     }
 
     private static String call(String query, JSONObject vars, String token) throws IOException, JSONException {
+        NuvioNetworkGuard.validate(new java.net.URL(API));
         HttpURLConnection c = Warp.open(API);
+        // Authenticated GraphQL POSTs never follow redirects: do not replay Bearer tokens.
+        c.setInstanceFollowRedirects(false);
         c.setRequestMethod("POST");
         c.setRequestProperty("User-Agent", "AnantPlay/" + Update.installed());
         c.setRequestProperty("Content-Type", "application/json");
