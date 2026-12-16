@@ -946,9 +946,20 @@ public class WebActivity extends Activity {
         } catch (IOException ignored) { }
     }
 
+    private static boolean safeBridgeUrl(String value) {
+        if (value == null || value.length() > 8192 || !value.equals(value.trim())) return false;
+        try {
+            java.net.URL u = new java.net.URL(value);
+            String scheme = u.getProtocol();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                && u.getHost() != null && !u.getHost().isEmpty() && u.getUserInfo() == null;
+        } catch (Exception ignored) { return false; }
+    }
+
     public class Bridge {
         // A frame found server buttons: keep them for the native player's Servers list
         @JavascriptInterface public void servers(String json, int gen) {
+            if (json == null || json.length() > 65536) return;
             try {
                 JSONArray a = new JSONArray(json);
                 App.main.post(() -> {
@@ -969,7 +980,8 @@ public class WebActivity extends Activity {
 
         // A frame's player exposes a subtitle file it has not downloaded yet (a <track> or its settings).
         @JavascriptInterface public void subtitle(String url, String label, String page) {
-            if (url == null || !url.matches("(?i)https?://.+")) return;
+            if (!safeBridgeUrl(url)) return;
+            if (label != null && label.length() > 160) label = label.substring(0, 160);
             Map<String, String> h = new HashMap<>();
             try {
                 android.net.Uri p = android.net.Uri.parse(page);
@@ -983,14 +995,14 @@ public class WebActivity extends Activity {
 
         // A real HTML5 <video> element selected this MP4 source. Preserve the signed URL and page origin.
         @JavascriptInterface public void html5(String url, String type, String page) {
-            if (url == null || !url.matches("(?i)https?://.+")) return;
+            if (!safeBridgeUrl(url)) return;
             String clean = url.toLowerCase(java.util.Locale.ROOT);
             boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
                 || clean.contains("stream_optim=");
             if (!clean.contains(".mp4") && !hls) return;
             Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
-            if (page != null && !page.isEmpty()) {
+            if (safeBridgeUrl(page)) {
                 h.put("Referer", page);
                 try {
                     android.net.Uri p = android.net.Uri.parse(page);
@@ -1002,9 +1014,10 @@ public class WebActivity extends Activity {
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
+            if (!safeBridgeUrl(url)) return;
             Map<String, String> h = new HashMap<>();
-            if (!referer.isEmpty()) h.put("Referer", referer);
-            if (!origin.isEmpty()) h.put("Origin", origin);
+            if (safeBridgeUrl(referer)) h.put("Referer", referer);
+            if (safeBridgeUrl(origin)) h.put("Origin", origin);
             sniffer.manifest(url, dash, h);
         }
 
@@ -1052,7 +1065,12 @@ public class WebActivity extends Activity {
 
         // ponytail: whole file goes through a base64 string, very large blobs (100MB+) may OOM
         @JavascriptInterface public void save(String dataUrl, String name) {
-            String safe = new File(name).getName();
+            if (dataUrl == null || dataUrl.length() > 32 * 1024 * 1024
+                    || !dataUrl.startsWith("data:") || !dataUrl.contains(";base64,")) {
+                runOnUiThread(() -> toast("Unduhan blob terlalu besar atau format tidak didukung"));
+                return;
+            }
+            String safe = new File(name == null ? "download" : name).getName();
             try {
                 String mime = dataUrl.substring(5, dataUrl.indexOf(';'));
                 byte[] bytes = Base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1), Base64.DEFAULT);
@@ -1066,6 +1084,7 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public void poster(String src) {
+            if (!safeBridgeUrl(src)) return;
             lastPoster = src;
             lastPosterAt = SystemClock.uptimeMillis();
         }
@@ -1087,6 +1106,7 @@ public class WebActivity extends Activity {
 
         // Remote-control clicks aren't touches, so the page tells us which link was clicked
         @JavascriptInterface public void clicked(String href) {
+            if (!safeBridgeUrl(href)) return;
             lastClicked = href;
             lastClickedAt = SystemClock.uptimeMillis();
         }
