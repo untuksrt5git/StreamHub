@@ -16,6 +16,17 @@ public class DownloadsTest {
     }
 
     public static void main(String[] a) {
+        try {
+            java.net.URL origin = new java.net.URL("https://media.example/video.m3u8");
+            check("cookie stays on exact origin", Downloads.shouldAttachWebViewCookies(origin,
+                new java.net.URL("https://MEDIA.example/segment.ts")), true);
+            check("cookie not sent to redirect host", Downloads.shouldAttachWebViewCookies(origin,
+                new java.net.URL("https://cdn.example/segment.ts")), false);
+            check("cookie not sent to different port", Downloads.shouldAttachWebViewCookies(origin,
+                new java.net.URL("https://media.example:8443/segment.ts")), false);
+            check("cookie not sent after scheme change", Downloads.shouldAttachWebViewCookies(origin,
+                new java.net.URL("http://media.example/segment.ts")), false);
+        } catch (Exception e) { fails++; System.out.println("FAIL cookie origin policy: " + e); }
         long[] last = {Long.MIN_VALUE, Long.MIN_VALUE}, shift = {0, 0};
         long t = 0;
         // a smooth stream is left alone, B-frame order included
