@@ -202,20 +202,34 @@ final class Warp {
         });
     }
 
-    /** The proxy the native player uses for a host: WARP, unless it is off, bypassed for this site, or the host is on your own network. */
+    /**
+     * WARP must never receive a hostname that currently resolves to a private,
+     * loopback, link-local, reserved, or otherwise blocked address. Checking
+     * resolved addresses here also covers IPv6 and private DNS names that the
+     * old IPv4-only hostname regex missed. This is a defense-in-depth gate;
+     * it does not pin the proxy's later DNS resolution.
+     */
+    private static boolean isPublicProxyHost(String host) {
+        if (host == null || host.trim().isEmpty()) return false;
+        try {
+            NuvioNetworkGuard.validate(new URL("https://" + host + "/"));
+            return true;
+        } catch (Exception blocked) {
+            return false;
+        }
+    }
+
+    /** The proxy the native player uses for validated public hosts only. */
     static Proxy proxyFor(String host) {
-        boolean local = host == null || !host.contains(".")
-            || host.matches("(?i)localhost|127\\..*|10\\..*|192\\.168\\..*|169\\.254\\..*|172\\.(1[6-9]|2\\d|3[01])\\..*|.*\\.local");
         int p = port;
-        return state == State.ON && p > 0 && !direct && !local ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
+        return state == State.ON && p > 0 && !direct && isPublicProxyHost(host)
+            ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
     }
 
     /** Provider requests may test WARP as a fallback even while a website WebView is temporarily routed direct. */
     static Proxy providerProxyFor(String host) {
-        boolean local = host == null || !host.contains(".")
-            || host.matches("(?i)localhost|127\\..*|10\\..*|192\\.168\\..*|169\\.254\\..*|172\\.(1[6-9]|2\\d|3[01])\\..*|.*\\.local");
         int p = port;
-        return state == State.ON && p > 0 && !local
+        return state == State.ON && p > 0 && isPublicProxyHost(host)
             ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
     }
 
@@ -223,8 +237,8 @@ final class Warp {
     static HttpURLConnection open(String url) throws IOException {
         try { NuvioNetworkGuard.validate(new URL(url)); }
         catch (Exception blocked) { throw new IOException("Blocked unsafe public request destination", blocked); }
-        int p = port;
-        return connect(url, p > 0 ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY, 15000, 30000);
+        URL target = new URL(url);
+        return connect(url, proxyFor(target.getHost()), 15000, 30000);
     }
 
     static HttpURLConnection connect(String url, Proxy proxy, int connectMs, int readMs) throws IOException {
@@ -257,7 +271,8 @@ final class Warp {
         } catch (IOException direct) {
             directError = direct;
         }
-        if (jellyfinLocalOrigin || state != State.ON || port <= 0) throw directError;
+        if (jellyfinLocalOrigin || state != State.ON || port <= 0
+                || !isPublicProxyHost(new URL(url).getHost())) throw directError;
         try {
             return openPublicWithProxy(url, connectMs, readMs, referer,
                 new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)));
