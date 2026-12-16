@@ -1443,6 +1443,11 @@ final class Downloads {
             && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
     }
 
+    /** WebView cookies are sent only to the exact origin that initiated this download. */
+    static boolean shouldAttachWebViewCookies(URL original, URL current) {
+        return original != null && current != null && sameOrigin(original, current);
+    }
+
     private static URL checkedDownloadUrl(String value) throws IOException {
         URL u = new URL(value);
         String scheme = u.getProtocol();
