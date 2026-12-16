@@ -51,8 +51,24 @@ public final class JellyfinActivity extends Activity {
         super.onCreate(state);
         android.content.SharedPreferences p = getSharedPreferences("jellyfin", MODE_PRIVATE);
         server = p.getString("server", "");
-        token = p.getString("token", "");
+        token = SecretStore.get(this, "jellyfin_token");
         userId = p.getString("userId", "");
+        // One-time migration from the old plaintext preference. Persist encrypted first,
+        // then remove the legacy value so a crash cannot lose the only usable token.
+        String legacyToken = p.getString("token", "");
+        if (token.isEmpty() && !legacyToken.isEmpty()) {
+            try {
+                SecretStore.put(this, "jellyfin_token", legacyToken);
+                token = legacyToken;
+                p.edit().remove("token").apply();
+            } catch (Exception migrationError) {
+                token = "";
+                p.edit().remove("token").remove("userId").apply();
+            SecretStore.remove(this, "jellyfin_token");
+            }
+        } else if (p.contains("token")) {
+            p.edit().remove("token").apply();
+        }
         try {
             if (!server.isEmpty()) {
                 String normalized = normalizeServerAddress(server);
@@ -300,6 +316,7 @@ public final class JellyfinActivity extends Activity {
             .setNegativeButton("Cancel", (d,w) -> { if (token.isEmpty()) finish(); })
             .setNeutralButton("Disconnect", (d,w) -> {
                 getSharedPreferences("jellyfin", MODE_PRIVATE).edit().clear().apply();
+                SecretStore.remove(this, "jellyfin_token");
                 server = token = userId = ""; list.removeAllViews(); status.setText("Disconnected.");
             })
             .setPositiveButton("Connect", (d,w) -> {
@@ -317,7 +334,10 @@ public final class JellyfinActivity extends Activity {
                 String previousServer = prefs.getString("server", "");
                 android.content.SharedPreferences.Editor saved = prefs.edit()
                     .putString("server", server).putString("username", u);
-                if (!previousServer.equals(server)) saved.remove("token").remove("userId");
+                if (!previousServer.equals(server)) {
+                    saved.remove("token").remove("userId");
+                    SecretStore.remove(this, "jellyfin_token");
+                }
                 saved.apply();
                 if (!previousServer.equals(server)) { token = ""; userId = ""; }
                 status.setText("Signing in…");
@@ -329,9 +349,12 @@ public final class JellyfinActivity extends Activity {
                         JSONObject user = auth.optJSONObject("User");
                         String newUser = user == null ? "" : user.optString("Id");
                         if (newToken.isEmpty() || newUser.isEmpty()) throw new Exception("Authentication response missing token/user");
+                        // Encrypt before updating in-memory session state. The token is
+                        // never written to ordinary SharedPreferences after this migration.
+                        SecretStore.put(this, "jellyfin_token", newToken);
                         token = newToken; userId = newUser;
                         getSharedPreferences("jellyfin", MODE_PRIVATE).edit().putString("server", server)
-                            .putString("username", u).putString("token", token).putString("userId", userId).apply();
+                            .putString("username", u).remove("token").putString("userId", userId).apply();
                         runOnUiThread(this::loadLibrary);
                     } catch (Exception e) { runOnUiThread(() -> status.setText("Login failed: " + e.getMessage())); }
                 });
