@@ -1438,9 +1438,21 @@ public class PlayerActivity extends Activity {
     // The stream's own requests go through WARP like the page's did (and straight out for LAN or a site on the bypass list)
     void routeThroughWarp() {
         previousProxy = ProxySelector.getDefault();
+        final String jellyfinHost;
+        if (getIntent().hasExtra("jellyfinItemId")) {
+            String configured = getIntent().getStringExtra("jellyfinServer");
+            String host = "";
+            try { host = new URL(configured).getHost(); } catch (Exception ignored) { }
+            jellyfinHost = host.toLowerCase(Locale.ROOT);
+        } else jellyfinHost = "";
         ProxySelector.setDefault(new ProxySelector() {
             @Override public List<Proxy> select(URI uri) {
                 String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+                // Jellyfin credentials are added to media URLs as api_key. Never send
+                // requests for the configured local server through the WARP proxy,
+                // including IPv6 or private DNS hostnames that proxyFor cannot classify.
+                if (!jellyfinHost.isEmpty() && host.equals(jellyfinHost))
+                    return Collections.singletonList(Proxy.NO_PROXY);
                 // LuluStream's tnmr.org CDN rejects the WARP egress with HTTP 403 in some cases,
                 // although its embed is playable in WebView. Request these media hosts directly.
                 if (host.equals("tnmr.org") || host.endsWith(".tnmr.org"))
