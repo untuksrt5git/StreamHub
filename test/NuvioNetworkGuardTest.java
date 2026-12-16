@@ -50,6 +50,7 @@ public final class NuvioNetworkGuardTest {
         blocked("absolute localhost name", "http://localhost./");
         blocked("URL credentials", "https://user:pass@example.com/");
         blocked("non HTTP scheme", "file:///etc/passwd");
+        blocked("oversized URL", "https://example.com/" + new String(new char[8200]).replace('\\0', 'a'));
         allowed("public IPv4 literal", "https://8.8.8.8/");
         allowed("public IPv6 literal", "https://[2001:4860:4860::8888]/");
         if (failures != 0) throw new AssertionError(failures + " network guard tests failed");
