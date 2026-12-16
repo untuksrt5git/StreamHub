@@ -1550,44 +1550,12 @@ public class PlayerActivity extends Activity {
                         || key.equalsIgnoreCase("Cookie")) headers.remove(key);
             }
         }
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua)
-            // Jellyfin must never downgrade or leave its configured server during a redirect.
-            // Other streaming sites retain the existing cross-protocol compatibility.
-            .setAllowCrossProtocolRedirects(!jellyfinPlayback)
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(30000).setDefaultRequestProperties(headers);
-        // Validate every manifest, segment, key, initialization map and subtitle request,
-        // not only the first URL supplied by the calling Activity. This keeps HLS/DASH
-        // child resources inside the same Jellyfin Wi-Fi server boundary and blocks LAN
-        // destinations for ordinary sources.
-        DataSource.Factory web = new ResolvingDataSource.Factory(http, spec -> {
-            try {
-                if (jellyfinPlayback) {
-                    JellyfinNetworkPolicy.validateMedia(PlayerActivity.this, guardedJellyfinServer, spec.uri.toString());
-                } else {
-                    NuvioNetworkGuard.validate(new URL(spec.uri.toString()));
-                }
-            } catch (Exception blocked) {
-                throw new IOException(jellyfinPlayback
-                    ? "Blocked Jellyfin media request outside the configured Wi-Fi server"
-                    : "Blocked private or unsafe media request", blocked);
-            }
-            androidx.media3.datasource.DataSpec resolved = spec;
-            if (jellyfinPlayback) {
-                if (guardedJellyfinToken == null || guardedJellyfinToken.isEmpty())
-                    throw new IOException("Missing Jellyfin playback credential");
-                android.net.Uri currentUri = spec.uri;
-                if (currentUri.getQueryParameter("api_key") == null) {
-                    android.net.Uri authenticated = currentUri.buildUpon()
-                        .appendQueryParameter("api_key", guardedJellyfinToken).build();
-                    resolved = spec.buildUpon().setUri(authenticated).build();
-                }
-                // Never attach WebView cookies to Jellyfin requests or their redirects.
-                return resolved;
-            }
-            String cookie = CookieManager.getInstance().getCookie(spec.uri.toString());
-            return cookie == null || cookie.isEmpty()
-                ? resolved : resolved.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
-        });
+        // Both Jellyfin and ordinary public streams use transports that validate
+        // each redirect before opening the next socket. Jellyfin is stricter:
+        // same configured origin + active Wi-Fi only, with its token kept in a header.
+        DataSource.Factory web = jellyfinPlayback
+            ? new JellyfinHttpDataSource.Factory(PlayerActivity.this, guardedJellyfinServer, guardedJellyfinToken)
+            : new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers);
         // Media3 may follow HTTP redirects inside DefaultHttpDataSource. Validate the
         // effective response URI after open as well, before any bytes are handed to the decoder.
         // Combined with the pre-request resolver above, this blocks redirect escapes for
