@@ -38,6 +38,8 @@ final class NuvioRuntime {
     private static final int MAX_RESULT_JSON = 1024 * 1024;
     private static final int MAX_STREAMS_PER_PROVIDER = 100;
     private static final int MAX_TOTAL_STREAMS = 500;
+    private static final int MAX_FETCH_REQUESTS_PER_RUN = 400;
+    private static final int MAX_CONCURRENT_FETCH_REQUESTS = 8;
     private static final int MAX_REQUEST_BODY = 256 * 1024;
     private static final int MAX_REQUEST_HEADERS = 16 * 1024;
     private static final int MAX_REQUEST_URL = 8192;
@@ -584,6 +586,8 @@ final class NuvioRuntime {
 
     private NuvioRepos.Provider activeProvider;
     private boolean[] activeReturned;
+    private final java.util.concurrent.atomic.AtomicInteger fetchRequests = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger activeFetchRequests = new java.util.concurrent.atomic.AtomicInteger();
 
     private String diagnosticLogSuffix() {
         if (providerConsoleLog == null || providerConsoleLog.isEmpty()) return "";
@@ -632,6 +636,12 @@ final class NuvioRuntime {
             } catch (Exception ignored) {}
         }
         @JavascriptInterface public String fetch(String url, String method, String headers, String body, String redirect) {
+            if (fetchRequests.incrementAndGet() > MAX_FETCH_REQUESTS_PER_RUN)
+                return "{\\"ok\\":false,\\"status\\":429,\\"body\\":\\"\\",\\"error\\":\\"Provider request budget exceeded\\",\\"headers\\":{}}";
+            if (activeFetchRequests.incrementAndGet() > MAX_CONCURRENT_FETCH_REQUESTS) {
+                activeFetchRequests.decrementAndGet();
+                return "{\\"ok\\":false,\\"status\\":429,\\"body\\":\\"\\",\\"error\\":\\"Too many concurrent provider requests\\",\\"headers\\":{}}";
+            }
             long startedAt = System.currentTimeMillis();
             try {
                 String response = fetchJson(url, method, headers, body, redirect);
@@ -659,6 +669,8 @@ final class NuvioRuntime {
                 String response = out.toString();
                 recordNetworkDiagnostic(url, response);
                 return response;
+            } finally {
+                activeFetchRequests.decrementAndGet();
             }
         }
         private String safeHost(String address) {
