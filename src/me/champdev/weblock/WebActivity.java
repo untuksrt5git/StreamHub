@@ -597,8 +597,12 @@ public class WebActivity extends Activity {
         boolean secureBridge = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
         if (secureBridge) {
             WebViewCompat.addWebMessageListener(web, "StreamHubNativeBridge", Collections.singleton("*"),
-                (view, message, sourceOrigin, isMainFrame, replyProxy) ->
-                    handleWebBridgeMessage(message == null ? null : message.getData(), isMainFrame));
+                (view, message, sourceOrigin, isMainFrame, replyProxy) -> {
+                    // The listener must support arbitrary streaming-site origins, but a wildcard
+                    // rule is not permission to accept messages from a different/stale origin.
+                    if (!isTrustedBridgeOrigin(view, sourceOrigin, isMainFrame)) return;
+                    handleWebBridgeMessage(message == null ? null : message.getData(), true);
+                });
         }
 
         // assets/frame.js: pauses the page's players and finds its server list, in every frame.
@@ -1024,6 +1028,23 @@ public class WebActivity extends Activity {
                 if (!isFinishing() && !isDestroyed()) accepted.run();
             });
         });
+    }
+
+    private static boolean isTrustedBridgeOrigin(WebView view, Uri sourceOrigin, boolean isMainFrame) {
+        if (!isMainFrame || view == null || sourceOrigin == null) return false;
+        try {
+            Uri page = Uri.parse(view.getUrl());
+            String pageScheme = page.getScheme(), sourceScheme = sourceOrigin.getScheme();
+            String pageHost = page.getHost(), sourceHost = sourceOrigin.getHost();
+            if (pageScheme == null || sourceScheme == null || pageHost == null || sourceHost == null) return false;
+            if (!(pageScheme.equalsIgnoreCase("http") || pageScheme.equalsIgnoreCase("https"))) return false;
+            if (!pageScheme.equalsIgnoreCase(sourceScheme) || !pageHost.equalsIgnoreCase(sourceHost)) return false;
+            int pagePort = page.getPort() >= 0 ? page.getPort() : ("https".equalsIgnoreCase(pageScheme) ? 443 : 80);
+            int sourcePort = sourceOrigin.getPort() >= 0 ? sourceOrigin.getPort() : ("https".equalsIgnoreCase(sourceScheme) ? 443 : 80);
+            return pagePort == sourcePort;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private void handleWebBridgeMessage(String raw, boolean isMainFrame) {
