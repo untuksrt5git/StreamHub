@@ -1670,7 +1670,13 @@ public class PlayerActivity extends Activity {
                 refreshChips();
             }
 
-            @Override public void onTracksChanged(Tracks t) { refreshChips(); }
+            @Override public void onTracksChanged(Tracks t) {
+                refreshChips();
+                if (getIntent().hasExtra("jellyfinItemId")) {
+                    syncJellyfinTrackIndexes();
+                    if (jellyfinStarted && !isFinishing()) reportJellyfin("Progress");
+                }
+            }
 
             @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) { refreshChips(); }
 
