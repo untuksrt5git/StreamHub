@@ -95,7 +95,7 @@ final class Cast {
         return false;
     }
 
-    private static JSONObject pair(String code, String remoteAddress) throws Exception {
+    private static JSONObject pairRequest(String code, String remoteAddress) throws Exception {
         if (!allowPairAttempt(remoteAddress) || code == null
                 || !MessageDigest.isEqual(PAIR_CODE.getBytes(StandardCharsets.US_ASCII), code.getBytes(StandardCharsets.US_ASCII)))
             return new JSONObject().put("ok", false).put("why", "pairing rejected");
@@ -202,7 +202,7 @@ final class Cast {
             String path = u.getPath() == null ? "" : u.getPath();
             JSONObject out;
             if ("/pair".equals(path) && "POST".equals(req[0])) {
-                out = pair(new JSONObject(new String(body, StandardCharsets.UTF_8)).optString("code"), sock.getInetAddress().getHostAddress());
+                out = pairRequest(new JSONObject(new String(body, StandardCharsets.UTF_8)).optString("code"), sock.getInetAddress().getHostAddress());
             } else if (!authorization.startsWith("Bearer ") || !authorized(authorization.substring(7))) {
                 out = new JSONObject().put("ok", false).put("why", "unauthorized");
             } else switch (path) {
