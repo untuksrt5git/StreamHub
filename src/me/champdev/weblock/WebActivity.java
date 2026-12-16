@@ -90,7 +90,25 @@ public class WebActivity extends Activity {
         + "if(r){s.position='absolute';s.top=(r.top+scrollY+8)+'px';s.left=(r.left+scrollX+8)+'px';s.right='';s.transform='';s.borderRadius='8px'}"
         + "else{s.position='fixed';s.top='50%';s.left='';s.right='0';s.transform='translateY(-50%)';s.borderRadius='10px 0 0 10px'}};"
         + "place();const t=setInterval(()=>{if(!document.contains(b))clearInterval(t);else place()},1000);"
-        + "b.onclick=e=>{e.stopPropagation();AnantPlay.openNative()};document.documentElement.appendChild(b)})()";
+        + "b.onclick=e=>{e.stopPropagation();location.href='streamhub://open-native'};document.documentElement.appendChild(b)})()";
+    private static final String WEB_BRIDGE_HOOK =
+        "(function(){'use strict';" +
+        "function send(name,args){args=Array.prototype.slice.call(args||[]);var m={__streamhubBridge:1,name:name,args:args};" +
+        "if(window===top){try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(e){}}" +
+        "else{try{parent.postMessage(m,'*');}catch(e){}}}" +
+        "window.AnantPlay={" +
+        "servers:function(){send('servers',arguments);},subtitle:function(){send('subtitle',arguments);}," +
+        "html5:function(){send('html5',arguments);},stream:function(){send('stream',arguments);}," +
+        "episodeFound:function(){send('episodeFound',arguments);},scanDone:function(){send('scanDone',arguments);}," +
+        "searched:function(){send('searched',arguments);},picked:function(){send('picked',arguments);}," +
+        "poster:function(){send('poster',arguments);},videoPlaying:function(){send('videoPlaying',arguments);}" +
+        "};" +
+        "if(window===top)addEventListener('message',function(e){var m=e.data;" +
+        "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
+        "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
+        "try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
+        "},true);" +
+        "})();";
     // Remember <a download="name"> so blob downloads keep the page's filename
     static final String DL_HOOK = "if(!window.__wl){window.__wl=1;const c=HTMLAnchorElement.prototype.click;"
         + "HTMLAnchorElement.prototype.click=function(){window.__dl=this.download;return c.call(this)};"
@@ -121,6 +139,8 @@ public class WebActivity extends Activity {
     volatile String lastClicked, lastPoster;
     volatile long lastPosterAt;
     volatile long lastClickedAt;
+    // Native hand-off is allowed only shortly after an actual touch/key interaction with the WebView.
+    volatile long userGestureAt;
     ValueCallback<Uri[]> fileCb;
     WebChromeClient.FileChooserParams fileParams;
     View fullscreen;
@@ -196,9 +216,11 @@ public class WebActivity extends Activity {
         }
 
         @Override public void onPermissionRequest(PermissionRequest r) {
-            List<String> ok = new ArrayList<>();   // what needs no device permission, such as protected (DRM) video
+            // Streaming sites may need the protected-media identifier for DRM.
+            // Do not grant unknown future WebView capabilities by default.
+            List<String> ok = new ArrayList<>();
             for (String res : r.getResources())
-                if (!res.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && !res.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) ok.add(res);
+                if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) ok.add(res);
             if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
         }
 
@@ -320,6 +342,11 @@ public class WebActivity extends Activity {
         // was created from alive forever, and an activity context would leak the whole screen on every site visit.
         // Dialogs the page triggers are shown by our own client below, on this activity.
         web = new WebView(new android.view.ContextThemeWrapper(getApplicationContext(), R.style.AppTheme));
+        web.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN)
+                userGestureAt = SystemClock.uptimeMillis();
+            return false;
+        });
         FrameLayout.LayoutParams wl = new FrameLayout.LayoutParams(-1, -1);
         // Settings, Address bar: the page's address on top; tap it (or click it with the cursor) to type another one
         if (App.prefs.getBoolean("urlbar", false)) {
@@ -445,6 +472,13 @@ public class WebActivity extends Activity {
         }
 
         WebSettings s = web.getSettings();
+        // These pages are untrusted Internet content. JavaScript remains enabled for playback,
+        // but pages must not be able to read app-private files or content-provider URIs.
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
@@ -469,6 +503,12 @@ public class WebActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String url = r.getUrl().toString(), link = clickedLink();
                 String scheme = String.valueOf(r.getUrl().getScheme()).toLowerCase();
+                if ("streamhub".equals(scheme)) {
+                    if (r.isForMainFrame() && "open-native".equalsIgnoreCase(r.getUrl().getHost())
+                            && SystemClock.uptimeMillis() - userGestureAt <= 3000L)
+                        playNative();
+                    return true;
+                }
                 if (scheme.matches("about|data|blob|javascript")) return false;
                 if (scheme.matches("https?")) {
                     String host = r.getUrl().getHost();
@@ -487,7 +527,16 @@ public class WebActivity extends Activity {
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                sniffer.request(r.getUrl().toString(), r.getRequestHeaders());
+                String requestUrl = r.getUrl().toString();
+                String requestScheme = String.valueOf(r.getUrl().getScheme()).toLowerCase(java.util.Locale.ROOT);
+                if (requestScheme.equals("http") || requestScheme.equals("https")) {
+                    try { NuvioNetworkGuard.validate(new java.net.URL(requestUrl)); }
+                    catch (Exception blockedPrivateDestination) {
+                        android.util.Log.w("WebActivity", "Blocked private/LAN WebView request: " + r.getUrl().getHost());
+                        return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                    }
+                }
+                sniffer.request(requestUrl, r.getRequestHeaders());
                 String host = r.getUrl().getHost();
                 boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
                     || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
@@ -542,11 +591,27 @@ public class WebActivity extends Activity {
         });
         web.setWebChromeClient(chrome);
         web.setDownloadListener(this::download);
-        web.addJavascriptInterface(new Bridge(), "AnantPlay");
 
-        // assets/frame.js: pauses the page's players and finds its server list, in every frame
+        // The native bridge is exposed only in the main frame. Iframes may relay only
+        // passive media metadata through postMessage; they cannot invoke native methods.
+        boolean secureBridge = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
+        if (secureBridge) {
+            WebViewCompat.addWebMessageListener(web, "StreamHubNativeBridge", Collections.singleton("*"),
+                (view, message, sourceOrigin, isMainFrame, replyProxy) -> {
+                    // The listener must support arbitrary streaming-site origins, but a wildcard
+                    // rule is not permission to accept messages from a different/stale origin.
+                    if (!isTrustedBridgeOrigin(view, sourceOrigin, isMainFrame)) return;
+                    handleWebBridgeMessage(message == null ? null : message.getData(), true);
+                });
+        }
+
+        // assets/frame.js: pauses the page's players and finds its server list, in every frame.
+        // If the installed WebView provider lacks WebMessageListener, do not fall back to the
+        // unsafe all-frame JavascriptInterface. The page remains usable, but native hand-off
+        // metadata is disabled on that obsolete provider.
         try {
-            String frameHook = "window.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"));
+            String bridgeHook = secureBridge ? WEB_BRIDGE_HOOK : "window.AnantPlay=window.AnantPlay||{};";
+            String frameHook = bridgeHook + "\\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"));
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(web, frameHook, Collections.singleton("*"));
         } catch (IOException ignored) { }
@@ -873,9 +938,23 @@ public class WebActivity extends Activity {
     void openExternal(String url) {
         Intent i;
         try { i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME); } catch (Exception e) { return; }
+        // A page may ask to open an external link after a physical tap, but it must
+        // never turn that gesture into access to app/device files or a script/data URI.
+        Uri target = i.getData();
+        String scheme = target == null || target.getScheme() == null
+            ? "" : target.getScheme().toLowerCase(java.util.Locale.ROOT);
+        if (scheme.equals("file") || scheme.equals("content") || scheme.equals("javascript")
+                || scheme.equals("data") || scheme.equals("blob") || scheme.equals("streamhub"))
+            return;
         i.addCategory(Intent.CATEGORY_BROWSABLE);
         i.setComponent(null);
         i.setSelector(null);
+        // Do not honor URI-grant flags supplied by an untrusted page. Keep ordinary
+        // task/navigation flags so legitimate browsable deep links continue to work.
+        i.setFlags(i.getFlags() & ~(Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
         try {
             startActivity(i);
         } catch (ActivityNotFoundException e) {
@@ -916,9 +995,10 @@ public class WebActivity extends Activity {
             return;
         }
         try {
+            // DownloadManager follows redirects internally. Do not attach WebView session
+            // cookies here: they may be replayed to a different host by the system downloader.
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mime)
-                .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
                 .addRequestHeader("User-Agent", ua)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
@@ -937,21 +1017,110 @@ public class WebActivity extends Activity {
         } catch (IOException ignored) { }
     }
 
+    private static boolean safeBridgeUrl(String value) {
+        if (value == null || value.length() > 8192 || !value.equals(value.trim())) return false;
+        try {
+            java.net.URL u = new java.net.URL(value);
+            String scheme = u.getProtocol();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                && u.getHost() != null && !u.getHost().isEmpty() && u.getUserInfo() == null;
+        } catch (Exception ignored) { return false; }
+    }
+
+    /** Resolve and validate page-discovered media URLs off the WebView UI thread. */
+    private void validateMediaUrlAsync(String value, Runnable accepted) {
+        if (!safeBridgeUrl(value)) return;
+        App.io.execute(() -> {
+            boolean allowed;
+            try {
+                NuvioNetworkGuard.validate(new java.net.URL(value));
+                allowed = true;
+            } catch (Exception blocked) {
+                allowed = false;
+            }
+            if (allowed) App.main.post(() -> {
+                if (!isFinishing() && !isDestroyed()) accepted.run();
+            });
+        });
+    }
+
+    private static boolean isTrustedBridgeOrigin(WebView view, Uri sourceOrigin, boolean isMainFrame) {
+        if (!isMainFrame || view == null || sourceOrigin == null) return false;
+        try {
+            Uri page = Uri.parse(view.getUrl());
+            String pageScheme = page.getScheme(), sourceScheme = sourceOrigin.getScheme();
+            String pageHost = page.getHost(), sourceHost = sourceOrigin.getHost();
+            if (pageScheme == null || sourceScheme == null || pageHost == null || sourceHost == null) return false;
+            if (!(pageScheme.equalsIgnoreCase("http") || pageScheme.equalsIgnoreCase("https"))) return false;
+            if (!pageScheme.equalsIgnoreCase(sourceScheme) || !pageHost.equalsIgnoreCase(sourceHost)) return false;
+            int pagePort = page.getPort() >= 0 ? page.getPort() : ("https".equalsIgnoreCase(pageScheme) ? 443 : 80);
+            int sourcePort = sourceOrigin.getPort() >= 0 ? sourceOrigin.getPort() : ("https".equalsIgnoreCase(sourceScheme) ? 443 : 80);
+            return pagePort == sourcePort;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void handleWebBridgeMessage(String raw, boolean isMainFrame) {
+        if (!isMainFrame || raw == null || raw.length() > 65536) return;
+        try {
+            JSONObject message = new JSONObject(raw);
+            if (message.optInt("__streamhubBridge", 0) != 1) return;
+            String name = message.optString("name", "");
+            JSONArray args = message.optJSONArray("args");
+            if (args == null || args.length() > 4) return;
+            Bridge bridge = new Bridge();
+            // Only media metadata can be forwarded from an iframe by WEB_BRIDGE_HOOK.
+            // State-changing UI actions remain callable only by the top-level document.
+            switch (name) {
+                case "servers":
+                    if (args.length() >= 2) bridge.servers(args.optString(0), args.optInt(1));
+                    break;
+                case "subtitle":
+                    if (args.length() >= 3) bridge.subtitle(args.optString(0), args.optString(1), args.optString(2));
+                    break;
+                case "html5":
+                    if (args.length() >= 3) bridge.html5(args.optString(0), args.optString(1), args.optString(2));
+                    break;
+                case "stream":
+                    if (args.length() >= 4) bridge.stream(args.optString(0), args.optBoolean(1), args.optString(2), args.optString(3));
+                    break;
+                case "episodeFound": bridge.episodeFound(); break;
+                case "scanDone": bridge.scanDone(); break;
+                case "searched": bridge.searched(); break;
+                case "picked": bridge.picked(); break;
+                case "poster": if (args.length() >= 1) bridge.poster(args.optString(0)); break;
+                case "videoPlaying": bridge.videoPlaying(); break;
+                default: break;
+            }
+        } catch (Exception ignored) { }
+    }
+
     public class Bridge {
         // A frame found server buttons: keep them for the native player's Servers list
         @JavascriptInterface public void servers(String json, int gen) {
+            if (json == null || json.length() > 65536) return;
             try {
                 JSONArray a = new JSONArray(json);
                 App.main.post(() -> {
                     try {
                         if (gen < listsGen) return;   // an answer to an older scan
                         if (gen > listsGen) { servers.clear(); qualities.clear(); listsGen = gen; }   // the first answer to a newer one starts the lists afresh
-                        for (int i = 0; i < a.length(); i++) if ("a".equals(a.getJSONObject(i).optString("kind"))) { audios.clear(); break; }   // a fresh Sub / Dub list
-                        for (int i = 0; i < a.length(); i++) {
-                            JSONObject o = a.getJSONObject(i);
-                            String kind = o.optString("kind");
-                            if ("a".equals(kind) && NOT_AUDIO.matcher(o.getString("label")).find()) continue;   // a quality menu read as languages: no Sub / Dub on a movie
-                            ("q".equals(kind) ? qualities : "a".equals(kind) ? audios : servers).put(o.getString("k"), new String[]{o.getString("label"), o.optBoolean("on") ? "1" : ""});
+                        int limit = Math.min(a.length(), 100);
+                        for (int i = 0; i < limit; i++) {
+                            JSONObject item = a.optJSONObject(i);
+                            if (item != null && "a".equals(item.optString("kind"))) { audios.clear(); break; }
+                        }
+                        for (int i = 0; i < limit; i++) {
+                            JSONObject o = a.optJSONObject(i);
+                            if (o == null) continue;
+                            String kind = o.optString("kind", "");
+                            if (!"q".equals(kind) && !"a".equals(kind) && !"s".equals(kind)) continue;
+                            String key = o.optString("k", ""), label = o.optString("label", "");
+                            if (key.isEmpty() || key.length() > 256 || label.length() > 256) continue;
+                            if ("a".equals(kind) && NOT_AUDIO.matcher(label).find()) continue;   // a quality menu read as languages: no Sub / Dub on a movie
+                            ("q".equals(kind) ? qualities : "a".equals(kind) ? audios : servers)
+                                .put(key, new String[]{label, o.optBoolean("on") ? "1" : ""});
                         }
                     } catch (Exception ignored) { }
                 });
@@ -960,43 +1129,46 @@ public class WebActivity extends Activity {
 
         // A frame's player exposes a subtitle file it has not downloaded yet (a <track> or its settings).
         @JavascriptInterface public void subtitle(String url, String label, String page) {
-            if (url == null || !url.matches("(?i)https?://.+")) return;
+            if (!safeBridgeUrl(url)) return;
+            if (label != null && label.length() > 160) label = label.substring(0, 160);
+            final String subtitleLabel = label;
             Map<String, String> h = new HashMap<>();
             try {
-                android.net.Uri p = android.net.Uri.parse(page);
-                if (p.getHost() != null) {
+                if (safeBridgeUrl(page)) {
+                    android.net.Uri p = android.net.Uri.parse(page);
                     h.put("Referer", page);
                     h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 }
             } catch (Exception ignored) { }
-            sniffer.subtitle(url, label, h);
+            validateMediaUrlAsync(url, () -> sniffer.subtitle(url, subtitleLabel, h));
         }
 
         // A real HTML5 <video> element selected this MP4 source. Preserve the signed URL and page origin.
         @JavascriptInterface public void html5(String url, String type, String page) {
-            if (url == null || !url.matches("(?i)https?://.+")) return;
+            if (!safeBridgeUrl(url)) return;
             String clean = url.toLowerCase(java.util.Locale.ROOT);
             boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
                 || clean.contains("stream_optim=");
             if (!clean.contains(".mp4") && !hls) return;
             Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
-            if (page != null && !page.isEmpty()) {
+            if (safeBridgeUrl(page)) {
                 h.put("Referer", page);
                 try {
                     android.net.Uri p = android.net.Uri.parse(page);
                     if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 } catch (Exception ignored) { }
             }
-            sniffer.manifest(url, false, h);
+            validateMediaUrlAsync(url, () -> sniffer.manifest(url, false, h));
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
+            if (!safeBridgeUrl(url)) return;
             Map<String, String> h = new HashMap<>();
-            if (!referer.isEmpty()) h.put("Referer", referer);
-            if (!origin.isEmpty()) h.put("Origin", origin);
-            sniffer.manifest(url, dash, h);
+            if (safeBridgeUrl(referer)) h.put("Referer", referer);
+            if (safeBridgeUrl(origin)) h.put("Origin", origin);
+            validateMediaUrlAsync(url, () -> sniffer.manifest(url, dash, h));
         }
 
         // The page's own frame has finished looking for servers
@@ -1018,12 +1190,8 @@ public class WebActivity extends Activity {
             }, 250);
         }
 
-        @JavascriptInterface public void openNative() {
-            // Keep the same hand-off path as AnantPlay: use the streams observed by Sniffer.
-            // Reading the visible <video> here can select a pre-roll ad element instead of the
-            // actual content player, and can replace the page's stream history with that ad.
-            runOnUiThread(WebActivity.this::playNative);
-        }
+        // Native player hand-off uses a main-frame-only custom URL handled by WebViewClient.
+        // It is deliberately not exposed as a JavascriptInterface callable by arbitrary iframes.
 
         @JavascriptInterface public void searched() {
             pendingQuery = null;
@@ -1041,22 +1209,12 @@ public class WebActivity extends Activity {
             });
         }
 
-        // ponytail: whole file goes through a base64 string, very large blobs (100MB+) may OOM
-        @JavascriptInterface public void save(String dataUrl, String name) {
-            String safe = new File(name).getName();
-            try {
-                String mime = dataUrl.substring(5, dataUrl.indexOf(';'));
-                byte[] bytes = Base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1), Base64.DEFAULT);
-                try (OutputStream out = openDownload(safe, mime.isEmpty() ? "application/octet-stream" : mime)) {
-                    out.write(bytes);
-                }
-                runOnUiThread(() -> toast(App.t(R.string.web_saved, safe)));
-            } catch (Exception e) {
-                runOnUiThread(() -> toast(App.t(R.string.web_download_failed, e.getMessage())));
-            }
-        }
+        // Blob writes are intentionally not exposed to page JavaScript. No in-repository
+        // page script uses this legacy method; normal downloads go through DownloadManager
+        // and the user-visible WebView download flow.
 
         @JavascriptInterface public void poster(String src) {
+            if (!safeBridgeUrl(src)) return;
             lastPoster = src;
             lastPosterAt = SystemClock.uptimeMillis();
         }
@@ -1078,6 +1236,7 @@ public class WebActivity extends Activity {
 
         // Remote-control clicks aren't touches, so the page tells us which link was clicked
         @JavascriptInterface public void clicked(String href) {
+            if (!safeBridgeUrl(href)) return;
             lastClicked = href;
             lastClickedAt = SystemClock.uptimeMillis();
         }
@@ -1140,6 +1299,8 @@ public class WebActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getAction() == KeyEvent.ACTION_DOWN)
+            userGestureAt = SystemClock.uptimeMillis();
         if (Home.holdBack(this, e)) return true;
         int k = e.getKeyCode();
         // OK on the remote while the "Opening" screen is up shows the page (and is not pressed on the page behind it). Only a press that

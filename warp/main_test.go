@@ -31,3 +31,30 @@ func TestTunnelDNSFallsBackForEmptyOrInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestEndpointFallbacksPrioritizeLastGoodWithoutRepeatingIt(t *testing.T) {
+	got := endpointFallbacks(endpoints[2])
+	if len(got) != len(endpoints)-1 {
+		t.Fatalf("got %d fallback endpoints, want %d", len(got), len(endpoints)-1)
+	}
+	for _, ep := range got {
+		if ep == endpoints[2] {
+			t.Fatalf("last-good endpoint %q was retried in the parallel fallback set", ep)
+		}
+	}
+	if got[0] != endpoints[0] || got[1] != endpoints[1] {
+		t.Fatalf("fallback order changed: %v", got)
+	}
+}
+
+func TestEndpointFallbacksWithoutLastGoodKeepsAllCandidates(t *testing.T) {
+	got := endpointFallbacks("")
+	if len(got) != len(endpoints) {
+		t.Fatalf("got %d endpoints, want %d", len(got), len(endpoints))
+	}
+	for i := range endpoints {
+		if got[i] != endpoints[i] {
+			t.Fatalf("candidate %d = %q, want %q", i, got[i], endpoints[i])
+		}
+	}
+}

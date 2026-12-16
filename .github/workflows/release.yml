@@ -11,15 +11,22 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: "17"
+          # This project does not publish Maven packages; never persist GITHUB_TOKEN in ~/.m2/settings.xml.
+          server-id: streamhub-no-publish
+          server-username: unused
+          server-password: unused
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: warp/go.mod
           cache-dependency-path: warp/go.sum
@@ -39,39 +46,56 @@ jobs:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
+          set -eu
           [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] || { echo "::error::KEYSTORE_B64 / KEYSTORE_PASS secrets are not set"; exit 1; }
-          echo "$KEYSTORE_B64" | base64 -d > release.jks
-          printf %s "$KEYSTORE_PASS" > release.pass
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > release.jks
+          printf '%s' "$KEYSTORE_PASS" > release.pass
+          test -s release.jks
+          test -s release.pass
 
       # v2.12.0 -> versionName 2.12.0, versionCode 21200 (always rises with the tag)
       - name: Version from the tag
+        shell: bash
         run: |
+          set -euo pipefail
           V="${GITHUB_REF_NAME#v}"
-          IFS=. read -r MA MI PA <<< "$V"
-          PA="${PA%%[^0-9]*}"
-          echo "VERSION_NAME=$V" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=$((MA * 10000 + MI * 100 + ${PA:-0}))" >> "$GITHUB_ENV"
+          if [[ ! "$V" =~ ^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{1,2})$ ]]; then
+            echo "::error::Release tag must be vMAJOR.MINOR.PATCH (each component 0-99)"
+            exit 1
+          fi
+          MA="${BASH_REMATCH[1]}"
+          MI="${BASH_REMATCH[2]}"
+          PA="${BASH_REMATCH[3]}"
+          CODE=$((10#$MA * 10000 + 10#$MI * 100 + 10#$PA))
+          printf 'VERSION_NAME=%s\n' "$V" >> "$GITHUB_ENV"
+          printf 'VERSION_CODE=%s\n' "$CODE" >> "$GITHUB_ENV"
 
       # The version's section of CHANGELOG.md becomes the release notes
       - name: Release notes
         run: |
           awk -v v="$VERSION_NAME" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "AnantPlay $VERSION_NAME" > notes.md
+          [ -s notes.md ] || echo "StreamHub $VERSION_NAME" > notes.md
 
       - name: Build
         run: ./build.sh
 
-      # Fixed names too, so https://github.com/AnantPlay/android/releases/latest/download/AnantPlay-TV.apk is always the newest
+      # The signing key is no longer needed once the APKs have been produced.
+      - name: Remove signing material
+        if: always()
+        run: rm -f release.jks release.pass
+
+      # Fixed names too, so https://github.com/untuksrt5git/StreamHub/releases/latest/download/StreamHub-TV.apk is always the newest
       # (Fire TV Downloader codes and links point there). The in-app updater only picks the versioned "-TV-" / "-Android-" files.
       - name: Latest copies
         run: |
-          cp "AnantPlay-TV-v$VERSION_NAME.apk" AnantPlay-TV.apk
-          cp "AnantPlay-Android-v$VERSION_NAME.apk" AnantPlay-Android.apk
+          cp "StreamHub-TV-v$VERSION_NAME.apk" StreamHub-TV.apk
+          cp "StreamHub-Android-v$VERSION_NAME.apk" StreamHub-Android.apk
 
       - name: Checksums and signer
         run: |
-          sha256sum AnantPlay-*.apk | tee SHA256SUMS.txt
-          for f in AnantPlay-*.apk; do
+          sha256sum StreamHub-*.apk | tee SHA256SUMS.txt
+          for f in StreamHub-*.apk; do
             "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$f" | grep -E "Signer #1 certificate SHA-256"
           done
 
@@ -79,5 +103,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" AnantPlay-*.apk SHA256SUMS.txt \
-            --title "AnantPlay $VERSION_NAME" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" StreamHub-*.apk SHA256SUMS.txt \
+            --title "StreamHub $VERSION_NAME" --notes-file notes.md

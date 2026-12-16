@@ -27,14 +27,42 @@ final class Iptv {
         adultThere = null;
     }
 
-    /** Downloads a text file the way the player reaches the network: through WARP, except for addresses on your own network. */
+    /** IPTV sources are public internet sources only; private/LAN destinations are blocked. */
+    private static java.net.HttpURLConnection openPublic(java.net.URL initial, int connectMs, int readMs, String userAgent, String referer) throws IOException {
+        java.net.URL current = initial;
+        for (int hop = 0; hop <= 5; hop++) {
+            try { NuvioNetworkGuard.validate(current); }
+            catch (Exception blocked) { throw new IOException("Blocked private or unsafe IPTV destination", blocked); }
+            java.net.HttpURLConnection connection = (java.net.HttpURLConnection) current.openConnection(Warp.proxyFor(current.getHost()));
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(connectMs);
+            connection.setReadTimeout(readMs);
+            connection.setRequestProperty("User-Agent", userAgent == null || userAgent.isEmpty()
+                ? "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36" : userAgent);
+            if (referer != null && !referer.isEmpty()) connection.setRequestProperty("Referer", referer);
+            int code;
+            try { code = connection.getResponseCode(); }
+            catch (IOException error) { connection.disconnect(); throw error; }
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.trim().isEmpty() || hop == 5) throw new IOException("Invalid or excessive IPTV redirect");
+                java.net.URL next = new java.net.URL(current, location);
+                if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
+                    throw new IOException("Blocked IPTV HTTPS downgrade");
+                current = next;
+                continue;
+            }
+            return connection;
+        }
+        throw new IOException("Too many IPTV redirects");
+    }
+
     static String download(String url) throws IOException {
         java.net.URL u = new java.net.URL(url);
-        java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection(Warp.proxyFor(u.getHost()));
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(30000);
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Mobile Safari/537.36");
-        return Sites.readAll(c.getInputStream());
+        java.net.HttpURLConnection c = openPublic(u, 15000, 30000, null, null);
+        try { return Sites.readAll(c.getInputStream()); }
+        finally { c.disconnect(); }
     }
 
     static final java.util.regex.Pattern VOD = java.util.regex.Pattern.compile("(?i)\\.(mp4|mkv|avi|mov|wmv|flv|mpg|mpeg|webm|m4v)(\\?|$)");
@@ -248,12 +276,7 @@ final class Iptv {
         java.net.HttpURLConnection h = null;
         try {
             java.net.URL u = new java.net.URL(c.url);
-            h = (java.net.HttpURLConnection) u.openConnection(Warp.proxyFor(u.getHost()));
-            h.setConnectTimeout(6000);
-            h.setReadTimeout(6000);
-            h.setInstanceFollowRedirects(true);
-            h.setRequestProperty("User-Agent", c.ua.isEmpty() ? "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36" : c.ua);
-            if (!c.ref.isEmpty()) h.setRequestProperty("Referer", c.ref);
+            h = openPublic(u, 6000, 6000, c.ua, c.ref);
             int code = h.getResponseCode();
             if (code >= 300 && code < 400) return true;   // a redirect to another protocol: the player follows it, a plain check can't
             if (code >= 400) return false;

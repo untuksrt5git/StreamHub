@@ -1,0 +1,74 @@
+package me.champdev.weblock;
+
+import java.net.InetAddress;
+import java.net.URL;
+
+/** Blocks scraper/repository requests to loopback, private, link-local and reserved destinations. */
+final class NuvioNetworkGuard {
+    private NuvioNetworkGuard() { }
+
+    static URL validate(URL url) throws Exception {
+        if (url == null || (!"http".equalsIgnoreCase(url.getProtocol())
+                && !"https".equalsIgnoreCase(url.getProtocol())))
+            throw new SecurityException("Only HTTP/HTTPS URLs are allowed");
+        if (url.toExternalForm().length() > 8192)
+            throw new SecurityException("URL exceeds the 8 KB limit");
+        if (url.getUserInfo() != null) throw new SecurityException("URL credentials are not allowed");
+        String host = url.getHost();
+        if (host == null || host.trim().isEmpty()) throw new SecurityException("URL host is missing");
+        String name = host.toLowerCase(java.util.Locale.ROOT);
+        // DNS treats a terminal dot as the absolute form of the same name.
+        while (name.endsWith(".")) name = name.substring(0, name.length() - 1);
+        if (name.isEmpty() || "localhost".equals(name) || "local".equals(name) || name.endsWith(".localhost")
+                || name.endsWith(".local") || name.endsWith(".localdomain") || name.endsWith(".internal")
+                || name.endsWith(".lan") || name.endsWith(".home") || name.endsWith(".home.arpa")
+                || name.endsWith(".test") || name.endsWith(".example") || name.endsWith(".invalid")
+                || name.endsWith(".onion"))
+            throw new SecurityException("Local or special-use network destinations are blocked");
+        InetAddress[] addresses = InetAddress.getAllByName(host);
+        if (addresses.length == 0) throw new SecurityException("URL host did not resolve");
+        for (InetAddress address : addresses) {
+            if (isNonPublic(address)) throw new SecurityException("Local or reserved network destinations are blocked");
+        }
+        return url;
+    }
+
+    private static boolean isNonPublic(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) return true;
+        byte[] b = address.getAddress();
+        if (b.length == 4) {
+            int a = b[0] & 255, second = b[1] & 255, third = b[2] & 255;
+            if (a == 0 || a >= 224) return true; // "this" network, multicast and reserved
+            if (a == 100 && second >= 64 && second <= 127) return true; // shared address space (100.64/10)
+            if (a == 192 && second == 0 && third == 0) return true; // IETF protocol assignments (192.0.0/24)
+            if (a == 192 && second == 0 && third == 2) return true; // TEST-NET-1 documentation
+            if (a == 192 && second == 88 && third == 99) return true; // deprecated 6to4 relay anycast
+            if (a == 192 && ((second == 31 && third == 196)
+                    || (second == 52 && third == 193) || (second == 175 && third == 48)))
+                return true; // AS112 special-purpose anycast ranges
+            if (a == 198 && (second == 18 || second == 19 || (second == 51 && third == 100))) return true;
+            if (a == 203 && second == 0 && third == 113) return true; // documentation
+            return false;
+        }
+        if (b.length == 16) {
+            int first = b[0] & 255, second = b[1] & 255;
+            // Only global-unicast IPv6 (2000::/3) is eligible. This also blocks
+            // IPv4-mapped, NAT64-local, ULA, link-local and other special-use ranges.
+            if ((first & 0xe0) != 0x20) return true;
+            if (first == 0x20 && second == 0x01 && (b[2] & 255) <= 0x01)
+                return true; // IETF special-purpose assignments (2001::/23), including Teredo and benchmarking
+            if (first == 0x20 && second == 0x01 && (b[2] & 255) == 0x0d && (b[3] & 255) == 0xb8)
+                return true; // documentation prefix (2001:db8::/32)
+            if (first == 0x20 && second == 0x02) return true; // 6to4 (2002::/16), may tunnel to private IPv4
+            // IANA special-purpose ranges that sit inside 2000::/3 but are not
+            // globally reachable: SRv6 SIDs and the Direct Delegation AS112 prefix.
+            if (first == 0x5f && second == 0x00) return true; // SRv6 SIDs (5f00::/16)
+            if (first == 0x26 && second == 0x20 && (b[2] & 255) == 0x00
+                    && (b[3] & 255) == 0x4f && (b[4] & 255) == 0x80)
+                return true; // Direct Delegation AS112 (2620:4f:8000::/48)
+            if (first == 0x3f && (second & 0xf0) == 0xf0) return true; // IPv6 documentation prefix (3fff::/20)
+        }
+        return false;
+    }
+}

@@ -10,6 +10,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -68,7 +71,9 @@ final class WebsiteIndexer {
                 Task task = queue.remove(0);
                 String key = cleanUrl(task.url);
                 if (!visited.add(key)) continue;
-                Page page = fetch(task.url);
+                // Only the URL explicitly supplied as the site root may target a LAN host.
+                // Crawled links from that page must pass the public-destination guard.
+                Page page = fetch(task.url, task.depth == 0);
                 checked++;
                 if (page == null) { failed++; continue; }
                 if (task.depth == 0) rootHost = host(new URL(page.url).getHost()); // follow a site's redirect before crawling its new domain
@@ -143,23 +148,76 @@ final class WebsiteIndexer {
         return result;
     }
 
-    private static Page fetch(String address) {
+    /**
+     * Open a bounded site request with redirects checked hop by hop. A user may
+     * explicitly add a LAN site, but a public site may not redirect the indexer
+     * into a private/local destination. Embedded URLs are never allowed to start
+     * on private destinations.
+     */
+    static HttpURLConnection openSafe(String address, int connectMs, int readMs, boolean allowPrivateInitial) throws Exception {
+        if (address == null || address.length() > 8192) throw new java.io.IOException("Site URL is missing or too long");
+        URL initial = new URL(address), current = initial;
+        validateHttpUrl(initial);
+        // LAN/private destinations are never scanned, even when a URL was entered manually.
+        for (int hop = 0; hop <= 5; hop++) {
+            try { NuvioNetworkGuard.validate(current); }
+            catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site destination", blocked); }
+            HttpURLConnection connection = Warp.connect(current.toString(), Warp.proxyFor(current.getHost()), connectMs, readMs);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
+            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            int status;
+            try { status = connection.getResponseCode(); }
+            catch (Exception error) { connection.disconnect(); throw error; }
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.trim().isEmpty() || hop == 5)
+                    throw new java.io.IOException("Invalid or excessive site redirect");
+                URL next = new URL(current, location);
+                validateHttpUrl(next);
+                if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
+                    throw new java.io.IOException("Blocked HTTPS to HTTP site redirect");
+                try { NuvioNetworkGuard.validate(next); }
+                catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
+                current = next;
+                continue;
+            }
+            return connection;
+        }
+        throw new java.io.IOException("Too many site redirects");
+    }
+
+    private static void validateHttpUrl(URL url) throws java.io.IOException {
+        if (url == null || (!"http".equalsIgnoreCase(url.getProtocol()) && !"https".equalsIgnoreCase(url.getProtocol()))
+                || url.getHost() == null || url.getHost().isEmpty() || url.getUserInfo() != null
+                || url.toExternalForm().length() > 8192)
+            throw new java.io.IOException("Invalid site URL");
+    }
+
+    private static boolean sameHost(URL a, URL b) {
+        return a.getHost() != null && b.getHost() != null
+            && a.getHost().equalsIgnoreCase(b.getHost());
+    }
+
+    private static Page fetch(String address, boolean allowPrivateInitial) {
         HttpURLConnection c = null;
         try {
-            c = Warp.open(address);
-            c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout((int) TIMEOUT);
-            c.setReadTimeout((int) TIMEOUT);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            c = openSafe(address, (int) TIMEOUT, (int) TIMEOUT, allowPrivateInitial);
             int code = c.getResponseCode();
             String type = c.getContentType();
-            if (code < 200 || code >= 400 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
+            if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
+            long declared = c.getContentLengthLong();
+            if (declared > MAX_BYTES) throw new java.io.IOException("Site page exceeds index size limit");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = c.getInputStream()) {
                 byte[] b = new byte[8192];
                 int n, total = 0;
-                while ((n = in.read(b)) > 0 && total < MAX_BYTES) { out.write(b, 0, n); total += n; }
+                while ((n = in.read(b)) > 0) {
+                    total += n;
+                    if (total > MAX_BYTES) throw new java.io.IOException("Site page exceeds index size limit");
+                    out.write(b, 0, n);
+                }
             }
             String html = out.toString("UTF-8");
             Page p = new Page();
@@ -193,20 +251,19 @@ final class WebsiteIndexer {
     private static Page fetchEmbedMetadata(String address) {
         HttpURLConnection c = null;
         try {
-            c = Warp.open(address);
-            c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout(3500);
-            c.setReadTimeout(3500);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            c = openSafe(address, 3500, 3500, false);
             int code = c.getResponseCode();
             String type = c.getContentType();
-            if (code < 200 || code >= 400 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
+            if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
+            long declared = c.getContentLengthLong();
+            if (declared > 192 * 1024) throw new java.io.IOException("Embedded page exceeds metadata size limit");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = c.getInputStream()) {
                 byte[] buf = new byte[8192]; int n, total = 0;
-                while ((n = in.read(buf)) > 0 && total < 192 * 1024) {
-                    int take = Math.min(n, 192 * 1024 - total); out.write(buf, 0, take); total += take;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > 192 * 1024) throw new java.io.IOException("Embedded page exceeds metadata size limit");
+                    out.write(buf, 0, n);
                 }
             }
             String html = out.toString("UTF-8");
@@ -432,13 +489,25 @@ final class WebsiteIndexer {
     }
 
     private static void atomicWrite(File f, String value) throws Exception {
-        File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(value.getBytes("UTF-8"));
-            out.getFD().sync();
+        File parent = f.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs())
+            throw new java.io.IOException("index directory unavailable");
+        File tmp = new File(parent, f.getName() + ".tmp");
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(value.getBytes("UTF-8"));
+                out.getFD().sync();
+            }
+            try {
+                Files.move(tmp.toPath(), f.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                // Keep the old index intact until the replacement file is fully written.
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete();
         }
-        if (f.exists() && !f.delete()) throw new java.io.IOException("replace failed");
-        if (!tmp.renameTo(f)) throw new java.io.IOException("rename failed");
     }
 
     private static final class Task {

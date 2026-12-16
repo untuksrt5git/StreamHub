@@ -31,6 +31,50 @@ public class TitleActivity extends Home {
     final List<JSONObject> nuvioFound = new ArrayList<>();
     int nuvioNextOffset, nuvioTotalProviders, nuvioSearchSeason, nuvioSearchEpisode;
     String nuvioSearchId;
+    boolean resumeNuvioAfterBuild;
+
+    private String nuvioStateKey() {
+        String id = nuvioSearchId;
+        if (id == null || id.isEmpty()) id = !t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id;
+        return "title_" + (id == null ? "unknown" : id.replaceAll("[^A-Za-z0-9_.-]", "_"));
+    }
+
+    private void persistNuvioState(boolean pending) {
+        try {
+            org.json.JSONArray items = new org.json.JSONArray();
+            for (JSONObject item : nuvioFound) items.put(item);
+            getSharedPreferences("nuvio_search_state", MODE_PRIVATE).edit()
+                .putString(nuvioStateKey() + "_results", items.toString())
+                .putString(nuvioStateKey() + "_id", nuvioSearchId == null ? "" : nuvioSearchId)
+                .putInt(nuvioStateKey() + "_season", nuvioSearchSeason)
+                .putInt(nuvioStateKey() + "_episode", nuvioSearchEpisode)
+                .putInt(nuvioStateKey() + "_offset", nuvioNextOffset)
+                .putInt(nuvioStateKey() + "_total", nuvioTotalProviders)
+                .putBoolean(nuvioStateKey() + "_pending", pending).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void restoreNuvioState() {
+        try {
+            String id = t.id != null && t.id.startsWith("tt") ? t.id : (!t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id);
+            if (id == null || id.isEmpty()) return;
+            String key = "title_" + id.replaceAll("[^A-Za-z0-9_.-]", "_");
+            android.content.SharedPreferences prefs = getSharedPreferences("nuvio_search_state", MODE_PRIVATE);
+            String savedId = prefs.getString(key + "_id", "");
+            if (!id.equals(savedId)) return;
+            nuvioSearchId = savedId;
+            nuvioSearchSeason = prefs.getInt(key + "_season", 0);
+            nuvioSearchEpisode = prefs.getInt(key + "_episode", 0);
+            nuvioNextOffset = prefs.getInt(key + "_offset", 0);
+            nuvioTotalProviders = prefs.getInt(key + "_total", 0);
+            org.json.JSONArray items = new org.json.JSONArray(prefs.getString(key + "_results", "[]"));
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item != null) nuvioFound.add(item);
+            }
+            resumeNuvioAfterBuild = prefs.getBoolean(key + "_pending", false);
+        } catch (Exception ignored) {}
+    }
 
     @Override boolean tabs() { return false; }
 
@@ -49,9 +93,15 @@ public class TitleActivity extends Home {
             Catalog.fill(t);
             // An animated title from the movie / TV catalog (or search, My list) that the anime databases know: show anime sites
             runOnUiThread(() -> {
+                restoreNuvioState(); // Catalog.fill may resolve the canonical TMDB ID used by Nuvio.
                 if (t.series() && Catalog.seasons(t) > 0 && season > Catalog.seasons(t)) season = 1;
                 refocus = true;
                 build();
+                if (resumeNuvioAfterBuild) {
+                    resumeNuvioAfterBuild = false;
+                    nuvioStatus.setText("Memulihkan pencarian Nuvio dari progres terakhir…");
+                    runNuvioBatch(nuvioNextOffset);
+                }
             });
         });
     }
@@ -62,6 +112,9 @@ public class TitleActivity extends Home {
     }
 
     @Override void build() {
+        // Home.onResume() rebuilds the whole screen. Keep the active Nuvio WebView host attached
+        // while a scraper batch is running; detaching it here interrupts the JS runtime on app switch.
+        if (nuvioBusy && nuvioResults != null) return;
         col.removeAllViews();
         firstCard = null;
         nextPage = null;
@@ -223,6 +276,11 @@ public class TitleActivity extends Home {
         nuvioSearch.setBackground(rounded(0xFF18553B, dp(18)));
         focusable(nuvioSearch, dp(18));
         col.addView(nuvioSearch);
+        TextView manualNuvioSearch = chip(v -> searchNuvioByTitle());
+        manualNuvioSearch.setText("⌕  Cari judul manual · tanpa poster");
+        manualNuvioSearch.setBackground(rounded(CARD, dp(18)));
+        focusable(manualNuvioSearch, dp(18));
+        col.addView(manualNuvioSearch);
         nuvioStatus = text("Jalankan scraper Nuvio aktif untuk mencari link langsung.", 12, MUTED, false);
         col.addView(nuvioStatus);
         nuvioResults = new LinearLayout(this);
@@ -254,6 +312,108 @@ public class TitleActivity extends Home {
         refocus = false;
     }
 
+    /**
+     * Text-only title lookup for Nuvio. A poster is presentation data, never a prerequisite
+     * for resolving a title ID and asking the enabled providers for streams.
+     */
+    private void searchNuvioByTitle() {
+        android.widget.EditText query = new android.widget.EditText(this);
+        query.setSingleLine(true);
+        query.setTextColor(TEXT);
+        query.setHintTextColor(MUTED);
+        query.setHint("Masukkan judul film atau serial");
+        query.setPadding(dp(14), dp(12), dp(14), dp(12));
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Cari judul untuk Nuvio")
+            .setMessage("Pencarian berdasarkan teks. Poster tidak diperlukan.")
+            .setView(query)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Cari", (dialog, which) -> {
+                String q = query.getText().toString().trim();
+                if (q.length() < 2) { toast("Masukkan minimal 2 karakter atau ID TMDB."); return; }
+                java.util.regex.Matcher tmdbUrl = java.util.regex.Pattern.compile("(?:themoviedb\\.org/movie/|tmdb:)?(\\d{3,})(?:-[^/?#]*)?", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(q);
+                if (tmdbUrl.find() && (q.contains("themoviedb.org") || q.startsWith("tmdb:") || q.matches("\\d{3,}"))) {
+                    String tmdbId = tmdbUrl.group(1);
+                    toast("Mengambil metadata TMDB " + tmdbId + "…");
+                    App.io.execute(() -> {
+                        Catalog.Title direct = Catalog.tmdbById(tmdbId, "movie");
+                        runOnUiThread(() -> {
+                            if (isFinishing()) return;
+                            if (direct == null) {
+                                toast("ID TMDB dikenali, tetapi metadata publik belum berhasil diambil. Coba judul manual.");
+                                return;
+                            }
+                            openTitle(direct);
+                        });
+                    });
+                    return;
+                }
+                toast("Mencari judul: " + q);
+                App.io.execute(() -> {
+                    String encoded = "search=" + android.net.Uri.encode(q);
+                    List<Catalog.Title> found = new ArrayList<>();
+                    List<Catalog.Title> movies = Catalog.list("movie", encoded);
+                    List<Catalog.Title> shows = Catalog.list("series", encoded);
+                    if (movies != null) found.addAll(movies.subList(0, Math.min(25, movies.size())));
+                    if (shows != null) found.addAll(shows.subList(0, Math.min(25, shows.size())));
+                    String[] words = SearchActivity.plain(q).split("\\s+");
+                    found.sort((a, b) -> {
+                        boolean am = SearchActivity.matches(a.name, words), bm = SearchActivity.matches(b.name, words);
+                        if (am != bm) return am ? -1 : 1;
+                        return b.year.compareTo(a.year);
+                    });
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        SearchActivity.remember(q);
+                        String[] labels = new String[found.size() + 1];
+                        labels[0] = "Cari langsung dari judul saja (tanpa poster/ID katalog)";
+                        for (int i = 0; i < found.size(); i++) {
+                            Catalog.Title item = found.get(i);
+                            labels[i + 1] = item.name + (item.year.isEmpty() ? "" : " (" + item.year + ")")
+                                + (item.series() ? " · Serial" : " · Film")
+                                + (item.poster == null || item.poster.isEmpty() ? " · tanpa poster" : "");
+                        }
+                        new android.app.AlertDialog.Builder(this)
+                            .setTitle(found.isEmpty() ? "Pencarian judul langsung" : "Pilih sumber pencarian · " + found.size() + " metadata")
+                            .setItems(labels, (pick, index) -> {
+                                if (index == 0) chooseTitleOnlyType(q);
+                                else openTitle(found.get(index - 1));
+                            })
+                            .setNegativeButton("Tutup", null)
+                            .show();
+                    });
+                });
+            }).show();
+        query.requestFocus();
+        if (!App.tv) {
+            query.post(() -> {
+                android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(query, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
+    }
+
+    private void chooseTitleOnlyType(String query) {
+        String[] types = {"Film", "Serial TV"};
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Cari langsung: " + query)
+            .setMessage("StreamHub akan mencari ID TMDB dari judul untuk provider yang memerlukannya. Poster dan ID IMDb tidak diperlukan.")
+            .setItems(types, (dialog, which) -> {
+                String type = which == 1 ? "series" : "movie";
+                startActivity(new android.content.Intent(this, TitleActivity.class)
+                    .putExtra("id", "")
+                    .putExtra("tmdb", "")
+                    .putExtra("type", type)
+                    .putExtra("name", query)
+                    .putExtra("year", "")
+                    .putExtra("poster", "")
+                    .putExtra("nuvio_only", true));
+            })
+            .setNegativeButton("Batal", null)
+            .show();
+    }
+
     void searchNuvio() {
         int first = 0;
         if (t.series()) for (Catalog.Episode ep : t.episodes) if (ep.season == season) { first = ep.number; break; }
@@ -263,8 +423,14 @@ public class TitleActivity extends Home {
     void searchNuvio(int requestedSeason, int requestedEpisode) {
         if (nuvioBusy) return;
         if (nuvioResults == null || nuvioStatus == null) return;
-        String id = !t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id;
-        if (id == null || id.trim().isEmpty()) { toast("TMDB/IMDb ID belum tersedia untuk pencarian Nuvio."); return; }
+        String id = t.id != null && t.id.startsWith("tt") ? t.id : (!t.tmdb.isEmpty() && !t.tmdb.equals("null") ? t.tmdb : t.id);
+        if (id == null) id = "";
+        id = id.trim();
+        // A title-only request is valid: providers that need numeric TMDB IDs resolve
+        // them from title/year inside NuvioRuntime; title-capable providers get the text.
+        String searchKey = id.isEmpty()
+                ? "title:" + SearchActivity.plain(t.name).replaceAll("\\s+", "-")
+                : id;
         int useSeason = t.series() ? requestedSeason : 0;
         int useEpisode = t.series() ? requestedEpisode : 0;
         if (t.series() && useEpisode <= 0) {
@@ -272,7 +438,7 @@ public class TitleActivity extends Home {
             if (useEpisode == 0) useEpisode = 1;
         }
         final int seasonArg = useSeason, episodeArg = useEpisode;
-        boolean sameSearch = id.equals(nuvioSearchId)
+        boolean sameSearch = searchKey.equals(nuvioSearchId)
                 && seasonArg == nuvioSearchSeason && episodeArg == nuvioSearchEpisode;
         if (sameSearch && !nuvioFound.isEmpty()) {
             if (nuvioNextOffset < nuvioTotalProviders) runNuvioBatch(nuvioNextOffset);
@@ -282,9 +448,12 @@ public class TitleActivity extends Home {
         nuvioFound.clear();
         nuvioNextOffset = 0;
         nuvioTotalProviders = 0;
-        nuvioSearchId = id;
+        nuvioSearchId = searchKey;
         nuvioSearchSeason = seasonArg;
         nuvioSearchEpisode = episodeArg;
+        nuvioNextOffset = 0;
+        nuvioTotalProviders = 0;
+        persistNuvioState(true);
         renderNuvioResults();
         runNuvioBatch(0);
     }
@@ -292,26 +461,47 @@ public class TitleActivity extends Home {
     private void runNuvioBatch(int offset) {
         if (nuvioBusy || nuvioResults == null || nuvioStatus == null) return;
         nuvioBusy = true;
-        nuvioStatus.setText("Menjalankan kelompok scraper " + (offset / 12 + 1) + "…");
+        nuvioStatus.setText("Menjalankan semua scraper aktif…");
         nuvioStatus.setTextColor(ACCENT);
         if (nuvioContinue != null) { nuvioResults.removeView(nuvioContinue); nuvioContinue = null; }
-        NuvioRuntime.search(this, col, nuvioSearchId, t.series() ? "tv" : "movie",
-                nuvioSearchSeason, nuvioSearchEpisode, offset, (items, summary, nextOffset, totalProviders) -> {
-            nuvioBusy = false;
-            if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
-            for (JSONObject item : items) {
-                String url = item.optString("url", "").trim();
-                boolean duplicate = false;
-                for (JSONObject old : nuvioFound) if (url.equals(old.optString("url", ""))) { duplicate = true; break; }
-                if (!duplicate) nuvioFound.add(item);
+        String providerId = nuvioSearchId != null && nuvioSearchId.startsWith("title:") ? "" : nuvioSearchId;
+        NuvioRuntime.search(this, col, providerId, t.tmdb, t.series() ? "tv" : "movie",
+                t.name, t.year, nuvioSearchSeason, nuvioSearchEpisode, offset, new NuvioRuntime.Callback() {
+            private void merge(List<JSONObject> items) {
+                for (JSONObject item : items) {
+                    String url = item.optString("url", "").trim();
+                    boolean duplicate = false;
+                    for (JSONObject old : nuvioFound) if (url.equals(old.optString("url", ""))) { duplicate = true; break; }
+                    if (!duplicate) nuvioFound.add(item);
+                }
             }
-            nuvioNextOffset = nextOffset;
-            nuvioTotalProviders = totalProviders;
-            nuvioStatus.setText(summary);
-            nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
-            renderNuvioResults();
-            if (nuvioFound.isEmpty() && nextOffset >= totalProviders) {
-                nuvioResults.addView(text("Batch ini tidak menemukan link yang layak. Gunakan LANJUTKAN untuk mencoba batch berikutnya; scraper tidak dijalankan otomatis agar pencarian tidak terus memanjang.", 12, MUTED, false));
+            @Override public void onProgress(List<JSONObject> items, String provider, int completed, int total) {
+                if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
+                merge(items);
+                nuvioStatus.setText("Link muncul langsung · " + nuvioFound.size() + " ditemukan · " + provider + " selesai (" + completed + "/" + total + ")");
+                nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
+                persistNuvioState(true);
+                renderNuvioResults();
+            }
+            @Override public void onCheckpoint(List<JSONObject> items, String provider, int nextOffset, int totalProviders) {
+                merge(items);
+                nuvioNextOffset = nextOffset;
+                nuvioTotalProviders = totalProviders;
+                persistNuvioState(true);
+            }
+            @Override public void onComplete(List<JSONObject> items, String summary, int nextOffset, int totalProviders) {
+                nuvioBusy = false;
+                if (isFinishing() || nuvioResults == null || nuvioStatus == null) return;
+                merge(items);
+                nuvioNextOffset = nextOffset;
+                nuvioTotalProviders = totalProviders;
+                persistNuvioState(false);
+                nuvioStatus.setText(summary);
+                nuvioStatus.setTextColor(nuvioFound.isEmpty() ? MUTED : ACCENT);
+                renderNuvioResults();
+                if (nuvioFound.isEmpty() && nextOffset >= totalProviders) {
+                    nuvioResults.addView(text("Tidak ada provider aktif yang menghasilkan link langsung untuk judul ini. Periksa dukungan provider atau coba sumber lain.", 12, MUTED, false));
+                }
             }
         });
     }
@@ -352,11 +542,12 @@ public class TitleActivity extends Home {
                         // Stremio behaviorHints request headers. PlayerActivity can try the next
                         // source automatically if this CDN answers with HTTP 403/404/5xx.
                         org.json.JSONArray fallbacks = new org.json.JSONArray();
+                        // Keep distinct URLs even when they share a hostname. HubCloud may expose
+                        // different terminal/server links on one host; excluding the whole host here
+                        // discarded viable MoviesDrive alternatives before playback could test them.
+                        // HTTP 429 handling in PlayerActivity still skips the rate-limited host.
                         java.util.HashSet<String> seen = new java.util.HashSet<>();
-                        java.util.HashSet<String> seenHosts = new java.util.HashSet<>();
                         seen.add(url);
-                        String selectedHost = android.net.Uri.parse(url).getHost();
-                        if (selectedHost != null) seenHosts.add(selectedHost.toLowerCase(java.util.Locale.ROOT));
                         for (JSONObject candidate : nuvioFound) {
                             String candidateUrl = candidate.optString("url", "").trim();
                             if (candidateUrl.isEmpty() || seen.contains(candidateUrl)) continue;
@@ -364,13 +555,7 @@ public class TitleActivity extends Home {
                             String scheme = candidateUri.getScheme();
                             String candidateHost = candidateUri.getHost();
                             if (candidateHost == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) continue;
-                            // Movy often returns several quality labels for the exact same
-                            // protected CDN. Retrying another quality on that host just repeats
-                            // the same 403, so fail over only to a genuinely different host.
-                            String hostKey = candidateHost.toLowerCase(java.util.Locale.ROOT);
-                            if (seenHosts.contains(hostKey)) continue;
                             seen.add(candidateUrl);
-                            seenHosts.add(hostKey);
                             Map<String,String> candidateHeaders = new HashMap<>();
                             JSONObject candidateHints = candidate.optJSONObject("behaviorHints");
                             JSONObject candidateProxy = candidateHints == null ? null : candidateHints.optJSONObject("proxyHeaders");
@@ -381,10 +566,11 @@ public class TitleActivity extends Home {
                             alternative.put("mime", nuvioMime(candidate, candidateUrl));
                             alternative.put("headers", new JSONObject(candidateHeaders));
                             alternative.put("title", candidate.optString("title", candidate.optString("name", "Nuvio")));
+                            alternative.put("provider", candidate.optString("_nuvioProvider", candidate.optString("name", "Nuvio")));
                             fallbacks.put(alternative);
                         }
                         android.content.Intent play = PlayerActivity.open(this, url, mime, headers, new ArrayList<String>(), t.name + " · " + title)
-                            .putExtra("addon_stream", true).putExtra("nuvio_stream", true);
+                            .putExtra("addon_stream", true).putExtra("nuvio_stream", true).putExtra("nuvio_provider", provider);
                         if (fallbacks.length() > 0) play.putExtra("nuvio_fallbacks", fallbacks.toString());
                         startActivity(play);
                     }

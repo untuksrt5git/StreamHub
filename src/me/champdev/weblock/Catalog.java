@@ -280,6 +280,55 @@ final class Catalog {
         return out;
     }
 
+    /**
+     * Resolve a TMDB numeric ID through the public TMDB Stremio add-on. This does not
+     * require an API key. The returned IMDb ID is preferred for scraper APIs; TMDB ID
+     * is retained separately for providers which use TMDB identifiers.
+     */
+    static Title tmdbById(String rawId, String type) {
+        String id = rawId == null ? "" : rawId.replaceAll("[^0-9]", "");
+        if (id.isEmpty()) return null;
+        String[] urls = {
+            TMDB + "/meta/" + type + "/tmdb:" + id + ".json",
+            TMDB + "/meta/" + type + "/" + id + ".json"
+        };
+        for (String url : urls) {
+            try {
+                String json = get(url, false);
+                if (json == null || json.isEmpty()) continue;
+                JSONObject root = new JSONObject(json);
+                JSONObject meta = root.optJSONObject("meta");
+                if (meta == null) {
+                    JSONArray metas = root.optJSONArray("metas");
+                    if (metas != null && metas.length() > 0) meta = metas.optJSONObject(0);
+                }
+                if (meta == null) continue;
+                // Never trust a metadata response merely because it came from the requested URL:
+                // a mismatched meta object would pair one film's IMDb ID with another film's TMDB ID.
+                String returnedId = meta.optString("id", "");
+                int returnedTmdb = meta.optInt("moviedb_id", 0);
+                boolean matchesRequested = returnedTmdb > 0
+                        ? String.valueOf(returnedTmdb).equals(id)
+                        : returnedId.equalsIgnoreCase("tmdb:" + id);
+                if (!matchesRequested) continue;
+                Title t = parse(meta, type);
+                t.tmdb = id;
+                String imdbId = "";
+                JSONArray links = meta.optJSONArray("links");
+                for (int i = 0; links != null && i < links.length(); i++) {
+                    String href = links.optJSONObject(i) == null ? "" : links.optJSONObject(i).optString("url");
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("imdb\\.com/title/(tt\\d+)").matcher(href);
+                    if (m.find()) { imdbId = m.group(1); break; }
+                }
+                if (!imdbId.isEmpty()) t.id = imdbId;
+                else if (returnedId.matches("tt\\d+")) t.id = returnedId;
+                else t.id = "tmdb:" + id;
+                if (!t.name.isEmpty()) return t;
+            } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
     /** A wide picture for a title: its own, else Cinemeta's by IMDb id ("" when there is no id to ask by). */
     static String backdrop(Title t) {
         return !t.background.isEmpty() ? t.background : t.id.startsWith("tt") ? "https://images.metahub.space/background/medium/" + t.id + "/img" : "";

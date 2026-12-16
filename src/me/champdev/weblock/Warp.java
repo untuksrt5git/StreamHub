@@ -7,6 +7,7 @@ import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewFeature;
 
 import java.io.BufferedReader;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -40,7 +41,7 @@ final class Warp {
 
     /** The WARP log as text, oldest line first, with the app version and device for a bug report. */
     static String logText() {
-        StringBuilder b = new StringBuilder("AnantPlay " + Update.installed() + ", Android " + android.os.Build.VERSION.RELEASE + ", "
+        StringBuilder b = new StringBuilder("StreamHub " + Update.installed() + ", Android " + android.os.Build.VERSION.RELEASE + ", "
             + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "\nWARP " + state + (detail.isEmpty() ? "" : ": " + detail) + "\n\n");
         synchronized (history) {
             for (String l : history) b.append(l).append('\n');
@@ -209,6 +210,15 @@ final class Warp {
         return state == State.ON && p > 0 && !direct && !local ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
     }
 
+    /** Provider requests may test WARP as a fallback even while a website WebView is temporarily routed direct. */
+    static Proxy providerProxyFor(String host) {
+        boolean local = host == null || !host.contains(".")
+            || host.matches("(?i)localhost|127\\..*|10\\..*|192\\.168\\..*|169\\.254\\..*|172\\.(1[6-9]|2\\d|3[01])\\..*|.*\\.local");
+        int p = port;
+        return state == State.ON && p > 0 && !local
+            ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
+    }
+
     /** Plain HTTP for the app's own fetches (site list, blocklist, icons), through WARP when it's on. */
     static HttpURLConnection open(String url) throws IOException {
         int p = port;
@@ -233,40 +243,185 @@ final class Warp {
 
     /** Fetches hotlink-protected site artwork with the page URL and that WebView's cookies. */
     static InputStream openPublic(String url, int connectMs, int readMs, String referer) throws IOException {
+        // Jellyfin is the only permitted local-network exception. Never send its
+        // authenticated image URL (api_key query parameter) to the WARP proxy,
+        // even as a fallback after a direct connection failure.
+        boolean jellyfinLocalOrigin = isConfiguredJellyfinLocal(url);
         IOException directError;
         try {
-            HttpURLConnection c = connect(url, Proxy.NO_PROXY, connectMs, readMs);
-            applyPageHeaders(c, url, referer);
-            return c.getInputStream();
+            return openPublicWithProxy(url, connectMs, readMs, referer, Proxy.NO_PROXY);
         } catch (IOException direct) {
             directError = direct;
         }
-        if (state != State.ON || port <= 0) throw directError;
-        HttpURLConnection c = connect(url, new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)), connectMs, readMs);
-        applyPageHeaders(c, url, referer);
+        if (jellyfinLocalOrigin || state != State.ON || port <= 0) throw directError;
         try {
-            return c.getInputStream();
+            return openPublicWithProxy(url, connectMs, readMs, referer,
+                new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)));
         } catch (IOException viaWarp) {
             viaWarp.addSuppressed(directError);
             throw viaWarp;
         }
     }
 
+    /** True only for the exact configured Jellyfin origin on the currently connected Wi-Fi. */
+    private static boolean isConfiguredJellyfinLocal(String address) throws IOException {
+        final URL candidate;
+        try {
+            candidate = new URL(address);
+            NuvioNetworkGuard.validate(candidate);
+            return false;
+        } catch (SecurityException nonPublicDestination) {
+            try {
+                JellyfinNetworkPolicy.validateConfiguredMedia(App.app, new URL(address));
+                return true;
+            } catch (Exception blocked) {
+                throw new IOException("Blocked private or unsafe public resource URL", blocked);
+            }
+        } catch (Exception invalid) {
+            throw new IOException("Invalid public resource URL", invalid);
+        }
+    }
+
+    /** Manually follow redirects so cookies and Referer never leak to a different origin. */
+    private static final long MAX_PUBLIC_RESPONSE_BYTES = 64L * 1024L * 1024L;
+
+    private static InputStream openPublicWithProxy(String address, int connectMs, int readMs,
+            String initialReferer, Proxy proxy) throws IOException {
+        URL current = new URL(address);
+        String referer = initialReferer;
+        // Public artwork must stay on public destinations. The only local-network
+        // exception is the exact Jellyfin origin already configured by the user,
+        // and Jellyfin itself must still be on the active Wi-Fi subnet.
+        boolean jellyfinLocalOrigin = false;
+        try {
+            NuvioNetworkGuard.validate(current);
+        } catch (Exception nonPublicDestination) {
+            try {
+                JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
+                jellyfinLocalOrigin = true;
+            } catch (Exception blocked) {
+                throw new IOException("Blocked private or unsafe public resource URL", blocked);
+            }
+        }
+        URL initialOrigin = current;
+        for (int hop = 0; hop <= 5; hop++) {
+            if (!("http".equalsIgnoreCase(current.getProtocol()) || "https".equalsIgnoreCase(current.getProtocol()))
+                    || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null
+                    || current.toExternalForm().length() > 8192)
+                throw new IOException("unsafe public resource URL");
+            try {
+                if (jellyfinLocalOrigin) {
+                    if (!sameHttpOrigin(initialOrigin, current))
+                        throw new SecurityException("Jellyfin image redirect left the configured server origin");
+                    JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
+                } else {
+                    NuvioNetworkGuard.validate(current);
+                }
+            } catch (Exception blocked) {
+                throw new IOException("Blocked public resource destination", blocked);
+            }
+            HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);
+            c.setInstanceFollowRedirects(false);
+            applyPageHeaders(c, current.toString(), referer);
+            final int code;
+            try {
+                code = c.getResponseCode();
+            } catch (IOException error) {
+                c.disconnect();
+                throw error;
+            }
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = c.getHeaderField("Location");
+                if (location == null || location.trim().isEmpty() || hop == 5) {
+                    c.disconnect();
+                    throw new IOException("invalid or excessive public resource redirect");
+                }
+                URL next = new URL(current, location);
+                // Never let a local Jellyfin URL (which may contain api_key) redirect
+                // to another host. Public redirects are validated on the next loop hop.
+                if (jellyfinLocalOrigin && !sameHttpOrigin(initialOrigin, next)) {
+                    c.disconnect();
+                    throw new IOException("blocked cross-origin Jellyfin image redirect");
+                }
+                if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol())) {
+                    c.disconnect();
+                    throw new IOException("blocked HTTPS to HTTP resource redirect");
+                }
+                boolean same = sameHttpOrigin(current, next);
+                c.disconnect();
+                current = next;
+                if (!same) referer = "";
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                c.disconnect();
+                throw new IOException("public resource HTTP " + code);
+            }
+            long declaredLength = c.getContentLengthLong();
+            if (declaredLength > MAX_PUBLIC_RESPONSE_BYTES) {
+                c.disconnect();
+                throw new IOException("public resource exceeds the 64 MB response limit");
+            }
+            try {
+                InputStream input = c.getInputStream();
+                return new FilterInputStream(input) {
+                    private long received;
+                    private void count(int n) throws IOException {
+                        if (n <= 0) return;
+                        received += n;
+                        if (received > MAX_PUBLIC_RESPONSE_BYTES) {
+                            try { close(); } catch (IOException ignored) { }
+                            throw new IOException("public resource exceeds the 64 MB response limit");
+                        }
+                    }
+                    @Override public int read() throws IOException {
+                        int value = super.read();
+                        if (value >= 0) count(1);
+                        return value;
+                    }
+                    @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+                        int n = super.read(buffer, offset, length);
+                        count(n);
+                        return n;
+                    }
+                    @Override public void close() throws IOException {
+                        try { super.close(); } finally { c.disconnect(); }
+                    }
+                };
+            } catch (IOException error) {
+                c.disconnect();
+                throw error;
+            }
+        }
+        throw new IOException("too many public resource redirects");
+    }
+
+    private static boolean sameHttpOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
     /**
      * Image hosts often use a different subdomain from the page (Supjav uses img.supjav.com).
-     * Cookies must therefore be looked up for the IMAGE URL, not just for the page Referer:
-     * CookieManager applies domain/path rules and returns cookies valid for that image host.
+     * Cookies are looked up for the IMAGE URL, so CookieManager applies its domain/path rules.
      */
     private static void applyPageHeaders(HttpURLConnection c, String imageUrl, String referer) {
-        c.setInstanceFollowRedirects(true);
         c.setRequestProperty("Accept", "image/webp,image/apng,image/svg+xml,image/jpeg,image/*,*/*;q=0.8");
         c.setRequestProperty("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
         c.setRequestProperty("Cache-Control", "no-cache");
-        if (referer != null && !referer.trim().isEmpty()) c.setRequestProperty("Referer", referer);
+        if (referer != null && !referer.trim().isEmpty() && referer.length() <= 8192) {
+            try {
+                URL r = new URL(referer);
+                if (("http".equalsIgnoreCase(r.getProtocol()) || "https".equalsIgnoreCase(r.getProtocol()))
+                        && r.getHost() != null && !r.getHost().isEmpty() && r.getUserInfo() == null)
+                    c.setRequestProperty("Referer", r.toExternalForm());
+            } catch (Exception ignored) { }
+        }
         try {
             android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
             String cookie = imageUrl == null ? null : cookies.getCookie(imageUrl);
-            if (cookie == null || cookie.isEmpty()) cookie = referer == null ? null : cookies.getCookie(referer);
             if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
         } catch (RuntimeException ignored) { }
     }

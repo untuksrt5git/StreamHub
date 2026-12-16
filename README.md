@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="AnantPlay" width="560">
+  <img src="docs/banner.png" alt="StreamHub" width="560">
 </p>
 
 <p align="center">
@@ -8,21 +8,20 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AnantPlay/android/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/AnantPlay/android?color=ff3b5c"></a>
-  <a href="https://github.com/AnantPlay/android/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/AnantPlay/android/build.yml?branch=main"></a>
+  <a href="https://github.com/untuksrt5git/StreamHub/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/untuksrt5git/StreamHub?color=ff3b5c"></a>
+  <a href="https://github.com/untuksrt5git/StreamHub/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/untuksrt5git/StreamHub/build.yml?branch=experiment%2Fnuvio-keyless-universal-providers"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
 </p>
 
 <p align="center">
-  <a href="https://github.com/AnantPlay/android/releases/latest">Download</a> ·
-  <a href="https://anantplay.github.io/android/">Documentation</a> ·
-  <a href="https://anantplay.github.io/android/guide.html">User guide</a> ·
-  <a href="https://buymeacoffee.com/rohit267">Support</a>
+  <a href="https://github.com/untuksrt5git/StreamHub/releases/latest">Download</a> ·
+  <a href="docs/index.html">Documentation</a> ·
+  <a href="docs/guide.html">User guide</a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/player.jpg" alt="AnantPlayer" width="760">
+  <img src="docs/screenshots/player.jpg" alt="StreamHub Player" width="760">
 </p>
 
 ## What it does
@@ -31,16 +30,16 @@
 - Works with a TV remote and with touch; blocks ads and pop-ups
 - Resumes where you stopped on any site, skips intros, finds subtitles in any language
 - Downloads movies and episodes (HLS and DASH) as seekable MP4 files
-- Casts from the phone to a TV (AnantPlay, Chromecast or DLNA); the phone becomes the remote
+- Casts from the phone to a TV (StreamHub, Chromecast or DLNA); the phone becomes the remote
 - IPTV from playlists, Xtream Codes or Stalker portals you add
 - Optional in-app Cloudflare WARP, no VPN permission, no root
 - Ships with no sites or channels: you add sources in *Settings, Sources*. No account, no analytics
 
-Everything else is in the [user guide](https://anantplay.github.io/android/guide.html).
+Everything else is in the [user guide](docs/guide.html).
 
 ## Install
 
-From [Releases](https://github.com/AnantPlay/android/releases/latest): `AnantPlay-TV-vX.Y.Z.apk` for Android TV, Google TV, Fire TV and boxes, `AnantPlay-Android-vX.Y.Z.apk` for phones and tablets. Android 8.0 or newer. The app updates itself.
+From [Releases](https://github.com/untuksrt5git/StreamHub/releases/latest): `StreamHub-TV-vX.Y.Z.apk` for Android TV, Google TV, Fire TV and boxes, `StreamHub-Android-vX.Y.Z.apk` for phones and tablets. Android 8.0 or newer. The app updates itself.
 
 **Fire TV:** turn on developer options (*Settings → My Fire TV → About*, press the device name 7 times), install **Downloader**, allow it under *Developer options → Install unknown apps*, then enter the code **`6664733`**.
 
@@ -53,15 +52,12 @@ warp/build.sh   # WARP helper (Go, Android NDK)
 ./build.sh      # Android SDK 34, JDK 17+
 ```
 
-Details in the [build guide](https://anantplay.github.io/android/build.html).
+Details in the [build guide](docs/build.html).
 
-## Support
-
-AnantPlay is free and made in spare time. If it is useful to you: [Buy me a coffee](https://buymeacoffee.com/rohit267) or [PayPal](https://paypal.me/champdev).
 
 ## Legal
 
-AnantPlay is a browser and a media player. It hosts no video and ships no list of streams; the sources you add and what they serve belong to third parties, and what you watch is your responsibility. Components and data sources are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+StreamHub is a browser and a media player. It hosts no video and ships no list of streams; the sources you add and what they serve belong to third parties, and what you watch is your responsibility. Components and data sources are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 

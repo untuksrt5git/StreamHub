@@ -59,6 +59,7 @@ import javax.crypto.spec.SecretKeySpec;
 final class Downloads {
     static final String TAG = "Downloads";
     static final int DEFAULT_CONNS = 4, MAX_CONNS = 8, PARALLEL = 2;   // PARALLEL: downloads running at once, the rest wait
+    private static final long MAX_RESOURCE_BYTES = 64L * 1024L * 1024L; // HLS/DASH segment, init map or key response
 
     static final class Item {
         String id, name, url, headers = "{}", kind = "", status = "queued", error = "", ext = "", out = "", path = "";   // path: where the file is, to show
@@ -120,7 +121,7 @@ final class Downloads {
 
     /** Where files go: a folder under Download, Movies or Documents (shown in the file manager and the gallery). */
     static String folder() {
-        return App.prefs.getString("dlFolder", "Download/AnantPlay");
+        return App.prefs.getString("dlFolder", "Download/StreamHub");
     }
 
     /** The device's own storage as a path (/storage/emulated/0): what the folders below it are really called on disk. */
@@ -128,7 +129,7 @@ final class Downloads {
         return Environment.getExternalStorageDirectory().getAbsolutePath();
     }
 
-    /** The folder with its whole path, for the screen: /storage/emulated/0/Download/AnantPlay/ */
+    /** The folder with its whole path, for the screen: /storage/emulated/0/Download/StreamHub/ */
     static String folderPath() {
         return root() + "/" + folder().replaceAll("^/+|/+$", "") + "/";
     }
@@ -260,13 +261,13 @@ final class Downloads {
 
     /**
      * The file name without its extension, scene style: the words joined by dots, then the picture height and the app's mark
-     * (Crawlers.2024.1080p.AnantPlay). Dots instead of spaces, nothing a file system dislikes.
+     * (Crawlers.2024.1080p.StreamHub). Dots instead of spaces, nothing a file system dislikes.
      */
     static String fileBase(String name, int height) {
         String base = name == null ? "" : name.replaceAll("['\u2019`]", "").replaceAll("[^\\p{L}\\p{N}]+", ".").replaceAll("^\\.+|\\.+$", "");
         if (base.length() > 110) base = base.substring(0, 110).replaceAll("\\.+$", "");
         if (base.isEmpty()) base = "video";
-        return base + (height > 0 ? "." + height + "p" : "") + ".AnantPlay";
+        return base + (height > 0 ? "." + height + "p" : "") + ".StreamHub";
     }
 
     /** Adds the stream to the list and starts it (or queues it behind the ones running). `headers` is the player's JSON of request headers. */
@@ -557,6 +558,7 @@ final class Downloads {
                 throw e;
             } catch (IOException e) {
                 last = e;
+                if (e.getMessage() != null && e.getMessage().contains("64 MB resource limit")) throw e;
                 nap(600L * (attempt + 1), it);
             } finally {
                 if (c != null) c.disconnect();
@@ -1434,14 +1436,51 @@ final class Downloads {
     // ---- Requests ----
 
     /** A request the way the player makes it: its headers, the WebView's cookie for that host, through WARP unless the host is local. Follows redirects across http and https. */
+    private static boolean sameOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
+    private static URL checkedDownloadUrl(String value) throws IOException {
+        URL u = new URL(value);
+        String scheme = u.getProtocol();
+        if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                || u.getHost() == null || u.getHost().isEmpty() || u.getUserInfo() != null
+                || value.length() > 8192)
+            throw new IOException("unsafe download redirect URL");
+        return u;
+    }
+
+    private static void validateDownloadTarget(URL target) throws IOException {
+        try { NuvioNetworkGuard.validate(target); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe download destination", blocked); }
+    }
+
     private static HttpURLConnection connect(Item it, String url, long from, long to) throws IOException {
-        String cur = url;
-        for (int hop = 0; hop < 6; hop++) {
-            HttpURLConnection c = Warp.connect(cur, Warp.proxyFor(String.valueOf(Uri.parse(cur).getHost())), 15000, 30000);
+        checkedDownloadUrl(it.url);
+        URL current = checkedDownloadUrl(url);
+        validateDownloadTarget(current);
+        URL original = current;
+        for (int hop = 0; hop <= 5; hop++) {
+            String cur = current.toString();
+            HttpURLConnection c = Warp.connect(cur, Warp.proxyFor(current.getHost()), 15000, 30000);
             c.setInstanceFollowRedirects(false);
+            boolean sameAsOriginal = sameOrigin(original, current);
             try {
                 JSONObject h = new JSONObject(it.headers);
-                for (Iterator<String> k = h.keys(); k.hasNext(); ) { String key = k.next(); c.setRequestProperty(key, h.getString(key)); }
+                for (Iterator<String> k = h.keys(); k.hasNext(); ) {
+                    String key = k.next();
+                    String lower = key.toLowerCase(Locale.ROOT);
+                    // Never replay credentials or hop-by-hop/host-specific headers on a redirect.
+                    if (lower.equals("cookie") || lower.equals("authorization") || lower.equals("proxy-authorization")
+                            || lower.equals("host") || lower.equals("content-length") || lower.equals("connection")) continue;
+                    if (!sameAsOriginal && !(lower.equals("user-agent") || lower.equals("accept")
+                            || lower.equals("accept-language"))) continue;
+                    if ((lower.equals("origin") || lower.equals("referer")) && !sameAsOriginal) continue;
+                    c.setRequestProperty(key, h.getString(key));
+                }
             } catch (JSONException ignored) { }
             try {
                 String cookie = CookieManager.getInstance().getCookie(cur);
@@ -1449,9 +1488,20 @@ final class Downloads {
             } catch (RuntimeException ignored) { }
             c.setRequestProperty("Accept-Encoding", "identity");
             if (from >= 0) c.setRequestProperty("Range", "bytes=" + from + "-" + (to >= 0 ? to : ""));
-            int code = c.getResponseCode();
+            int code;
+            try { code = c.getResponseCode(); }
+            catch (IOException e) { c.disconnect(); throw e; }
             String where = c.getHeaderField("Location");
-            if (code >= 300 && code < 400 && where != null) { cur = new URL(new URL(cur), where).toString(); c.disconnect(); continue; }
+            if (code >= 300 && code < 400 && where != null) {
+                c.disconnect();
+                if (hop == 5) throw new IOException("too many redirects");
+                URL next = checkedDownloadUrl(new URL(current, where).toString());
+                if ("https".equalsIgnoreCase(current.getProtocol()) && "http".equalsIgnoreCase(next.getProtocol()))
+                    throw new IOException("blocked HTTPS to HTTP redirect downgrade");
+                validateDownloadTarget(next);
+                current = next;
+                continue;
+            }
             return c;
         }
         throw new IOException("too many redirects");
@@ -1480,6 +1530,8 @@ final class Downloads {
 
     /** A whole resource, or `len` bytes of it from `from`: a piece of an HLS or DASH stream that is a range of a bigger file. */
     private static byte[] get(Item it, String url, long from, long len) throws IOException {
+        if (from >= 0 && (len <= 0 || len > MAX_RESOURCE_BYTES))
+            throw new IOException("Media segment range exceeds the 64 MB resource limit");
         IOException last = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             if (it.stop) throw new Stopped();
@@ -1490,12 +1542,15 @@ final class Downloads {
                 if (from >= 0 ? code != 206 : code != 200 && code != 206)   // a server that ignores the range sends the whole file: not read into memory
                     throw new IOException("HTTP " + code + (from >= 0 ? " (the site does not allow ranges)" : ""));
                 long size = from >= 0 ? len : c.getContentLengthLong();   // sized up front: a growing buffer doubles and copies, twice the memory of the piece
-                ByteArrayOutputStream out = new ByteArrayOutputStream(size > 0 && size < (64 << 20) ? (int) size : 1 << 16);
+                if (size > MAX_RESOURCE_BYTES) throw new IOException("Media segment exceeds the 64 MB resource limit");
+                ByteArrayOutputStream out = new ByteArrayOutputStream(size > 0 ? (int) size : 1 << 16);
                 byte[] b = new byte[65536];
                 int n;
                 try (InputStream in = c.getInputStream()) {
                     while ((n = in.read(b)) > 0) {
                         if (it.stop) throw new Stopped();
+                        if ((long) out.size() + n > MAX_RESOURCE_BYTES)
+                            throw new IOException("Media segment exceeds the 64 MB resource limit");
                         out.write(b, 0, n);
                     }
                 }
@@ -1525,7 +1580,7 @@ final class Downloads {
     static String safeName(String name) {
         String s = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "").replaceAll("\\s+", " ").trim().replaceAll("^[.\\s]+|[.\\s]+$", "");
         if (s.length() > 120) s = s.substring(0, 120).trim();
-        return s.isEmpty() ? "AnantPlay video" : s;
+        return s.isEmpty() ? "StreamHub video" : s;
     }
 
     /** The file's extension as far as it is known before the download starts (an HLS stream is written as .ts, or .mp4 when it turns out to be fMP4). */
@@ -1534,7 +1589,7 @@ final class Downloads {
         return m.find() ? m.group(1) : dash ? "mp4" : "ts";
     }
 
-    /** Where the file is, for the screen: /storage/emulated/0/Download/AnantPlay/Name.ext (the name the system finally gave it). */
+    /** Where the file is, for the screen: /storage/emulated/0/Download/StreamHub/Name.ext (the name the system finally gave it). */
     static String pathOf(Item it) {
         if (it.path.startsWith("/sdcard/")) it.path = root() + it.path.substring(7);   // an older entry: the real name of the same folder
         if (!it.path.isEmpty() || it.out.isEmpty()) return it.path;
@@ -1612,7 +1667,7 @@ final class Downloads {
                     Log.w(TAG, "folder " + rel, e);   // a folder the system does not allow: the app's own folder below
                 }
             }
-            File dir = new File(App.app.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "AnantPlay");
+            File dir = new File(App.app.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "StreamHub");
             dir.mkdirs();
             File f = new File(dir, file);
             for (int n = 2; f.exists(); n++) f = new File(dir, it.name + " (" + n + ")." + it.ext);

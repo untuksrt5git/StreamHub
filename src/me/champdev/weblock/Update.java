@@ -23,9 +23,12 @@ import java.util.function.Consumer;
 
 /** Looks for a newer release on GitHub and installs its APK over this app (same signing key, so Android takes it as an update). */
 final class Update {
-    static final String API = "https://api.github.com/repos/AnantPlay/android/releases?per_page=15";   // newest first
+    static final String API = "https://api.github.com/repos/untuksrt5git/StreamHub/releases?per_page=15";   // newest first
     static final long EVERY = 3600L * 1000;   // an hour (and at every boot, below)
     static final int HOURLY = 7001, AT_BOOT = 7002;
+    private static final long MAX_APK_BYTES = 150L * 1024L * 1024L;
+    private static final int MAX_REDIRECTS = 5;
+    private static final String UPDATE_PERMISSION = "id.untuksrt5git.streamhub.permission.INTERNAL_UPDATE";
     private static volatile boolean busy;
     private static BroadcastReceiver waiting;   // listens for the installer's answer; one at a time
 
@@ -86,7 +89,9 @@ final class Update {
             JSONArray assets = r.getJSONArray("assets");
             for (int i = 0; i < assets.length() && apk.isEmpty(); i++) {
                 JSONObject a = assets.getJSONObject(i);
-                if (a.getString("name").endsWith(".apk") && a.getString("name").contains(want)) apk = a.getString("browser_download_url");
+                String candidate = a.optString("browser_download_url", "");
+                if (a.getString("name").endsWith(".apk") && a.getString("name").contains(want)
+                        && trustedAssetUrl(candidate)) apk = candidate;
             }
             App.prefs.edit().putString("updateVer", r.getString("tag_name").replaceFirst("^v", "")).putString("updateUrl", apk)
                 .putString("updateNotes", notes.toString()).putLong("updateAt", System.currentTimeMillis()).apply();
@@ -96,6 +101,50 @@ final class Update {
         } finally {
             busy = false;
         }
+    }
+
+    /** Only GitHub release assets over HTTPS are accepted; redirects are checked hop by hop. */
+    private static boolean trustedAssetUrl(String value) {
+        try {
+            java.net.URL u = new java.net.URL(value);
+            String host = u.getHost().toLowerCase(java.util.Locale.ROOT);
+            return "https".equalsIgnoreCase(u.getProtocol()) && u.getUserInfo() == null
+                && (host.equals("github.com") || host.equals("release-assets.githubusercontent.com")
+                    || host.equals("objects.githubusercontent.com") || host.equals("github-releases.githubusercontent.com"));
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static HttpURLConnection openTrustedAsset(String value) throws Exception {
+        java.net.URL current = new java.net.URL(value);
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            if (!trustedAssetUrl(current.toString()))
+                throw new SecurityException("Update asset host or scheme is not trusted");
+            HttpURLConnection connection = Warp.open(current.toString());
+            connection.setInstanceFollowRedirects(false);
+            int status = connection.getResponseCode();
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.trim().isEmpty() || hop == MAX_REDIRECTS)
+                    throw new java.io.IOException("Invalid or excessive update redirect");
+                java.net.URL next = new java.net.URL(current, location);
+                if (!"https".equalsIgnoreCase(current.getProtocol()) || !"https".equalsIgnoreCase(next.getProtocol()))
+                    throw new SecurityException("Update redirect downgraded HTTPS");
+                current = next;
+                continue;
+            }
+            if (status < 200 || status >= 300) {
+                connection.disconnect();
+                throw new java.io.IOException("Update download HTTP " + status);
+            }
+            long length = connection.getContentLengthLong();
+            if (length > MAX_APK_BYTES) {
+                connection.disconnect();
+                throw new java.io.IOException("Update APK exceeds 150 MB");
+            }
+            return connection;
+        }
+        throw new java.io.IOException("Too many update redirects");
     }
 
     /** The newer version GitHub has, "" when this one is the latest (or the release has no APK for this build). */
@@ -150,20 +199,23 @@ final class Update {
             Context app = App.app;
             PackageInstaller pi = app.getPackageManager().getPackageInstaller();
             PackageInstaller.Session session = null;
+            HttpURLConnection connection = null;
             try {
                 PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(app.getPackageName());
                 int id = pi.createSession(params);
                 session = pi.openSession(id);
-                HttpURLConnection c = Warp.open(url);
+                connection = openTrustedAsset(url);
+                HttpURLConnection c = connection;
                 c.setReadTimeout(60000);
                 long total = c.getContentLengthLong(), done = 0;
                 int shown = -1;
                 try (InputStream in = c.getInputStream(); OutputStream out = session.openWrite("update", 0, total)) {
                     byte[] buf = new byte[65536];
                     for (int n; (n = in.read(buf)) > 0; ) {
-                        out.write(buf, 0, n);
                         done += n;
+                        if (done > MAX_APK_BYTES) throw new java.io.IOException("Update APK exceeds 150 MB");
+                        out.write(buf, 0, n);
                         int pct = total > 0 ? (int) (done * 100 / total) : 0;
                         if (pct != shown) { shown = pct; post(status, App.t(R.string.update_downloading, pct)); }
                     }
@@ -183,13 +235,17 @@ final class Update {
                     }
                 };
                 IntentFilter f = new IntentFilter("me.champdev.weblock.UPDATE");
-                if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED); else app.registerReceiver(r, f);
+                if (Build.VERSION.SDK_INT >= 33)
+                    app.registerReceiver(r, f, UPDATE_PERMISSION, null, Context.RECEIVER_NOT_EXPORTED);
+                else
+                    app.registerReceiver(r, f, UPDATE_PERMISSION, null);
                 session.commit(PendingIntent.getBroadcast(app, id, new Intent("me.champdev.weblock.UPDATE").setPackage(app.getPackageName()),
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0)).getIntentSender());
             } catch (Exception e) {
                 if (session != null) session.abandon();
                 post(status, App.t(R.string.update_failed, e.getMessage()));
             } finally {
+                if (connection != null) connection.disconnect();
                 if (session != null) session.close();
             }
         });

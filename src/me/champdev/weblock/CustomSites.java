@@ -160,17 +160,20 @@ final class CustomSites {
         String html = "", finalUrl = address;
         HttpURLConnection c = null;
         try {
-            c = Warp.open(address);
-            c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout(8000); c.setReadTimeout(8000);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Safari/537.36");
+            c = WebsiteIndexer.openSafe(address, 8000, 8000, true);
             c.connect(); finalUrl = c.getURL().toString();
             String type = c.getContentType();
-            if (c.getResponseCode() >= 200 && c.getResponseCode() < 400 &&
+            if (c.getResponseCode() >= 200 && c.getResponseCode() < 300 &&
                     (type == null || type.toLowerCase(Locale.ROOT).contains("html"))) {
+                long declared = c.getContentLengthLong();
+                if (declared > 384 * 1024) throw new java.io.IOException("Website metadata exceeds 384 KB");
                 try (InputStream in = c.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                     byte[] b = new byte[8192]; int n, total = 0;
-                    while ((n = in.read(b)) > 0 && total < 384 * 1024) { out.write(b, 0, n); total += n; }
+                    while ((n = in.read(b)) > 0) {
+                        total += n;
+                        if (total > 384 * 1024) throw new java.io.IOException("Website metadata exceeds 384 KB");
+                        out.write(b, 0, n);
+                    }
                     html = out.toString("UTF-8");
                 }
             }
@@ -194,8 +197,13 @@ final class CustomSites {
             java.net.URL canonicalAddress = new java.net.URL(canonical);
             if (("http".equalsIgnoreCase(canonicalAddress.getProtocol()) || "https".equalsIgnoreCase(canonicalAddress.getProtocol()))
                     && canonicalAddress.getHost() != null && !canonicalAddress.getHost().isEmpty()
-                    && u.getHost() != null && !canonicalAddress.getHost().equalsIgnoreCase(u.getHost()))
+                    && u.getHost() != null && !canonicalAddress.getHost().equalsIgnoreCase(u.getHost())
+                    && !("https".equalsIgnoreCase(u.getScheme()) && !"https".equalsIgnoreCase(canonicalAddress.getProtocol()))) {
+                // Canonical tags are page-controlled input. Do not let a public page
+                // redirect the later index pass to loopback, private or reserved hosts.
+                NuvioNetworkGuard.validate(canonicalAddress);
                 currentUrl = canonical;
+            }
         } catch (Exception ignored) { }
         JSONObject o = new JSONObject();
         try {

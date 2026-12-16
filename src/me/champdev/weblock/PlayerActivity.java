@@ -52,6 +52,7 @@ import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
+import java.net.URL;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -134,12 +135,25 @@ public class PlayerActivity extends Activity {
     private float shownFps;
 
     long startedAt;   // where this video was resumed (0: from the start)
+    volatile boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped;
+    long jellyfinLastStartAttemptMs;
+    boolean jellyfinResumePending;
+    long jellyfinResumeTargetMs;
+    int jellyfinAudioStreamIndex = -1, jellyfinSubtitleStreamIndex = -1;
+    org.json.JSONArray jellyfinStreams = new org.json.JSONArray();
+    boolean jellyfinAudioDefaultApplied, jellyfinSubtitleDefaultApplied;
+    boolean jellyfinAudioManuallySelected, jellyfinSubtitleManuallySelected;
+    final java.util.concurrent.ExecutorService jellyfinReportQueue = java.util.concurrent.Executors.newSingleThreadExecutor();
     int saveTicks;
     final Runnable tick = new Runnable() {
         @Override public void run() {
             update();
             checkSkip();
-            if (++saveTicks >= 20) { saveTicks = 0; if (player != null && player.isPlaying()) savePosition(); }   // every 10 s: a killed app still has the place
+            if (++saveTicks >= 10) { saveTicks = 0; if (player != null && player.isPlaying()) savePosition(); }   // every 5 s: persist progress while playing
+            // Retry session registration after transient network/server errors; do not spam the server.
+            if (player != null && player.getPlaybackState() == Player.STATE_READY && player.isPlaying()
+                && getIntent().hasExtra("jellyfinItemId") && !jellyfinStarted && !jellyfinStartPending
+                && SystemClock.elapsedRealtime() - jellyfinLastStartAttemptMs >= 10000L) reportJellyfin("Playing");
             if (Math.round(measuredFps) != Math.round(shownFps)) { shownFps = measuredFps; refreshChips(); }
             App.main.postDelayed(this, 500);
         }
@@ -168,6 +182,23 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
+        if (getIntent().hasExtra("jellyfinItemId")) {
+            try {
+                String jellyfinServer = getIntent().getStringExtra("jellyfinServer");
+                JellyfinNetworkPolicy.validateMedia(this, jellyfinServer, url);
+            } catch (Exception blocked) {
+                android.widget.Toast.makeText(this, "Jellyfin requires the same local Wi-Fi network: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
+        } else {
+            try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
+            catch (Exception blocked) {
+                android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
+        }
         base = Sniffer.path(url);
         Subs.delayMs = 0;   // timing belongs to one video
         // The manifest says fullUser: a phone opens the player the way it is held (no landscape flash), a TV is landscape anyway.
@@ -205,8 +236,12 @@ public class PlayerActivity extends Activity {
             i -> new String[]{list.get(i).name, list.get(i).logo}, i -> { if (list.get(i) != me) playChannel(list.get(i)); }, at - from);
     }
 
-    /** A movie: other movies to go to (the viewer's country's when there are, else the new ones), as the same strip. Picking one opens its page. */
+    /** More to Watch is isolated by playback origin: Jellyfin sessions only query their own server. */
     void moreShelf() {
+        if (getIntent().hasExtra("jellyfinItemId")) {
+            jellyfinMoreShelf();
+            return;
+        }
         String region = App.region();
         List<Catalog.Title> hit = Catalog.languages(region).length > 0 ? Catalog.cached("movie", "local=" + region) : null;
         if (hit == null || hit.isEmpty()) hit = Catalog.cached("movie", "genre=" + Catalog.NEW);
@@ -220,6 +255,158 @@ public class PlayerActivity extends Activity {
             return;
         }
         moreShelf(hit);
+    }
+
+    /** Fetch recommendations from the connected Jellyfin server only; never consult StreamHub Catalog here. */
+    void jellyfinMoreShelf() {
+        final String host = getIntent().getStringExtra("jellyfinServer");
+        final String auth = getIntent().getStringExtra("jellyfinToken");
+        final String user = getIntent().getStringExtra("jellyfinUserId");
+        final String currentId = getIntent().getStringExtra("jellyfinItemId");
+        if (host == null || auth == null || user == null || host.isEmpty() || auth.isEmpty() || user.isEmpty()) {
+            say("Jellyfin session information is unavailable");
+            return;
+        }
+        say("Loading Jellyfin recommendations…");
+        App.io.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                String query = "Recursive=true&IncludeItemTypes=Movie"
+                    + "&SortBy=Random&Limit=60"
+                    + "&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData";
+                URL endpoint = new URL(host + "/Users/" + Uri.encode(user) + "/Items?" + query);
+                JellyfinNetworkPolicy.validate(this, endpoint);
+                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, endpoint);
+                // Jellyfin credentials must never be replayed to a redirect target.
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(9000);
+                connection.setReadTimeout(15000);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("X-Emby-Token", auth);
+                connection.setRequestProperty("Authorization", "MediaBrowser Token=" + auth);
+                int code = connection.getResponseCode();
+                java.io.InputStream input = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
+                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                if (input != null) {
+                    byte[] buffer = new byte[8192]; int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        if (output.size() + count > 2 * 1024 * 1024)
+                            throw new IOException("Jellyfin recommendations response is too large");
+                        output.write(buffer, 0, count);
+                    }
+                    input.close();
+                }
+                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+                JSONObject response = new JSONObject(new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                org.json.JSONArray source = response.optJSONArray("Items");
+                List<JSONObject> picks = new ArrayList<>();
+                java.util.HashSet<String> seen = new java.util.HashSet<>();
+                if (source != null) for (int i = 0; i < source.length() && picks.size() < 40; i++) {
+                    JSONObject item = source.optJSONObject(i);
+                    if (item == null) continue;
+                    String id = item.optString("Id");
+                    if (id.isEmpty() || id.equals(currentId) || !seen.add(id)) continue;
+                    picks.add(item);
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (picks.isEmpty()) { say("No more Jellyfin videos to recommend"); return; }
+                    shelf("MORE TO WATCH · JELLYFIN", picks.size(), 1,
+                        i -> {
+                            JSONObject item = picks.get(i);
+                            String id = item.optString("Id");
+                            String name = item.optString("Name");
+                            String image = host + "/Items/" + Uri.encode(id) + "/Images/Primary?maxWidth=240&api_key=" + Uri.encode(auth);
+                            return new String[]{name, image};
+                        },
+                        i -> playJellyfinItem(host, auth, user, picks.get(i)),
+                        -1);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> { if (!isFinishing()) say("Jellyfin recommendations failed: " + error.getMessage()); });
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
+    /** Start a selected recommendation as a new Jellyfin playback session, preserving the server-only boundary. */
+    void playJellyfinItem(String host, String auth, String user, JSONObject selected) {
+        final String itemId = selected.optString("Id");
+        final String itemTitle = selected.optString("Name", "Jellyfin");
+        say("Preparing " + itemTitle + "…");
+        App.io.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL endpoint = new URL(host + "/Items/" + Uri.encode(itemId) + "/PlaybackInfo?UserId=" + Uri.encode(user));
+                JellyfinNetworkPolicy.validate(this, endpoint);
+                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, endpoint);
+                // PlaybackInfo is authenticated; reject redirects rather than forwarding its token.
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(9000);
+                connection.setReadTimeout(15000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setRequestProperty("X-Emby-Token", auth);
+                connection.setRequestProperty("Authorization", "MediaBrowser Token=" + auth);
+                long resumeTicks = selected.optJSONObject("UserData") == null ? 0
+                    : selected.optJSONObject("UserData").optLong("PlaybackPositionTicks", 0);
+                long runtimeTicks = selected.optLong("RunTimeTicks", 0);
+                if (selected.optJSONObject("UserData") != null && selected.optJSONObject("UserData").optBoolean("Played", false)) resumeTicks = 0;
+                if (runtimeTicks > 0 && resumeTicks >= runtimeTicks - 300000000L) resumeTicks = 0;
+                JSONObject body = new JSONObject().put("UserId", user).put("StartTimeTicks", Math.max(0, resumeTicks));
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                int code = connection.getResponseCode();
+                java.io.InputStream input = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
+                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                if (input != null) {
+                    byte[] buffer = new byte[8192]; int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        if (output.size() + count > 2 * 1024 * 1024)
+                            throw new IOException("Jellyfin playback response is too large");
+                        output.write(buffer, 0, count);
+                    }
+                    input.close();
+                }
+                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+                JSONObject playback = new JSONObject(new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                org.json.JSONArray sources = playback.optJSONArray("MediaSources");
+                if (sources == null || sources.length() == 0) throw new IOException("Jellyfin returned no media source");
+                JSONObject source = JellyfinPlayback.selectSource(sources);
+                String sourceId = source.optString("Id", "");
+                String streamUrl = JellyfinPlayback.streamUrl(host, itemId, auth, source);
+                String playMethod = JellyfinPlayback.playMethod(source);
+                org.json.JSONArray streams = source.optJSONArray("MediaStreams");
+                if (streams == null) streams = new org.json.JSONArray();
+                final String readyUrl = streamUrl;
+                final String readySourceId = sourceId;
+                final String readyPlayMethod = playMethod;
+                final String streamJson = streams.toString();
+                final long readyResumeMs = Math.max(0, resumeTicks / 10000L);
+                runOnUiThread(() -> {
+                    Intent next = PlayerActivity.open(this, readyUrl, "", Collections.singletonMap("X-Emby-Token", auth), new ArrayList<>(), itemTitle);
+                    next.putExtra("jellyfinServer", host);
+                    next.putExtra("jellyfinToken", auth);
+                    next.putExtra("jellyfinUserId", user);
+                    next.putExtra("jellyfinItemId", itemId);
+                    next.putExtra("jellyfinMediaSourceId", readySourceId);
+                    next.putExtra("jellyfinPlaySessionId", playback.optString("PlaySessionId"));
+                    next.putExtra("jellyfinPlayMethod", readyPlayMethod);
+                    next.putExtra("jellyfinMediaStreams", streamJson);
+                    next.putExtra("jellyfinResumeMs", readyResumeMs);
+                    startActivity(next);
+                    finish();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> { if (!isFinishing()) say("Jellyfin playback failed: " + error.getMessage()); });
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
     }
 
     void moreShelf(List<Catalog.Title> l) {
@@ -1251,9 +1438,21 @@ public class PlayerActivity extends Activity {
     // The stream's own requests go through WARP like the page's did (and straight out for LAN or a site on the bypass list)
     void routeThroughWarp() {
         previousProxy = ProxySelector.getDefault();
+        final String jellyfinHost;
+        if (getIntent().hasExtra("jellyfinItemId")) {
+            String configured = getIntent().getStringExtra("jellyfinServer");
+            String host = "";
+            try { host = new URL(configured).getHost(); } catch (Exception ignored) { }
+            jellyfinHost = host.toLowerCase(Locale.ROOT);
+        } else jellyfinHost = "";
         ProxySelector.setDefault(new ProxySelector() {
             @Override public List<Proxy> select(URI uri) {
                 String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+                // Jellyfin credentials are added to media URLs as api_key. Never send
+                // requests for the configured local server through the WARP proxy,
+                // including IPv6 or private DNS hostnames that proxyFor cannot classify.
+                if (!jellyfinHost.isEmpty() && host.equals(jellyfinHost))
+                    return Collections.singletonList(Proxy.NO_PROXY);
                 // LuluStream's tnmr.org CDN rejects the WARP egress with HTTP 403 in some cases,
                 // although its embed is playable in WebView. Request these media hosts directly.
                 if (host.equals("tnmr.org") || host.endsWith(".tnmr.org"))
@@ -1309,8 +1508,19 @@ public class PlayerActivity extends Activity {
     }
 
 
+    private static String safeHost(String address) {
+        try { return new URL(address).getHost(); }
+        catch (Exception ignored) { return "unknown"; }
+    }
+
     void startPlayer(String url) {
-        Log.i(TAG, "stream " + url + " headers " + getIntent().getStringExtra("headers"));
+        if (getIntent().hasExtra("jellyfinItemId")) {
+            try { JellyfinNetworkPolicy.validateMedia(this, getIntent().getStringExtra("jellyfinServer"), url); }
+            catch (Exception blocked) { say("Jellyfin playback blocked: " + blocked.getMessage()); finish(); return; }
+        }
+        // Media URLs and request headers may contain Jellyfin api_key values, cookies or
+        // provider credentials. Never write either to logcat, even in debug builds.
+        Log.i(TAG, "Starting playback; jellyfin=" + getIntent().hasExtra("jellyfinItemId"));
         Map<String, String> headers = new HashMap<>();
         String ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
         try {
@@ -1327,17 +1537,89 @@ public class PlayerActivity extends Activity {
         for (String key : new ArrayList<>(headers.keySet())) {
             if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
         }
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+        final boolean jellyfinPlayback = getIntent().hasExtra("jellyfinItemId");
+        final String guardedJellyfinServer = getIntent().getStringExtra("jellyfinServer");
+        final String guardedJellyfinToken = getIntent().getStringExtra("jellyfinToken");
+        // Do not put Jellyfin credentials in a reusable HTTP header: Media3's internal
+        // redirect handling can reuse custom headers on a different host. Add the token
+        // as a query parameter only after the resolver has verified the configured host.
+        if (jellyfinPlayback) {
+            for (String key : new ArrayList<>(headers.keySet())) {
+                if (key.equalsIgnoreCase("X-Emby-Token")
+                        || key.equalsIgnoreCase("Authorization")
+                        || key.equalsIgnoreCase("Cookie")) headers.remove(key);
+            }
+        }
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua)
+            // Jellyfin must never downgrade or leave its configured server during a redirect.
+            // Other streaming sites retain the existing cross-protocol compatibility.
+            .setAllowCrossProtocolRedirects(!jellyfinPlayback)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(30000).setDefaultRequestProperties(headers);
-        // Resolve cookies against the final URL being requested (manifest, key, init map or segment),
-        // never reuse another host's session cookie. This also applies to redirected CDN resources.
+        // Validate every manifest, segment, key, initialization map and subtitle request,
+        // not only the first URL supplied by the calling Activity. This keeps HLS/DASH
+        // child resources inside the same Jellyfin Wi-Fi server boundary and blocks LAN
+        // destinations for ordinary sources.
         DataSource.Factory web = new ResolvingDataSource.Factory(http, spec -> {
+            try {
+                if (jellyfinPlayback) {
+                    JellyfinNetworkPolicy.validateMedia(PlayerActivity.this, guardedJellyfinServer, spec.uri.toString());
+                } else {
+                    NuvioNetworkGuard.validate(new URL(spec.uri.toString()));
+                }
+            } catch (Exception blocked) {
+                throw new IOException(jellyfinPlayback
+                    ? "Blocked Jellyfin media request outside the configured Wi-Fi server"
+                    : "Blocked private or unsafe media request", blocked);
+            }
+            androidx.media3.datasource.DataSpec resolved = spec;
+            if (jellyfinPlayback) {
+                if (guardedJellyfinToken == null || guardedJellyfinToken.isEmpty())
+                    throw new IOException("Missing Jellyfin playback credential");
+                android.net.Uri currentUri = spec.uri;
+                if (currentUri.getQueryParameter("api_key") == null) {
+                    android.net.Uri authenticated = currentUri.buildUpon()
+                        .appendQueryParameter("api_key", guardedJellyfinToken).build();
+                    resolved = spec.buildUpon().setUri(authenticated).build();
+                }
+                // Never attach WebView cookies to Jellyfin requests or their redirects.
+                return resolved;
+            }
             String cookie = CookieManager.getInstance().getCookie(spec.uri.toString());
             return cookie == null || cookie.isEmpty()
-                ? spec : spec.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
+                ? resolved : resolved.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
         });
+        // Media3 may follow HTTP redirects inside DefaultHttpDataSource. Validate the
+        // effective response URI after open as well, before any bytes are handed to the decoder.
+        // Combined with the pre-request resolver above, this blocks redirect escapes for
+        // Jellyfin and prevents ordinary streams from reaching private/LAN destinations.
+        DataSource.Factory guardedWeb = () -> new DataSource() {
+            final DataSource upstream = web.createDataSource();
+            @Override public long open(androidx.media3.datasource.DataSpec spec) throws IOException {
+                long length = upstream.open(spec);
+                android.net.Uri effective = upstream.getUri();
+                try {
+                    if (effective == null) throw new SecurityException("Missing effective media URL");
+                    if (jellyfinPlayback) JellyfinNetworkPolicy.validateMedia(PlayerActivity.this,
+                        guardedJellyfinServer, effective.toString());
+                    else NuvioNetworkGuard.validate(new URL(effective.toString()));
+                    return length;
+                } catch (Exception blocked) {
+                    try { upstream.close(); } catch (Exception ignored) { }
+                    throw new IOException("Media redirect was blocked by StreamHub network policy", blocked);
+                }
+            }
+            @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+                return upstream.read(buffer, offset, length);
+            }
+            @Override public android.net.Uri getUri() { return upstream.getUri(); }
+            @Override public Map<String, List<String>> getResponseHeaders() { return upstream.getResponseHeaders(); }
+            @Override public void addTransferListener(androidx.media3.datasource.TransferListener listener) {
+                upstream.addTransferListener(listener);
+            }
+            @Override public void close() throws IOException { upstream.close(); }
+        };
         // Keep AnantPlay's Unpng transport compatibility: some sites wrap video chunks as PNG images.
-        DataSource.Factory pieces = () -> new Unwrapped(web.createDataSource());
+        DataSource.Factory pieces = () -> new Unwrapped(guardedWeb.createDataSource());
         DataSource.Factory data = new androidx.media3.datasource.DefaultDataSource.Factory(this, pieces);   // downloaded subtitles are local files
 
         // IPTV passes its own media type ("" = let ExoPlayer read it off the URL); pages hand over HLS, DASH or a live FLV
@@ -1359,6 +1641,54 @@ public class PlayerActivity extends Activity {
         MediaItem.Builder item = mediaItem = new MediaItem.Builder().setUri(url);
         if (!mime.isEmpty()) item.setMimeType(mime);
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
+        try { jellyfinStreams = new org.json.JSONArray(getIntent().getStringExtra("jellyfinMediaStreams")); }
+        catch (Exception ignored) { jellyfinStreams = new org.json.JSONArray(); }
+        // Register every Jellyfin external subtitle before prepare(). DeliveryUrl can be absent
+        // on some server responses; in that case use Jellyfin's documented subtitle stream route.
+        String jellyfinServer = getIntent().getStringExtra("jellyfinServer");
+        String jellyfinItemId = getIntent().getStringExtra("jellyfinItemId");
+        String jellyfinMediaSourceId = getIntent().getStringExtra("jellyfinMediaSourceId");
+        for (int si = 0; si < jellyfinStreams.length(); si++) {
+            org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
+            if (stream == null || !"Subtitle".equalsIgnoreCase(stream.optString("Type")) || !stream.optBoolean("IsExternal", false)) continue;
+            int streamIndex = stream.optInt("Index", -1);
+            if (streamIndex < 0) continue;
+            String delivery = stream.optString("DeliveryUrl", "").trim();
+            String codec = stream.optString("Codec", "").toLowerCase(Locale.ROOT);
+            String format = codec.contains("ass") ? "ass" : codec.contains("ssa") ? "ssa"
+                : codec.contains("vtt") ? "vtt" : codec.contains("subrip") ? "subrip" : "srt";
+            if (delivery.isEmpty() && jellyfinServer != null && jellyfinItemId != null && jellyfinMediaSourceId != null) {
+                delivery = "/Videos/" + Uri.encode(jellyfinItemId) + "/" + Uri.encode(jellyfinMediaSourceId)
+                    + "/Subtitles/" + streamIndex + "/0/Stream." + format;
+            }
+            if (delivery.isEmpty()) continue;
+            String subtitleUrl;
+            if (delivery.matches("(?i)^https?://.*")) subtitleUrl = delivery;
+            else {
+                try {
+                    java.net.URI base = new java.net.URI(jellyfinServer.endsWith("/") ? jellyfinServer : jellyfinServer + "/");
+                    subtitleUrl = base.resolve(delivery).toString();
+                } catch (Exception invalidUrl) {
+                    subtitleUrl = jellyfinServer + (delivery.startsWith("/") ? "" : "/") + delivery;
+                }
+            }
+            if (getIntent().hasExtra("jellyfinItemId")) {
+                try { JellyfinNetworkPolicy.validateMedia(this, jellyfinServer, subtitleUrl); }
+                catch (Exception blockedSubtitle) { Log.w(TAG, "Blocked Jellyfin subtitle URL", blockedSubtitle); continue; }
+            }
+            String path = delivery.toLowerCase(Locale.ROOT);
+            String subMime = codec.contains("ass") || codec.contains("ssa") || path.contains(".ass") || path.contains(".ssa") ? MimeTypes.TEXT_SSA
+                : codec.contains("vtt") || path.contains(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
+            String lang = stream.optString("Language", "").trim();
+            if (lang.isEmpty() || "null".equalsIgnoreCase(lang)) lang = "und";
+            String label = jellyfinSubtitleMetadataLabel(stream, streamIndex, true);
+            int flags = (stream.optBoolean("IsDefault", false) ? C.SELECTION_FLAG_DEFAULT : 0)
+                | (stream.optBoolean("IsForced", false) ? C.SELECTION_FLAG_FORCED : 0);
+            MediaItem.SubtitleConfiguration.Builder config = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
+                .setId("jellyfin-" + streamIndex).setMimeType(subMime).setLabel(label).setSelectionFlags(flags);
+            if (!lang.equals("und")) config.setLanguage(lang);
+            subs.add(config.build());
+        }
         List<String> found = getIntent().getStringArrayListExtra("subs");
         JSONObject pageSubLabels, pageSubFormats, pageSubLanguages;
         try { pageSubLabels = new JSONObject(String.valueOf(getIntent().getStringExtra("subLabels"))); }
@@ -1429,6 +1759,13 @@ public class PlayerActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
+                if (s == Player.STATE_READY && getIntent().hasExtra("jellyfinItemId")) { applyJellyfinDefaultTracks(); syncJellyfinTrackIndexes(); }
+                if (s == Player.STATE_READY && jellyfinResumePending && player != null) {
+                    player.seekTo(jellyfinResumeTargetMs);
+                    jellyfinResumePending = false;
+                    say(App.t(R.string.player_resumed_at, clock(jellyfinResumeTargetMs)));
+                }
+                if (s == Player.STATE_READY && getIntent().hasExtra("jellyfinItemId") && !jellyfinStarted) reportJellyfin("Playing");
                 spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (s == Player.STATE_READY && getIntent().hasExtra("mime")) Iptv.played(channel());
                 if (s == Player.STATE_READY && !scrobbled && player.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
@@ -1445,6 +1782,8 @@ public class PlayerActivity extends Activity {
             // Play and pause by the user (not buffering) go to Simkl; leaving the player sends the stop
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
                 if (scrobbled && !isFinishing()) scrobble(play ? "start" : "pause");
+                if (getIntent().hasExtra("jellyfinItemId") && jellyfinStarted && !isFinishing())
+                    reportJellyfin("Progress");
             }
 
             @Override public void onIsPlayingChanged(boolean playing) {
@@ -1467,7 +1806,21 @@ public class PlayerActivity extends Activity {
                 refreshChips();
             }
 
-            @Override public void onTracksChanged(Tracks t) { refreshChips(); }
+            @Override public void onTracksChanged(Tracks t) {
+                refreshChips();
+                if (getIntent().hasExtra("jellyfinItemId")) {
+                    applyJellyfinDefaultTracks();
+                    syncJellyfinTrackIndexes();
+                    if (jellyfinStarted && !isFinishing()) reportJellyfin("Progress");
+                }
+            }
+
+            // A seek can happen while paused, when the periodic playing-only progress tick is idle.
+            // Report the new position immediately so Jellyfin Resume is not left at the pre-seek time.
+            @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+                if (getIntent().hasExtra("jellyfinItemId") && jellyfinStarted && !isFinishing())
+                    reportJellyfin("Progress");
+            }
 
             @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) { refreshChips(); }
 
@@ -1499,15 +1852,44 @@ public class PlayerActivity extends Activity {
                 // Stremio-like source failover: a valid-looking scraper URL can still be
                 // rejected by its CDN (403/404/5xx). Try the next distinct HTTP source
                 // returned for this title, preserving that source's own headers and MIME.
+                String playbackErrorCode = e.getErrorCodeName();
+                boolean nuvioHttpFailure = "ERROR_CODE_IO_BAD_HTTP_STATUS".equals(playbackErrorCode);
+                boolean nuvioNetworkFailure = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED".equals(playbackErrorCode)
+                    || "ERROR_CODE_IO_UNSPECIFIED".equals(playbackErrorCode);
                 if (getIntent().getBooleanExtra("nuvio_stream", false)
-                    && "ERROR_CODE_IO_BAD_HTTP_STATUS".equals(e.getErrorCodeName())) {
+                    && (nuvioHttpFailure || nuvioNetworkFailure)) {
                     try {
+                        int failedStatus = -1;
+                        boolean dnsFailure = false;
+                        String failedHost = android.net.Uri.parse(getIntent().getStringExtra("url")).getHost();
+                        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                            if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                                androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
+                                    (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause;
+                                failedStatus = http.responseCode;
+                                if (http.dataSpec != null && http.dataSpec.uri != null)
+                                    failedHost = http.dataSpec.uri.getHost();
+                                break;
+                            }
+                            if (cause instanceof java.net.UnknownHostException) dnsFailure = true;
+                        }
                         org.json.JSONArray alternatives = new org.json.JSONArray(
                             getIntent().getStringExtra("nuvio_fallbacks"));
-                        if (alternatives.length() > 0) {
-                            JSONObject next = alternatives.getJSONObject(0);
-                            org.json.JSONArray remaining = new org.json.JSONArray();
-                            for (int n = 1; n < alternatives.length(); n++) remaining.put(alternatives.getJSONObject(n));
+                        JSONObject next = null;
+                        org.json.JSONArray remaining = new org.json.JSONArray();
+                        for (int n = 0; n < alternatives.length(); n++) {
+                            JSONObject candidate = alternatives.getJSONObject(n);
+                            String candidateUrl = candidate.optString("url", "");
+                            String candidateHost = android.net.Uri.parse(candidateUrl).getHost();
+                            // DNS failure, rate limiting, or a failed CONNECT tunnel means this
+                            // host is not a useful retry target. Move directly to a different host.
+                            if ((dnsFailure || failedStatus == 429 || failedStatus == 502)
+                                && failedHost != null && !failedHost.isEmpty()
+                                && failedHost.equalsIgnoreCase(candidateHost)) continue;
+                            if (next == null) next = candidate;
+                            else remaining.put(candidate);
+                        }
+                        if (next != null) {
                             JSONObject nextHeaders = next.optJSONObject("headers");
                             Map<String,String> requestHeaders = new HashMap<>();
                             if (nextHeaders != null) {
@@ -1523,30 +1905,43 @@ public class PlayerActivity extends Activity {
                                     nextUrl, next.optString("mime", ""), requestHeaders,
                                     new ArrayList<String>(), nextTitle)
                                     .putExtra("addon_stream", true).putExtra("nuvio_stream", true)
+                                    .putExtra("nuvio_provider", next.optString("provider", "Nuvio"))
                                     .putExtra("nuvio_fallbacks", remaining.toString());
-                                Toast.makeText(PlayerActivity.this, "Sumber ditolak server. Mencoba sumber Nuvio berikutnya…", Toast.LENGTH_LONG).show();
+                                String notice = dnsFailure
+                                    ? "DNS host sumber gagal. Mencoba host sumber lain…"
+                                    : failedStatus == 429
+                                        ? "Server membatasi sumber ini (HTTP 429). Mencoba host lain…"
+                                        : nuvioHttpFailure
+                                            ? "Sumber ditolak server. Mencoba sumber Nuvio berikutnya…"
+                                            : "Koneksi sumber gagal. Mencoba host Nuvio lain…";
+                                Toast.makeText(PlayerActivity.this, notice, Toast.LENGTH_LONG).show();
                                 startActivity(retry);
                                 finish();
                                 return;
                             }
                         }
                     } catch (Exception fallbackError) {
-                        Log.w(TAG, "Nuvio source failover unavailable", fallbackError);
+                        Log.w(TAG, "Nuvio source failover unavailable (" + fallbackError.getClass().getSimpleName() + ")");
                     }
                 }
-                Log.w(TAG, "playback error code=" + e.getErrorCodeName() + " addon=" + getIntent().getBooleanExtra("addon_stream", false), e);
+                Log.w(TAG, "playback error code=" + e.getErrorCodeName() + " addon=" + getIntent().getBooleanExtra("addon_stream", false));
                 // which request failed and how: the answer's status, its address and what was sent with it
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
                     if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException r = (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
-                        Log.w(TAG, "FAILED " + r.responseCode + " " + r.dataSpec.uri + " sent " + r.dataSpec.httpRequestHeaders.keySet() + " + " + getIntent().getStringExtra("headers")
-                            + " answer " + r.headerFields.get("content-type") + " server " + r.headerFields.get("server"));
+                        Log.w(TAG, "Media request failed: HTTP " + r.responseCode
+                            + " host=" + (r.dataSpec.uri == null ? "" : r.dataSpec.uri.getHost())
+                            + " responseType=" + r.headerFields.get("content-type"));
                     } else if (c instanceof androidx.media3.datasource.HttpDataSource.HttpDataSourceException) {
-                        Log.w(TAG, "FAILED " + c + " " + ((androidx.media3.datasource.HttpDataSource.HttpDataSourceException) c).dataSpec.uri);
-                    } else if (c instanceof androidx.media3.common.ParserException) Log.w(TAG, "FAILED parse " + c.getMessage() + " stream " + getIntent().getStringExtra("url"));
+                        androidx.media3.datasource.HttpDataSource.HttpDataSourceException failure =
+                            (androidx.media3.datasource.HttpDataSource.HttpDataSourceException) c;
+                        Log.w(TAG, "Media transport failed for host="
+                            + (failure.dataSpec == null || failure.dataSpec.uri == null ? "" : failure.dataSpec.uri.getHost()));
+                    } else if (c instanceof androidx.media3.common.ParserException) Log.w(TAG, "Media response parse failed: " + c.getMessage());
                 }
                 // Keep the failure code visible and selectable. A short Toast was disappearing or
                 // getting clipped before users could read the Media3 error on streaming pages.
+                String[] failedRequestUrl = { getIntent().getStringExtra("url") };
                 String code = e.getErrorCodeName();
                 StringBuilder detail = new StringBuilder(code == null ? "PLAYBACK_ERROR" : code);
                 Throwable root = e;
@@ -1558,19 +1953,49 @@ public class PlayerActivity extends Activity {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
                             (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
                         detail.append("\\n\\nHTTP status: ").append(http.responseCode);
-                        if (http.dataSpec != null && http.dataSpec.uri != null)
+                        if (http.responseCode == 429) {
+                            detail.append("\\nServer membatasi jumlah permintaan (rate limit). Ini bukan kesalahan format video; tunggu pembatasan server berakhir atau gunakan sumber dari host lain.");
+                        }
+                        if (http.dataSpec != null && http.dataSpec.uri != null) {
+                            failedRequestUrl[0] = http.dataSpec.uri.toString();
                             detail.append("\\nHost: ").append(http.dataSpec.uri.getHost());
+                        }
                         break;
                     }
                 }
+                LinearLayout errorBox = new LinearLayout(PlayerActivity.this);
+                errorBox.setOrientation(LinearLayout.VERTICAL);
+                errorBox.setPadding(32, 20, 32, 8);
                 TextView errorText = new TextView(PlayerActivity.this);
                 errorText.setText(detail.toString());
                 errorText.setTextIsSelectable(true);
                 errorText.setTextSize(16);
-                errorText.setPadding(32, 24, 32, 24);
+                errorBox.addView(errorText, new LinearLayout.LayoutParams(-1, -2));
+                if (getIntent().getBooleanExtra("nuvio_stream", false)) {
+                    TextView copyUrl = new TextView(PlayerActivity.this);
+                    copyUrl.setText("⧉  SALIN URL SUMBER NUVIO");
+                    copyUrl.setTextColor(0xFFFFFFFF);
+                    copyUrl.setTextSize(14);
+                    copyUrl.setGravity(Gravity.CENTER);
+                    copyUrl.setPadding(18, 18, 18, 18);
+                    copyUrl.setBackground(Home.rounded(0xFF18553B, 18));
+                    LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(-1, -2);
+                    copyLp.topMargin = 18;
+                    errorBox.addView(copyUrl, copyLp);
+                    copyUrl.setOnClickListener(v -> {
+                        String copy = failedRequestUrl[0];
+                        if (copy == null || copy.trim().isEmpty()) copy = getIntent().getStringExtra("url");
+                        android.content.ClipboardManager clipboard =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (clipboard != null && copy != null) {
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Nuvio source URL", copy));
+                            Toast.makeText(PlayerActivity.this, "URL sumber Nuvio disalin", Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
                 new AlertDialog.Builder(PlayerActivity.this)
                     .setTitle("StreamHub tidak bisa memutar")
-                    .setView(errorText)
+                    .setView(errorBox)
                     .setPositiveButton("Tutup", (dialog, which) -> {
                         setResult(RESULT_CANCELED);
                         finish();
@@ -1612,7 +2037,8 @@ public class PlayerActivity extends Activity {
         // Where to start: a server switch from the Servers button, else where this title was last left on any site or server
         // (Continue watching), else where this very stream was left
         Long at = null;
-        if (!getIntent().hasExtra("mime")) {
+        if (getIntent().hasExtra("jellyfinResumeMs")) at = Math.max(0, getIntent().getLongExtra("jellyfinResumeMs", 0));
+        if (at == null && !getIntent().hasExtra("mime")) {
             long saved = History.position(getIntent().getStringExtra("site"), getIntent().getStringExtra("pageTitle"), getIntent().getStringExtra("pageUrl"));
             if (saved > 0) at = saved;
         }
@@ -1622,15 +2048,24 @@ public class PlayerActivity extends Activity {
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
-        if (at != null && at > 10000) player.setMediaItem(item.build(), at); else player.setMediaItem(item.build());
+        if (getIntent().hasExtra("jellyfinItemId") && at != null && at > 0) {
+            jellyfinResumePending = true;
+            jellyfinResumeTargetMs = at;
+            player.setMediaItem(item.build());
+        } else if (at != null && at > 10000) player.setMediaItem(item.build(), at);
+        else player.setMediaItem(item.build());
         player.prepare();
         player.play();
         episodeLine();
         loadSeries();
         showControls();
         App.main.post(tick);
-        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE), 4 /* RECEIVER_NOT_EXPORTED */);
-        else registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE));
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE),
+                "id.untuksrt5git.streamhub.permission.INTERNAL_UPDATE", null, android.content.Context.RECEIVER_NOT_EXPORTED);
+        else
+            registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE),
+                "id.untuksrt5git.streamhub.permission.INTERNAL_UPDATE", null);
     }
 
     /**
@@ -1794,6 +2229,9 @@ public class PlayerActivity extends Activity {
 
     /** Retry expiring IPTV/live links at the live edge. Site VOD errors are left to the page/player fallback. */
     boolean reconnect(PlaybackException e) {
+        // Nuvio VOD sources must go through the source failover path in onPlayerError.
+        // Retrying the same expiring URL here would prevent trying the next provider URL.
+        if (getIntent().getBooleanExtra("nuvio_stream", false)) return false;
         boolean behind = e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW;
         if (!getIntent().hasExtra("mime") && !behind) return false;
         if (readyAt == 0 && !behind) return false;
@@ -2054,6 +2492,200 @@ public class PlayerActivity extends Activity {
         });
     }
 
+    void applyJellyfinDefaultTracks() {
+        if (player == null || jellyfinStreams == null) return;
+        applyJellyfinDefaultTrack(C.TRACK_TYPE_AUDIO, "Audio");
+        applyJellyfinDefaultTrack(C.TRACK_TYPE_TEXT, "Subtitle");
+    }
+
+    /**
+     * Wait for the corresponding Media3 track group before considering the server default.
+     * A failed/ambiguous mapping is retried on onTracksChanged; a manual user choice always wins.
+     */
+    void applyJellyfinDefaultTrack(int mediaType, String wanted) {
+        boolean audio = mediaType == C.TRACK_TYPE_AUDIO;
+        if (audio ? jellyfinAudioDefaultApplied || jellyfinAudioManuallySelected
+                  : jellyfinSubtitleDefaultApplied || jellyfinSubtitleManuallySelected) return;
+
+        org.json.JSONObject defaultStream = null;
+        for (int si = 0; si < jellyfinStreams.length(); si++) {
+            org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
+            if (stream != null && wanted.equalsIgnoreCase(stream.optString("Type"))
+                && stream.optBoolean("IsDefault", false)) {
+                defaultStream = stream;
+                break;
+            }
+        }
+        // No server-designated default: Media3's own selection is authoritative.
+        if (defaultStream == null) {
+            if (audio) jellyfinAudioDefaultApplied = true; else jellyfinSubtitleDefaultApplied = true;
+            return;
+        }
+
+        Tracks tracks = player.getCurrentTracks();
+        boolean groupAvailable = false;
+        boolean supportedTrackAvailable = false;
+        TrackSelectionOverride match = null;
+        int jellyfinIndex = defaultStream.optInt("Index", -1);
+        if (jellyfinIndex < 0) return;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != mediaType) continue;
+            groupAvailable = true;
+            for (int ti = 0; ti < group.length; ti++) {
+                if (!group.isTrackSupported(ti)) continue;
+                supportedTrackAvailable = true;
+                if (jellyfinIndexForFormat(mediaType, group.getTrackFormat(ti)) == jellyfinIndex) {
+                    match = new TrackSelectionOverride(group.getMediaTrackGroup(), ti);
+                    break;
+                }
+            }
+            if (match != null) break;
+        }
+        // Do not lock the default as "applied" while tracks are still arriving or mapping is ambiguous.
+        if (!groupAvailable || !supportedTrackAvailable || match == null) return;
+
+        androidx.media3.common.TrackSelectionParameters.Builder params = player.getTrackSelectionParameters().buildUpon()
+            .clearOverridesOfType(mediaType).setTrackTypeDisabled(mediaType, false).addOverride(match);
+        player.setTrackSelectionParameters(params.build());
+        if (audio) jellyfinAudioDefaultApplied = true; else jellyfinSubtitleDefaultApplied = true;
+    }
+
+    void syncJellyfinTrackIndexes() {
+        if (player == null || jellyfinStreams == null) return;
+        int audio = -1, subtitle = -1;
+        boolean audioSelected = false, subtitleSelected = false;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            int type = group.getType();
+            if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSelected(i)) continue;
+                int index = jellyfinIndexForFormat(type, group.getTrackFormat(i));
+                if (type == C.TRACK_TYPE_AUDIO && !audioSelected) {
+                    audioSelected = true;
+                    audio = index >= 0 ? index : -2; // -2 = selected locally, Jellyfin index not safely mapped
+                }
+                if (type == C.TRACK_TYPE_TEXT && !subtitleSelected) {
+                    subtitleSelected = true;
+                    subtitle = index >= 0 ? index : -2;
+                }
+            }
+        }
+        // -1 means explicitly/no track selected (send JSON null); -2 means unknown (omit the field).
+        if (!jellyfinAudioManuallySelected) jellyfinAudioStreamIndex = audioSelected ? audio : -1;
+        if (!jellyfinSubtitleManuallySelected) jellyfinSubtitleStreamIndex = subtitleSelected ? subtitle : -1;
+    }
+
+    String jellyfinSubtitleMetadataLabel(org.json.JSONObject stream, int index, boolean external) {
+        String[] keys = {"DisplayTitle", "Title", "Language", "Codec", "Format"};
+        for (String key : keys) {
+            String value = stream.optString(key, "").trim();
+            if (!value.isEmpty() && !"null".equalsIgnoreCase(value) && !"und".equalsIgnoreCase(value)) return value;
+        }
+        return "Subtitle #" + index + (external ? " · Eksternal" : " · Internal");
+    }
+
+    String jellyfinSubtitleLabel(androidx.media3.common.Format format, int number) {
+        int index = jellyfinIndexForFormat(C.TRACK_TYPE_TEXT, format);
+        if (index >= 0) {
+            for (int i = 0; i < jellyfinStreams.length(); i++) {
+                org.json.JSONObject stream = jellyfinStreams.optJSONObject(i);
+                if (stream != null && "Subtitle".equalsIgnoreCase(stream.optString("Type"))
+                    && stream.optInt("Index", -1) == index) {
+                    String metadata = jellyfinSubtitleMetadataLabel(stream, index, stream.optBoolean("IsExternal", false));
+                    if (metadata != null && !metadata.isEmpty()) return metadata;
+                }
+            }
+        }
+        String label = labelOf(format, R.string.player_subs_n, number);
+        return label == null || label.trim().isEmpty() ? "Subtitle #" + number : label;
+    }
+
+    String jellyfinTrackText(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT)
+            .replaceAll("[^a-z0-9]+", " ").trim();
+    }
+
+    boolean jellyfinCodecCompatible(String media3Mime, String jellyfinCodec) {
+        String mime = jellyfinTrackText(media3Mime);
+        String codec = jellyfinTrackText(jellyfinCodec);
+        if (mime.isEmpty() || codec.isEmpty()) return false;
+        if (mime.equals(codec) || mime.endsWith(" " + codec) || codec.endsWith(" " + mime)) return true;
+        if (mime.contains("eac3") && (codec.contains("eac3") || codec.contains("e ac 3"))) return true;
+        if (mime.contains("ac3") && codec.contains("ac3")) return true;
+        if (mime.contains("aac") && codec.contains("aac")) return true;
+        if (mime.contains("opus") && codec.contains("opus")) return true;
+        if (mime.contains("vorbis") && codec.contains("vorbis")) return true;
+        if (mime.contains("flac") && codec.contains("flac")) return true;
+        if (mime.contains("mp4a") && codec.contains("aac")) return true;
+        if (mime.contains("subrip") && (codec.contains("srt") || codec.contains("subrip"))) return true;
+        if (mime.contains("vtt") && codec.contains("vtt")) return true;
+        if (mime.contains("ssa") && (codec.contains("ssa") || codec.contains("ass"))) return true;
+        return false;
+    }
+
+    int jellyfinIndexForFormat(int trackType, androidx.media3.common.Format format) {
+        String wantedType = trackType == C.TRACK_TYPE_AUDIO ? "Audio" : "Subtitle";
+        String lang = format.language == null ? "" : androidx.media3.common.util.Util.normalizeLanguageCode(format.language);
+        String formatId = format.id == null ? "" : format.id.trim();
+        List<org.json.JSONObject> candidates = new ArrayList<>();
+        for (int i = 0; i < jellyfinStreams.length(); i++) {
+            org.json.JSONObject stream = jellyfinStreams.optJSONObject(i);
+            if (stream == null || !wantedType.equalsIgnoreCase(stream.optString("Type"))) continue;
+            int index = stream.optInt("Index", -1);
+            if (index < 0) continue;
+            String id = stream.optString("Id", "");
+            // Explicit stream identifiers are authoritative, including IDs assigned to external subtitles.
+            if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index))
+                || formatId.equals("jellyfin-" + index) || formatId.equals(id))) return index;
+            String streamLang = stream.optString("Language", "");
+            if (lang.isEmpty() || ( !streamLang.isEmpty()
+                && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang))) {
+                candidates.add(stream);
+            }
+        }
+        if (candidates.size() == 1) return candidates.get(0).optInt("Index", -1);
+        if (candidates.isEmpty()) return -1;
+
+        // When languages are duplicated, use metadata only to disambiguate; never select an arbitrary track.
+        String label = jellyfinTrackText(format.label);
+        if (!label.isEmpty()) {
+            List<org.json.JSONObject> byLabel = new ArrayList<>();
+            for (org.json.JSONObject stream : candidates) {
+                String display = jellyfinTrackText(stream.optString("DisplayTitle", ""));
+                String title = jellyfinTrackText(stream.optString("Title", ""));
+                if (label.equals(display) || label.equals(title) || display.equals(label) || title.equals(label)) byLabel.add(stream);
+            }
+            if (byLabel.size() == 1) return byLabel.get(0).optInt("Index", -1);
+            if (!byLabel.isEmpty()) candidates = byLabel;
+        }
+        if (trackType == C.TRACK_TYPE_AUDIO && format.channelCount > 0) {
+            List<org.json.JSONObject> byChannels = new ArrayList<>();
+            for (org.json.JSONObject stream : candidates) {
+                if (stream.optInt("Channels", -1) == format.channelCount) byChannels.add(stream);
+            }
+            if (byChannels.size() == 1) return byChannels.get(0).optInt("Index", -1);
+            if (!byChannels.isEmpty()) candidates = byChannels;
+        }
+        if (trackType == C.TRACK_TYPE_AUDIO && format.bitrate > 0) {
+            List<org.json.JSONObject> byBitrate = new ArrayList<>();
+            for (org.json.JSONObject stream : candidates) {
+                int bitrate = stream.optInt("BitRate", -1);
+                if (bitrate > 0 && Math.abs((long) bitrate - format.bitrate) <= Math.max(16000L, format.bitrate / 10L))
+                    byBitrate.add(stream);
+            }
+            if (byBitrate.size() == 1) return byBitrate.get(0).optInt("Index", -1);
+            if (!byBitrate.isEmpty()) candidates = byBitrate;
+        }
+        if (format.sampleMimeType != null && !format.sampleMimeType.isEmpty()) {
+            List<org.json.JSONObject> byCodec = new ArrayList<>();
+            for (org.json.JSONObject stream : candidates) {
+                if (jellyfinCodecCompatible(format.sampleMimeType, stream.optString("Codec", ""))) byCodec.add(stream);
+            }
+            if (byCodec.size() == 1) return byCodec.get(0).optInt("Index", -1);
+        }
+        return -1;
+    }
+
     void pickTrack(Tracks tracks, int type, String name, boolean canOff) {
         List<String> labels = new ArrayList<>(), plain = new ArrayList<>(), langs = new ArrayList<>();   // plain, langs: the same rows without the check mark, for remembering the pick
         List<Integer> nums = new ArrayList<>();
@@ -2066,7 +2698,10 @@ public class PlayerActivity extends Activity {
             for (int t = 0; t < g.length; t++) {
                 if (!g.isTrackSupported(t)) continue;
                 androidx.media3.common.Format f = g.getTrackFormat(t);
-                String label = labelOf(f, type == C.TRACK_TYPE_TEXT ? R.string.player_subs_n : R.string.player_audio_n, ++n);
+                ++n;
+                String label = type == C.TRACK_TYPE_TEXT && getIntent().hasExtra("jellyfinItemId")
+                    ? jellyfinSubtitleLabel(f, n)
+                    : labelOf(f, type == C.TRACK_TYPE_TEXT ? R.string.player_subs_n : R.string.player_audio_n, n);
                 labels.add(label + (g.isTrackSelected(t) ? "  ✓" : ""));
                 picks.add(new TrackSelectionOverride(tg, t));
                 plain.add(label);
@@ -2096,6 +2731,21 @@ public class PlayerActivity extends Activity {
             androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(type);
             if (picks.get(i) == null) b.setTrackTypeDisabled(type, true); else b.setTrackTypeDisabled(type, false).addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
+            if (getIntent().hasExtra("jellyfinItemId")) {
+                if (type == C.TRACK_TYPE_AUDIO) {
+                    jellyfinAudioManuallySelected = true;
+                    jellyfinAudioDefaultApplied = true;
+                    int mapped = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                    jellyfinAudioStreamIndex = picks.get(i) == null ? -1 : mapped >= 0 ? mapped : -2;
+                }
+                if (type == C.TRACK_TYPE_TEXT) {
+                    jellyfinSubtitleManuallySelected = true;
+                    jellyfinSubtitleDefaultApplied = true;
+                    int mapped = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                    jellyfinSubtitleStreamIndex = picks.get(i) == null ? -1 : mapped >= 0 ? mapped : -2;
+                }
+                reportJellyfin("Progress");
+            }
             // A language picked for the audio becomes the one every next video starts in, when it has it
             if (type == C.TRACK_TYPE_AUDIO && picks.get(i) != null) {
                 String lang = picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)).language;
@@ -2721,34 +3371,16 @@ public class PlayerActivity extends Activity {
                 String label = labelMap.optString(address, Subs.language(lang));
                 try {
                     SubFetch.Fetched fetched = SubFetch.fetch(downloadUrl -> {
-                        HttpURLConnection connection = Warp.open(downloadUrl);
-                        connection.setConnectTimeout(12000);
-                        connection.setReadTimeout(20000);
-                        connection.setInstanceFollowRedirects(true);
-                        connection.setRequestProperty("Accept", "text/plain, text/vtt, */*");
-                        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 StreamHub/1.0");
                         JSONObject supplied = headerMap.optJSONObject(address);
                         if (supplied == null) supplied = new JSONObject();
-                        // Stream headers are only reused on the same host; never leak Authorization/Cookie to a third-party subtitle host.
                         try {
-                            android.net.Uri video = android.net.Uri.parse(streamUrl);
-                            android.net.Uri sub = android.net.Uri.parse(downloadUrl);
-                            if (video.getHost() != null && video.getHost().equalsIgnoreCase(sub.getHost())) {
-                                JSONObject original = new JSONObject(streamHeaders == null ? "{}" : streamHeaders);
-                                for (java.util.Iterator<String> it = original.keys(); it.hasNext();) {
-                                    String key = it.next();
-                                    if (!supplied.has(key)) supplied.put(key, original.optString(key));
-                                }
-                            }
-                        } catch (Exception ignored) { }
-                        for (java.util.Iterator<String> it = supplied.keys(); it.hasNext();) {
-                            String key = it.next();
-                            if (!key.equalsIgnoreCase("Host") && !key.equalsIgnoreCase("Content-Length") && !key.equalsIgnoreCase("Connection"))
-                                connection.setRequestProperty(key, supplied.optString(key));
+                            HttpURLConnection connection = openSubtitleConnection(downloadUrl, supplied, streamUrl, streamHeaders);
+                            return SubFetch.openDownload(connection);
+                        } catch (IOException error) {
+                            throw error;
+                        } catch (Exception error) {
+                            throw new IOException("Subtitle request rejected: " + error.getMessage(), error);
                         }
-                        String cookie = CookieManager.getInstance().getCookie(downloadUrl);
-                        if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
-                        return SubFetch.openDownload(connection);
                     }, address, "", lang, new java.io.File(App.app.getCacheDir(), "subs"));
                     String mime = fetched.ext.equals("vtt") ? MimeTypes.TEXT_VTT
                         : fetched.ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
@@ -2759,7 +3391,7 @@ public class PlayerActivity extends Activity {
                     local.add(config.build());
                 } catch (Exception e) {
                     failed.add(label + ": " + (e.getMessage() == null ? "unduhan gagal" : e.getMessage()));
-                    Log.w(TAG, "add-on subtitle download failed: " + address, e);
+                    Log.w(TAG, "add-on subtitle download failed for host=" + safeHost(address));
                 }
             }
             runOnUiThread(() -> {
@@ -2784,6 +3416,84 @@ public class PlayerActivity extends Activity {
                 say("Subtitle berhasil dimuat: " + local.size() + (failed.isEmpty() ? "" : " · gagal " + failed.size()));
             });
         });
+    }
+
+    /**
+     * Download add-on subtitles without allowing a redirect to replay Authorization,
+     * Cookie, Referer or Origin headers to another host.
+     */
+    private HttpURLConnection openSubtitleConnection(String address, JSONObject supplied,
+                                                       String streamUrl, String streamHeaders) throws Exception {
+        if (address == null || address.length() > 8192 || supplied == null || supplied.toString().length() > 16384)
+            throw new SecurityException("Subtitle request is too large");
+        java.net.URL original = new java.net.URL(address);
+        if (original.getUserInfo() != null || !("http".equalsIgnoreCase(original.getProtocol())
+                || "https".equalsIgnoreCase(original.getProtocol())))
+            throw new SecurityException("Unsupported subtitle URL");
+        JSONObject initialHeaders = new JSONObject(supplied.toString());
+        try {
+            java.net.URL video = new java.net.URL(streamUrl);
+            if (sameHttpOrigin(video, original)) {
+                JSONObject inherited = new JSONObject(streamHeaders == null ? "{}" : streamHeaders);
+                java.util.Iterator<String> it = inherited.keys();
+                while (it.hasNext()) {
+                    String key = it.next();
+                    if (!initialHeaders.has(key)) initialHeaders.put(key, inherited.optString(key));
+                }
+            }
+        } catch (Exception ignored) { }
+
+        java.net.URL current = original;
+        for (int hop = 0; hop <= 5; hop++) {
+            if (current.getUserInfo() != null || !("http".equalsIgnoreCase(current.getProtocol())
+                    || "https".equalsIgnoreCase(current.getProtocol())))
+                throw new SecurityException("Unsupported subtitle redirect URL");
+            if ("https".equalsIgnoreCase(original.getProtocol()) && !"https".equalsIgnoreCase(current.getProtocol()))
+                throw new SecurityException("Subtitle redirect from HTTPS to HTTP is blocked");
+            HttpURLConnection connection = Warp.open(current.toString());
+            connection.setConnectTimeout(12000);
+            connection.setReadTimeout(20000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Accept", "text/plain, text/vtt, */*");
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 StreamHub/1.0");
+            boolean sameOrigin = sameHttpOrigin(original, current);
+            java.util.Iterator<String> it = initialHeaders.keys();
+            while (it.hasNext()) {
+                String key = it.next();
+                boolean safe = key.equalsIgnoreCase("User-Agent") || key.equalsIgnoreCase("Accept")
+                    || key.equalsIgnoreCase("Accept-Language");
+                if (sameOrigin || safe) {
+                    if (!key.equalsIgnoreCase("Host") && !key.equalsIgnoreCase("Content-Length")
+                            && !key.equalsIgnoreCase("Connection") && !key.equalsIgnoreCase("Cookie"))
+                        connection.setRequestProperty(key, initialHeaders.optString(key));
+                }
+            }
+            // Cookies are fetched for the current destination only; never carry the previous host's Cookie header.
+            String cookie = CookieManager.getInstance().getCookie(current.toString());
+            if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+            int status = connection.getResponseCode();
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.trim().isEmpty() || hop == 5)
+                    throw new java.io.IOException("Invalid or excessive subtitle redirect");
+                current = new java.net.URL(current, location);
+                continue;
+            }
+            if (status < 200 || status >= 300) {
+                connection.disconnect();
+                throw new java.io.IOException("Subtitle HTTP " + status);
+            }
+            return connection;
+        }
+        throw new java.io.IOException("Too many subtitle redirects");
+    }
+
+    private static boolean sameHttpOrigin(java.net.URL a, java.net.URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : ("https".equalsIgnoreCase(a.getProtocol()) ? 443 : 80);
+        int bp = b.getPort() >= 0 ? b.getPort() : ("https".equalsIgnoreCase(b.getProtocol()) ? 443 : 80);
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
     }
 
     // ---- Volume boost ----
@@ -3039,6 +3749,7 @@ public class PlayerActivity extends Activity {
         long dur = player.getDuration(), pos = player.getCurrentPosition();
         if (pos < 10000 && startedAt > 10000) return;
         if (dur != C.TIME_UNSET && !player.isCurrentMediaItemLive() && pos < dur - 30000) resume.put(base, pos); else resume.remove(base);
+        if (getIntent().hasExtra("jellyfinItemId") && dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) reportJellyfin("Progress");
         if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) {
             Intent in = getIntent();
             // Indexed website videos can carry a MIME extra too; that does not make them live TV.
@@ -3050,6 +3761,96 @@ public class PlayerActivity extends Activity {
                 History.savePosition(site, pageTitle, pageUrl, pos, dur);
             }
         }
+    }
+
+    /** Sends native-player playback events to Jellyfin so Resume/Played history stays server-side. */
+    void reportJellyfin(String event) {
+        Intent in = getIntent();
+        String host = in.getStringExtra("jellyfinServer");
+        String itemId = in.getStringExtra("jellyfinItemId");
+        String authToken = in.getStringExtra("jellyfinToken");
+        if (host == null || itemId == null || authToken == null || jellyfinStopped) return;
+        if (event.equals("Playing")) {
+            if (jellyfinStarted || jellyfinStartPending) return;
+            long now = SystemClock.elapsedRealtime();
+            if (jellyfinLastStartAttemptMs > 0 && now - jellyfinLastStartAttemptMs < 10000L) return;
+            jellyfinLastStartAttemptMs = now;
+            jellyfinStartPending = true;
+        }
+        // If Playing is still in flight, queue Progress behind it rather than dropping the final position.
+        if (event.equals("Progress") && !jellyfinStarted && !jellyfinStartPending) return;
+        if (event.equals("Stopped")) jellyfinStopped = true;
+        final String endpoint = event.equals("Playing") ? "/Sessions/Playing"
+            : event.equals("Stopped") ? "/Sessions/Playing/Stopped" : "/Sessions/Playing/Progress";
+        final long positionTicks = player == null ? 0 : Math.max(0, player.getCurrentPosition()) * 10000L;
+        final long durationTicks = player == null || player.getDuration() == C.TIME_UNSET ? 0 : Math.max(0, player.getDuration()) * 10000L;
+        final String mediaSourceId = in.getStringExtra("jellyfinMediaSourceId");
+        final String playSessionId = in.getStringExtra("jellyfinPlaySessionId");
+        final String userId = in.getStringExtra("jellyfinUserId");
+        final boolean paused = player == null || !player.getPlayWhenReady();
+        jellyfinReportQueue.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                // The single-thread queue guarantees Playing completes before queued Progress/Stopped.
+                // Do not send session events if the initial Playing request failed.
+                if (!event.equals("Playing") && !jellyfinStarted) return;
+                String playMethod = in.getStringExtra("jellyfinPlayMethod");
+                if (playMethod == null || playMethod.isEmpty()) playMethod = "DirectPlay";
+                JSONObject body = new JSONObject().put("ItemId", itemId)
+                    .put("PositionTicks", positionTicks).put("PlayMethod", playMethod)
+                    .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
+                // Explicit Off is JSON null; an unresolved local track is omitted, never misreported as Off.
+                if (jellyfinAudioStreamIndex >= 0) body.put("AudioStreamIndex", jellyfinAudioStreamIndex);
+                else if (jellyfinAudioStreamIndex == -1) body.put("AudioStreamIndex", org.json.JSONObject.NULL);
+                if (jellyfinSubtitleStreamIndex >= 0) body.put("SubtitleStreamIndex", jellyfinSubtitleStreamIndex);
+                else if (jellyfinSubtitleStreamIndex == -1) body.put("SubtitleStreamIndex", org.json.JSONObject.NULL);
+                if (event.equals("Playing")) body.put("RepeatMode", "RepeatNone").put("PlaybackOrder", "Default");
+                if (event.equals("Stopped")) body.put("Failed", false);
+                if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
+                if (playSessionId != null && !playSessionId.isEmpty()) body.put("PlaySessionId", playSessionId);
+                if (durationTicks > 0) body.put("RunTimeTicks", durationTicks);
+                java.net.URL reportUrl = new java.net.URL(host + endpoint);
+                JellyfinNetworkPolicy.validate(this, reportUrl);
+                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, reportUrl);
+                // Session reports carry the account token; never replay it across redirects.
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(7000);
+                connection.setReadTimeout(7000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("X-Emby-Token", authToken);
+                connection.setRequestProperty("X-Emby-Authorization", "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"StreamHub-Jellyfin-Android\", Version=\"1.0\", Token=\"" + authToken + "\"");
+                connection.setRequestProperty("Authorization", "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"StreamHub-Jellyfin-Android\", Version=\"1.0\", Token=\"" + authToken + "\"");
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                int response = connection.getResponseCode();
+                if (response >= 200 && response < 300 && event.equals("Playing")) {
+                    jellyfinStarted = true;
+                    jellyfinStartPending = false;
+                }
+                if (response < 200 || response >= 300) {
+                    String detail = "";
+                    java.io.InputStream errorStream = connection.getErrorStream();
+                    if (errorStream != null) {
+                        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                        byte[] chunk = new byte[512]; int count, total = 0;
+                        while ((count = errorStream.read(chunk)) != -1 && total < 1024) { int keep = Math.min(count, 1024 - total); buffer.write(chunk, 0, keep); total += keep; }
+                        detail = new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8); errorStream.close();
+                    }
+                    Log.w(TAG, "Jellyfin " + event + " HTTP " + response);
+                    if (event.equals("Playing")) jellyfinStartPending = false;
+                }
+            } catch (Exception error) {
+                if (event.equals("Playing")) jellyfinStartPending = false;
+                Log.w(TAG, "Jellyfin " + event + " report failed (" + error.getClass().getSimpleName() + ")");
+            } finally {
+                if (connection != null) connection.disconnect();
+                if (event.equals("Stopped")) jellyfinReportQueue.shutdown();
+            }
+        });
     }
 
     // ---- Simkl, PunchPlay, Trakt, AniList, MyAnimeList ----
@@ -3093,8 +3894,33 @@ public class PlayerActivity extends Activity {
         });
     }
 
-    /** t = {label, "cast" or "app", name, host:port}: Google Cast through the phone, or AnantPlay on the TV. */
+    /** t = {label, "cast" or "app", name, host:port}: Google Cast through the phone, or StreamHub on the TV. */
     void castTo(String[] t) {
+        if ("app".equals(t[1]) && Cast.pairedToken(t[3]).isEmpty()) {
+            android.widget.EditText code = new android.widget.EditText(this);
+            code.setSingleLine(true);
+            code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            code.setHint("8-digit code shown in the TV notification");
+            new AlertDialog.Builder(this).setTitle("Pair with " + t[2]).setMessage("Enter the pairing code displayed in the StreamHub notification on the TV.")
+                .setView(code).setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Pair", (d, w) -> {
+                    String entered = code.getText().toString().trim();
+                    if (!entered.matches("[0-9]{8}")) { say("Invalid pairing code."); return; }
+                    App.io.execute(() -> {
+                        try {
+                            Cast.pair(t[3], entered);
+                            App.main.post(() -> { if (!isFinishing()) castTo(t); });
+                        } catch (Exception e) {
+                            App.main.post(() -> Toast.makeText(this, "TV pairing failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                        }
+                    });
+                }).show();
+            return;
+        }
+        castToConnected(t);
+    }
+
+    void castToConnected(String[] t) {
         String name = t[2];
         say(App.t(R.string.cast_sending, name));
         final org.json.JSONObject m;
@@ -3214,6 +4040,7 @@ public class PlayerActivity extends Activity {
         try { unregisterReceiver(pipToggle); } catch (IllegalArgumentException ignored) { }
         if (current == this) current = null;
         scrobble("stop");
+        if (getIntent().hasExtra("jellyfinItemId")) reportJellyfin("Stopped");
         if (getIntent().hasExtra("mime")) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
         App.main.removeCallbacks(debugTick);

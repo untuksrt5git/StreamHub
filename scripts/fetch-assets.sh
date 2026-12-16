@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 HAGEZI=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard
 if [ "$1" = -f ] || [ ! -s assets/blocklist.txt ]; then
   mkdir -p assets
-  { curl -fsSL --retry 3 "$HAGEZI/pro.mini-onlydomains.txt"; curl -fsSL --retry 3 "$HAGEZI/popupads-onlydomains.txt"; } \
+  { curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 "$HAGEZI/pro.mini-onlydomains.txt"; curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 "$HAGEZI/popupads-onlydomains.txt"; } \
     | grep -v '^#' | grep -v '^$' | sort -u > assets/blocklist.txt.tmp
   mv assets/blocklist.txt.tmp assets/blocklist.txt && echo "fetched assets/blocklist.txt"
 fi
