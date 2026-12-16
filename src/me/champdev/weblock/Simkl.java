@@ -140,7 +140,11 @@ final class Simkl {
     /** Every call names the app (client_id, app-name, app-version and a User-Agent), as Simkl asks. Returns the reply, also on errors. */
     private static String call(String method, String path, String body, boolean json, int[] status, String token) throws IOException {
         String version = Update.installed();
-        HttpURLConnection c = Warp.open(API + path + "?client_id=" + CLIENT_ID + "&app-name=anantplay&app-version=" + version);
+        String endpoint = API + path + "?client_id=" + CLIENT_ID + "&app-name=anantplay&app-version=" + version;
+        NuvioNetworkGuard.validate(new java.net.URL(endpoint));
+        HttpURLConnection c = Warp.open(endpoint);
+        // Never replay Simkl bearer tokens or mutation bodies to a redirect host.
+        c.setInstanceFollowRedirects(false);
         c.setRequestMethod(method);
         c.setRequestProperty("User-Agent", "AnantPlay/" + version);
         if (token != null) c.setRequestProperty("Authorization", "Bearer " + token);
