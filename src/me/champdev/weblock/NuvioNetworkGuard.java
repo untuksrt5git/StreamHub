@@ -45,8 +45,8 @@ final class NuvioNetworkGuard {
             // Only global-unicast IPv6 (2000::/3) is eligible. This also blocks
             // IPv4-mapped, NAT64-local, ULA, link-local and other special-use ranges.
             if ((first & 0xe0) != 0x20) return true;
-            if (first == 0x20 && second == 0x01 && (b[2] & 255) == 0x00 && (b[3] & 255) == 0x00)
-                return true; // Teredo (2001::/32)
+            if (first == 0x20 && second == 0x01 && (b[2] & 255) <= 0x01)
+                return true; // IETF special-purpose assignments (2001::/23), including Teredo and benchmarking
             if (first == 0x20 && second == 0x01 && (b[2] & 255) == 0x0d && (b[3] & 255) == 0xb8)
                 return true; // documentation prefix (2001:db8::/32)
             if (first == 0x20 && second == 0x02) return true; // 6to4 (2002::/16), may tunnel to private IPv4
