@@ -1467,7 +1467,7 @@ final class Downloads {
     static boolean allowDownloadHeader(String key, String value, boolean sameOrigin) {
         if (key == null || value == null || key.length() > 128 || value.length() > 8192
                 || !key.matches("[!#$%&'*+.^_|~0-9A-Za-z-]+")
-                || value.indexOf('\\r') >= 0 || value.indexOf('\\n') >= 0) return false;
+                || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) return false;
         String lower = key.toLowerCase(Locale.ROOT);
         if (lower.equals("host") || lower.equals("content-length") || lower.equals("connection")
                 || lower.equals("keep-alive") || lower.equals("proxy-connection")
