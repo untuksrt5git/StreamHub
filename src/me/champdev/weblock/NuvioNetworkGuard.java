@@ -44,6 +44,9 @@ final class NuvioNetworkGuard {
             if (a == 192 && second == 0 && third == 0) return true; // IETF protocol assignments (192.0.0/24)
             if (a == 192 && second == 0 && third == 2) return true; // TEST-NET-1 documentation
             if (a == 192 && second == 88 && third == 99) return true; // deprecated 6to4 relay anycast
+            if (a == 192 && ((second == 31 && third == 196)
+                    || (second == 52 && third == 193) || (second == 175 && third == 48)))
+                return true; // AS112 special-purpose anycast ranges
             if (a == 198 && (second == 18 || second == 19 || (second == 51 && third == 100))) return true;
             if (a == 203 && second == 0 && third == 113) return true; // documentation
             return false;
