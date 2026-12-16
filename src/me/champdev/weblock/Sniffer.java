@@ -145,7 +145,9 @@ final class Sniffer {
     static boolean wholeMovie(String url, Map<String, String> headers) {
         java.net.HttpURLConnection c = null;
         try {
+            NuvioNetworkGuard.validate(new java.net.URL(url));
             c = Warp.connect(url, Warp.proxyFor(Uri.parse(url).getHost()), 8000, 8000);
+            c.setInstanceFollowRedirects(false);
             if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
             c.setRequestProperty("Range", "bytes=0-0");
             c.getResponseCode();
