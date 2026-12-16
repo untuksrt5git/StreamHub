@@ -96,6 +96,8 @@ final class PublicMediaDataSource implements DataSource {
                     URL next = new URL(target, location);
                     if ("https".equalsIgnoreCase(target.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
                         throw new SecurityException("Media redirect from HTTPS to HTTP is blocked");
+                    if (method == DataSpec.HTTP_METHOD_POST && !sameOrigin(target, next))
+                        throw new SecurityException("Cross-origin media POST redirect is blocked");
                     if ((status == 303 || ((status == 301 || status == 302) && method == DataSpec.HTTP_METHOD_POST))) {
                         method = DataSpec.HTTP_METHOD_GET;
                         body = null;
