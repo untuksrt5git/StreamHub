@@ -150,7 +150,7 @@ final class PublicMediaDataSource implements DataSource {
             String key = entry.getKey();
             String value = entry.getValue();
             if (key == null || value == null || key.length() > 128 || value.length() > 8192
-                    || !key.matches("[!#$%&'*+.^_\\x60|~0-9A-Za-z-]+")
+                    || !key.matches("[!#$%&'*+.^_|~0-9A-Za-z-]+")
                     || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) continue;
             String lower = key.toLowerCase(java.util.Locale.ROOT);
             // Never allow a website/provider to control HTTP framing, proxy
