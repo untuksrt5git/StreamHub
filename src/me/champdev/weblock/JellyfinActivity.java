@@ -371,13 +371,35 @@ public final class JellyfinActivity extends Activity {
                     "Limit=8&IncludeItemTypes=" + libraryType + "&MediaTypes=Video&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData");
                 JSONObject recent = request("GET", "/Users/" + userId + "/Items", null,
                     "Recursive=true&IncludeItemTypes=" + libraryType + "&SortBy=DateCreated&SortOrder=Descending&Limit=8&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData");
+                // More to Watch is intentionally sourced only from this Jellyfin
+                // library. Prefer highly-rated unplayed titles and avoid repeating
+                // items already visible in Continue Watching / Newly Added.
+                JSONObject more = request("GET", "/Users/" + userId + "/Items", null,
+                    "Recursive=true&IncludeItemTypes=" + libraryType + "&Filters=IsUnplayed&SortBy=CommunityRating&SortOrder=Descending&Limit=24&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData%2CCommunityRating");
                 JSONArray resumeItems = resume.optJSONArray("Items");
                 JSONArray recentItems = recent.optJSONArray("Items");
+                JSONArray moreSource = more.optJSONArray("Items");
+                JSONArray moreItems = new JSONArray();
+                Map<String, Boolean> seen = new HashMap<>();
+                if (resumeItems != null) for (int i = 0; i < resumeItems.length(); i++) {
+                    JSONObject item = resumeItems.optJSONObject(i); if (item != null) seen.put(item.optString("Id"), true);
+                }
+                if (recentItems != null) for (int i = 0; i < recentItems.length(); i++) {
+                    JSONObject item = recentItems.optJSONObject(i); if (item != null) seen.put(item.optString("Id"), true);
+                }
+                if (moreSource != null) for (int i = 0; i < moreSource.length() && moreItems.length() < 8; i++) {
+                    JSONObject item = moreSource.optJSONObject(i);
+                    if (item == null) continue;
+                    String id = item.optString("Id");
+                    if (id.isEmpty() || seen.containsKey(id)) continue;
+                    seen.put(id, true); moreItems.put(item);
+                }
                 runOnUiThread(() -> {
                     if (generation != requestGeneration || !searchTerm.isEmpty()) return;
                     LinearLayout highlights = new LinearLayout(this); highlights.setOrientation(LinearLayout.VERTICAL);
                     if (resumeItems != null && resumeItems.length() > 0) addHighlightRow(highlights, "CONTINUE WATCHING", resumeItems, true);
                     if (recentItems != null && recentItems.length() > 0) addHighlightRow(highlights, "NEWLY ADDED", recentItems, false);
+                    if (moreItems.length() > 0) addHighlightRow(highlights, "MORE TO WATCH · JELLYFIN", moreItems, false);
                     if (highlights.getChildCount() > 0) list.addView(highlights, 0);
                 });
             } catch (Exception ignored) { }
