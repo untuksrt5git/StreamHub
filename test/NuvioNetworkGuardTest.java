@@ -39,6 +39,9 @@ public final class NuvioNetworkGuardTest {
         blocked("IPv6 unique local", "http://[fc00::1]/");
         blocked("IPv6 documentation", "http://[2001:db8::1]/");
         blocked("IPv6 Teredo", "http://[2001::1]/");
+        blocked("IPv6 IETF special-purpose range", "http://[2001:1::1]/");
+        blocked("IPv6 benchmarking range", "http://[2001:2::1]/");
+        blocked("IPv6 ORCHID range", "http://[2001:10::1]/");
         blocked("IPv6 6to4", "http://[2002::1]/");
         blocked("IPv6 non-global mapped range", "http://[::ffff:127.0.0.1]/");
         blocked("localhost name", "http://printer.localhost/");
