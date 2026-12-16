@@ -19,6 +19,8 @@ final class NuvioNetworkGuard {
         String name = host.toLowerCase(java.util.Locale.ROOT);
         // DNS treats a terminal dot as the absolute form of the same name.
         while (name.endsWith(".")) name = name.substring(0, name.length() - 1);
+        if (isAmbiguousNumericHost(name))
+            throw new SecurityException("Non-canonical numeric IP destinations are blocked");
         if (name.isEmpty() || "localhost".equals(name) || "local".equals(name) || name.endsWith(".localhost")
                 || name.endsWith(".local") || name.endsWith(".localdomain") || name.endsWith(".internal")
                 || name.endsWith(".lan") || name.endsWith(".home") || name.endsWith(".home.arpa")
@@ -37,6 +39,25 @@ final class NuvioNetworkGuard {
             if (isNonPublic(address)) throw new SecurityException("Local or reserved network destinations are blocked");
         }
         return url;
+    }
+
+
+    // Browsers and URL parsers accept legacy IPv4 forms (octal, integer,
+    // shortened dotted forms) that Java's InetAddress may interpret differently.
+    // Only canonical four-octet decimal IPv4 literals are allowed through here.
+    private static boolean isAmbiguousNumericHost(String host) {
+        if (!host.matches("[0-9.]+")) return false;
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) return true;
+        for (String part : parts) {
+            if (part.isEmpty() || (part.length() > 1 && part.charAt(0) == '0')) return true;
+            try {
+                if (Integer.parseInt(part) > 255) return true;
+            } catch (NumberFormatException invalid) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isNonPublic(InetAddress address) {
