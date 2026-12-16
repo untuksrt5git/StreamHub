@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           V="${GITHUB_REF_NAME#v}"
-          if [[ ! "$V" =~ ^([0-9]{1,2})\\.([0-9]{1,2})\\.([0-9]{1,2})$ ]]; then
+          if [[ ! "$V" =~ ^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{1,2})$ ]]; then
             echo "::error::Release tag must be vMAJOR.MINOR.PATCH (each component 0-99)"
             exit 1
           fi
@@ -63,8 +63,8 @@ jobs:
           MI="${BASH_REMATCH[2]}"
           PA="${BASH_REMATCH[3]}"
           CODE=$((10#$MA * 10000 + 10#$MI * 100 + 10#$PA))
-          printf 'VERSION_NAME=%s\\n' "$V" >> "$GITHUB_ENV"
-          printf 'VERSION_CODE=%s\\n' "$CODE" >> "$GITHUB_ENV"
+          printf 'VERSION_NAME=%s\n' "$V" >> "$GITHUB_ENV"
+          printf 'VERSION_CODE=%s\n' "$CODE" >> "$GITHUB_ENV"
 
       # The version's section of CHANGELOG.md becomes the release notes
       - name: Release notes
