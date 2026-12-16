@@ -532,7 +532,7 @@ public class WebActivity extends Activity {
                 if (requestScheme.equals("http") || requestScheme.equals("https")) {
                     try { NuvioNetworkGuard.validate(new java.net.URL(requestUrl)); }
                     catch (Exception blockedPrivateDestination) {
-                        android.util.Log.w(TAG, "Blocked private/LAN WebView request: " + r.getUrl().getHost());
+                        android.util.Log.w("WebActivity", "Blocked private/LAN WebView request: " + r.getUrl().getHost());
                         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                     }
                 }
