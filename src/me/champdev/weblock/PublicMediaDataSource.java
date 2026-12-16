@@ -148,7 +148,20 @@ final class PublicMediaDataSource implements DataSource {
             if (lower.equals("host") || lower.equals("content-length") || lower.equals("connection")
                     || lower.equals("proxy-authorization") || lower.equals("cookie")) continue;
             boolean safe = lower.equals("user-agent") || lower.equals("accept") || lower.equals("accept-language");
-            if (sameOrigin || safe) connection.setRequestProperty(key, entry.getValue());
+            if (sameOrigin || safe) {
+                connection.setRequestProperty(key, entry.getValue());
+            } else if (lower.equals("referer") || lower.equals("origin")) {
+                // Keep compatibility with CDNs that check Referer/Origin, but strip
+                // paths and query strings so signed page URLs cannot leak cross-origin.
+                try {
+                    URL ref = new URL(entry.getValue());
+                    if (ref.getUserInfo() == null && ("http".equalsIgnoreCase(ref.getProtocol())
+                            || "https".equalsIgnoreCase(ref.getProtocol()))) {
+                        String origin = ref.getProtocol() + "://" + ref.getAuthority();
+                        connection.setRequestProperty(key, lower.equals("referer") ? origin + "/" : origin);
+                    }
+                } catch (Exception ignored) { }
+            }
         }
     }
 
