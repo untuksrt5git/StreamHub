@@ -53,8 +53,22 @@ public final class JellyfinActivity extends Activity {
         server = p.getString("server", "");
         token = p.getString("token", "");
         userId = p.getString("userId", "");
+        try {
+            if (!server.isEmpty()) {
+                String normalized = normalizeServerAddress(server);
+                if (!normalized.equals(server)) {
+                    server = normalized;
+                    p.edit().putString("server", server).apply();
+                }
+            }
+        } catch (Exception invalidSavedServer) {
+            server = "";
+            token = "";
+            userId = "";
+            p.edit().remove("token").remove("userId").apply();
+        }
         build();
-        if (!token.isEmpty() && !userId.isEmpty()) loadLibrary();
+        if (!server.isEmpty() && !token.isEmpty() && !userId.isEmpty()) loadLibrary();
         else connectionDialog();
     }
 
@@ -250,6 +264,24 @@ public final class JellyfinActivity extends Activity {
         getWindow().setNavigationBarColor(bg());
     }
 
+    /** Accepts a bare host/IP or a full HTTP(S) Jellyfin URL, including reverse-proxy paths. */
+    String normalizeServerAddress(String input) throws Exception {
+        String value = input == null ? "" : input.trim();
+        if (value.isEmpty()) throw new Exception("Server address is empty");
+        if (!value.matches("(?i)^https?://.*")) value = "http://" + value;
+        URL parsed = new URL(value);
+        String protocol = parsed.getProtocol();
+        if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol))
+            throw new Exception("Only HTTP or HTTPS server addresses are supported");
+        if (parsed.getHost() == null || parsed.getHost().trim().isEmpty())
+            throw new Exception("Server address must include a valid host or IP address");
+        if (parsed.getUserInfo() != null || parsed.getQuery() != null || parsed.getRef() != null)
+            throw new Exception("Do not include username, password, query, or fragment in the server address");
+        String path = parsed.getPath() == null ? "" : parsed.getPath();
+        while (path.endsWith("/") && !path.isEmpty()) path = path.substring(0, path.length() - 1);
+        return protocol.toLowerCase(java.util.Locale.ROOT) + "://" + parsed.getAuthority() + path;
+    }
+
     EditText field(String hint, String value, boolean password) {
         EditText e = new EditText(this); e.setSingleLine(true); e.setHint(hint); e.setText(value);
         e.setTextColor(themeColor("text")); e.setHintTextColor(muted());
@@ -271,10 +303,14 @@ public final class JellyfinActivity extends Activity {
                 server = token = userId = ""; list.removeAllViews(); status.setText("Disconnected.");
             })
             .setPositiveButton("Connect", (d,w) -> {
-                server = address.getText().toString().trim().replaceAll("/+$", "");
-                if (!server.matches("(?i)^https?://.*")) server = "http://" + server;
+                try {
+                    server = normalizeServerAddress(address.getText().toString());
+                } catch (Exception invalidAddress) {
+                    toast(invalidAddress.getMessage());
+                    return;
+                }
                 String u = username.getText().toString().trim(), pw = password.getText().toString();
-                if (server.isEmpty() || u.isEmpty() || pw.isEmpty()) { toast("Enter server, username and password."); return; }
+                if (u.isEmpty() || pw.isEmpty()) { toast("Enter username and password."); return; }
                 // Persist the server and username immediately, even if login fails,
                 // so the address is prefilled next time this screen is opened.
                 android.content.SharedPreferences prefs = getSharedPreferences("jellyfin", MODE_PRIVATE);
@@ -303,26 +339,50 @@ public final class JellyfinActivity extends Activity {
     }
 
     JSONObject request(String method, String path, JSONObject body, String extraQuery) throws Exception {
-        String url = server + path + (extraQuery == null || extraQuery.isEmpty() ? "" : "?" + extraQuery);
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setRequestMethod(method); c.setConnectTimeout(9000); c.setReadTimeout(15000);
-        c.setRequestProperty("Accept", "application/json");
-        String authHeader = "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"" + deviceId + "\", Version=\"1.0\"";
-        if (token != null && !token.isEmpty()) authHeader += ", Token=\"" + token + "\"";
-        // Jellyfin requires client identity in Authorization even before a token is issued.
-        c.setRequestProperty("Authorization", authHeader);
-        if (body != null) {
-            c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json");
-            try (OutputStream os = c.getOutputStream()) { os.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+        final String base = server;
+        if (base == null || base.isEmpty()) throw new Exception("Jellyfin server address is not configured");
+        String requestUrl = base + path + (extraQuery == null || extraQuery.isEmpty() ? "" : "?" + extraQuery);
+        HttpURLConnection c = (HttpURLConnection) new URL(requestUrl).openConnection();
+        try {
+            c.setRequestMethod(method);
+            c.setConnectTimeout(9000);
+            c.setReadTimeout(15000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("Accept", "application/json");
+            String authHeader = "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"" + deviceId + "\", Version=\"1.0\"";
+            if (token != null && !token.isEmpty()) authHeader += ", Token=\"" + token + "\"";
+            // Jellyfin requires client identity in Authorization even before a token is issued.
+            c.setRequestProperty("Authorization", authHeader);
+            if (body != null) {
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                try (OutputStream os = c.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            int code = c.getResponseCode();
+            InputStream in = code >= 200 && code < 400 ? c.getInputStream() : c.getErrorStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (in != null) {
+                try (InputStream stream = in) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = stream.read(buf)) > 0) {
+                        if (out.size() + n > 2_000_000) throw new Exception("Response too large");
+                        out.write(buf, 0, n);
+                    }
+                }
+            }
+            String response = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            if (code < 200 || code >= 300) {
+                String detail = response.isEmpty() ? "" : ": " + response.substring(0, Math.min(180, response.length()));
+                if (code == 401 || code == 403) throw new Exception("HTTP " + code + " — session rejected; sign in again");
+                throw new Exception("HTTP " + code + detail);
+            }
+            return response.isEmpty() ? new JSONObject() : new JSONObject(response);
+        } finally {
+            c.disconnect();
         }
-        int code = c.getResponseCode();
-        InputStream in = code >= 200 && code < 400 ? c.getInputStream() : c.getErrorStream();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        if (in != null) { byte[] buf = new byte[8192]; int n; while ((n = in.read(buf)) > 0) { if (out.size() > 2_000_000) throw new Exception("Response too large"); out.write(buf,0,n); } in.close(); }
-        String response = new String(out.toByteArray(), StandardCharsets.UTF_8);
-        c.disconnect();
-        if (code < 200 || code >= 300) throw new Exception("HTTP " + code + (response.isEmpty() ? "" : ": " + response.substring(0, Math.min(180, response.length()))));
-        return response.isEmpty() ? new JSONObject() : new JSONObject(response);
     }
 
     void loadLibrary() {
