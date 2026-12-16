@@ -160,7 +160,7 @@ final class CustomSites {
         String html = "", finalUrl = address;
         HttpURLConnection c = null;
         try {
-            c = WebsiteIndexer.openSafe(address, 8000, 8000, true);
+            c = WebsiteIndexer.openSafe(address, 8000, 8000);
             c.connect(); finalUrl = c.getURL().toString();
             String type = c.getContentType();
             if (c.getResponseCode() >= 200 && c.getResponseCode() < 300 &&
