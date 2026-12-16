@@ -559,16 +559,13 @@ public final class JellyfinActivity extends Activity {
                     new JSONObject().put("UserId", userId).put("StartTimeTicks", resumeTicks), "");
                 JSONArray sources = r.optJSONArray("MediaSources");
                 if (sources == null || sources.length() == 0) throw new Exception("Jellyfin returned no media source");
-                JSONObject source = sources.optJSONObject(0);
-                String url = source == null ? "" : source.optString("DirectPlayUrl");
-                String sourceId = source == null ? "" : source.optString("Id");
+                JSONObject source = JellyfinPlayback.selectSource(sources);
+                String url = JellyfinPlayback.streamUrl(server, itemId, token, source);
+                String sourceId = source.optString("Id", "");
                 String playSessionId = r.optString("PlaySessionId");
-                JSONArray mediaStreams = source == null ? new JSONArray() : source.optJSONArray("MediaStreams");
+                JSONArray mediaStreams = source.optJSONArray("MediaStreams");
                 if (mediaStreams == null) mediaStreams = new JSONArray();
-                if (url.isEmpty() && source != null) {
-                    url = server + "/Videos/" + itemId + "/stream?static=true&MediaSourceId=" + android.net.Uri.encode(sourceId);
-                } else if (!url.startsWith("http")) url = server + (url.startsWith("/") ? "" : "/") + url;
-                if (url.isEmpty()) throw new Exception("No playable URL");
+                String playMethod = JellyfinPlayback.playMethod(source);
                 Map<String,String> headers = new HashMap<>();
                 headers.put("Authorization", "MediaBrowser Token=" + token);
                 headers.put("X-Emby-Token", token);
@@ -582,6 +579,7 @@ public final class JellyfinActivity extends Activity {
                     intent.putExtra("jellyfinUserId", userId);
                     intent.putExtra("jellyfinItemId", itemId);
                     intent.putExtra("jellyfinMediaSourceId", sourceId);
+                    intent.putExtra("jellyfinPlayMethod", playMethod);
                     intent.putExtra("jellyfinPlaySessionId", playSessionId);
                     intent.putExtra("jellyfinMediaStreams", mediaStreamsJson);
                     intent.putExtra("jellyfinResumeMs", startMs);
