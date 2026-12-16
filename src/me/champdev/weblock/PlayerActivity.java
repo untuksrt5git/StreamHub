@@ -259,6 +259,8 @@ public class PlayerActivity extends Activity {
                     + "&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData";
                 URL endpoint = new URL(host + "/Users/" + Uri.encode(user) + "/Items?" + query);
                 connection = (HttpURLConnection) endpoint.openConnection();
+                // Jellyfin credentials must never be replayed to a redirect target.
+                connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(9000);
                 connection.setReadTimeout(15000);
                 connection.setRequestProperty("Accept", "application/json");
@@ -316,6 +318,8 @@ public class PlayerActivity extends Activity {
             try {
                 URL endpoint = new URL(host + "/Items/" + Uri.encode(itemId) + "/PlaybackInfo?UserId=" + Uri.encode(user));
                 connection = (HttpURLConnection) endpoint.openConnection();
+                // PlaybackInfo is authenticated; reject redirects rather than forwarding its token.
+                connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
                 connection.setConnectTimeout(9000);
                 connection.setReadTimeout(15000);
