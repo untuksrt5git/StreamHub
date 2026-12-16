@@ -3440,9 +3440,13 @@ public class PlayerActivity extends Activity {
                         connection.setRequestProperty(key, initialHeaders.optString(key));
                 }
             }
-            // Cookies are fetched for the current destination only; never carry the previous host's Cookie header.
-            String cookie = CookieManager.getInstance().getCookie(current.toString());
-            if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+            // Add-on subtitle redirects can cross to unrelated hosts. Keep the WebView
+            // session cookie on the original origin only; never attach a different
+            // host's pre-existing CookieManager session just because it is cached.
+            if (sameOrigin) {
+                String cookie = CookieManager.getInstance().getCookie(current.toString());
+                if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+            }
             int status = connection.getResponseCode();
             if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                 String location = connection.getHeaderField("Location");
