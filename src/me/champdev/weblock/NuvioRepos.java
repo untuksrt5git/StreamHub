@@ -393,11 +393,12 @@ final class NuvioRepos {
         HttpURLConnection c=null;
         try{
             c=openSafeGet(new URL(address),java.net.Proxy.NO_PROXY,"StreamHub/1.0 NuvioRepository","application/json");
-            c.setConnectTimeout(10000);c.setReadTimeout(15000);
-            c.setRequestProperty("Accept","application/json");
-            c.setRequestProperty("User-Agent","StreamHub/1.0 NuvioRepository");
+            // openSafeGet has already connected to verify the final redirect response;
+            // changing request headers/timeouts after that point throws on HttpURLConnection.
             int code=c.getResponseCode();
             if(code<200||code>=300)throw new Exception("HTTP "+code);
+            long declared=c.getContentLengthLong();
+            if(declared>MAX_BYTES)throw new Exception("Manifest melebihi 1 MB.");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] b=new byte[8192];int n,total=0;
                 while((n=in.read(b))!=-1){total+=n;if(total>MAX_BYTES)throw new Exception("Manifest melebihi 1 MB.");out.write(b,0,n);}
@@ -445,9 +446,11 @@ final class NuvioRepos {
                 int code=c.getResponseCode();
                 if(code<200||code>=300)throw new Exception("HTTP "+code+" saat mengunduh scraper via WARP ("+u.getHost()+").");
             }
+            long declared=c.getContentLengthLong();
+            if(declared>maxBytes)throw new Exception("File scraper melebihi batas ukuran.");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] b=new byte[8192];int n,total=0;
-                while((n=in.read(b))!=-1){total+=n;if(total>maxBytes)throw new Exception("File scraper melebihi batas 5 MB.");out.write(b,0,n);}
+                while((n=in.read(b))!=-1){total+=n;if(total>maxBytes)throw new Exception("File scraper melebihi batas ukuran.");out.write(b,0,n);}
                 return new String(out.toByteArray(),StandardCharsets.UTF_8);
             }
         }finally{if(c!=null)c.disconnect();}
