@@ -391,6 +391,67 @@ public final class JellyfinActivity extends Activity {
         }
     }
 
+    /**
+     * Fetch a poster without allowing Jellyfin credentials to follow an arbitrary
+     * redirect. Same-origin redirects may retain the token; cross-origin redirects
+     * are followed without credentials, and HTTPS is never downgraded.
+     */
+    android.graphics.Bitmap loadPrimaryImage(String itemId, int maxWidth) throws Exception {
+        URL origin = new URL(server);
+        URL current = new URL(server + "/Items/" + android.net.Uri.encode(itemId)
+            + "/Images/Primary?maxWidth=" + maxWidth);
+        for (int hop = 0; hop <= 4; hop++) {
+            String protocol = current.getProtocol();
+            if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol))
+                throw new SecurityException("Unsupported Jellyfin image URL scheme");
+            if (current.getUserInfo() != null) throw new SecurityException("Jellyfin image URL credentials are not allowed");
+            boolean sameOrigin = sameOrigin(origin, current);
+            if ("https".equalsIgnoreCase(origin.getProtocol()) && !"https".equalsIgnoreCase(protocol))
+                throw new SecurityException("Jellyfin image redirect downgraded HTTPS");
+            HttpURLConnection conn = (HttpURLConnection) current.openConnection();
+            try {
+                conn.setConnectTimeout(9000);
+                conn.setReadTimeout(15000);
+                conn.setInstanceFollowRedirects(false);
+                if (sameOrigin) {
+                    conn.setRequestProperty("X-Emby-Token", token);
+                    conn.setRequestProperty("Authorization", "MediaBrowser Token=" + token);
+                }
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.trim().isEmpty() || hop == 4)
+                        throw new java.io.IOException("Invalid or excessive Jellyfin image redirect");
+                    current = new URL(current, location);
+                    continue;
+                }
+                if (code < 200 || code >= 300) throw new java.io.IOException("Jellyfin image HTTP " + code);
+                long length = conn.getContentLengthLong();
+                if (length > 8L * 1024 * 1024) throw new java.io.IOException("Jellyfin image is too large");
+                try (InputStream in = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = in.read(buffer)) != -1) {
+                        if (out.size() + count > 8 * 1024 * 1024) throw new java.io.IOException("Jellyfin image is too large");
+                        out.write(buffer, 0, count);
+                    }
+                    byte[] bytes = out.toByteArray();
+                    return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                }
+            } finally {
+                conn.disconnect();
+            }
+        }
+        throw new java.io.IOException("Too many Jellyfin image redirects");
+    }
+
+    private static boolean sameOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : ("https".equalsIgnoreCase(a.getProtocol()) ? 443 : 80);
+        int bp = b.getPort() >= 0 ? b.getPort() : ("https".equalsIgnoreCase(b.getProtocol()) ? 443 : 80);
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
     void loadLibrary() {
         if (token.isEmpty() || userId.isEmpty()) { connectionDialog(); return; }
         requestGeneration++; startIndex = 0; totalItems = 0; pageLoading = false; list.removeAllViews(); posterRow = null; loadMoreButton = null;
@@ -473,9 +534,7 @@ public final class JellyfinActivity extends Activity {
             card.setOnClickListener(v -> openItemDetail(id, name)); strip.addView(card);
             App.io.execute(() -> {
                 try {
-                    HttpURLConnection conn = (HttpURLConnection)new URL(server + "/Items/" + id + "/Images/Primary?maxWidth=240").openConnection();
-                    conn.setConnectTimeout(9000); conn.setReadTimeout(15000); conn.setRequestProperty("X-Emby-Token", token);
-                    android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(conn.getInputStream()); conn.disconnect();
+                    android.graphics.Bitmap bitmap = loadPrimaryImage(id, 240);
                     if (bitmap != null) runOnUiThread(() -> poster.setImageBitmap(bitmap));
                 } catch (Exception ignored) { }
             });
@@ -509,7 +568,7 @@ public final class JellyfinActivity extends Activity {
         int posterWidth = Math.max(dp(72), availableWidth / posterColumns - dp(14)); LinearLayout.LayoutParams imageLp = new LinearLayout.LayoutParams(-1, posterWidth * 3 / 2); card.addView(poster, imageLp);
         TextView label = text(title + (year.isEmpty() ? "" : "\n" + year), App.tv ? 13 : 11); label.setGravity(Gravity.CENTER); label.setMaxLines(2); label.setPadding(dp(2), dp(5), dp(2), dp(2)); card.addView(label, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(0, -2, 1); cardLp.setMargins(dp(3), 0, dp(3), 0); posterRow.addView(card, cardLp);
-        App.io.execute(() -> { try { String imgUrl = server + "/Items/" + itemId + "/Images/Primary?maxWidth=360"; HttpURLConnection conn = (HttpURLConnection) new URL(imgUrl).openConnection(); conn.setConnectTimeout(9000); conn.setReadTimeout(15000); conn.setRequestProperty("X-Emby-Token", token); conn.setRequestProperty("Authorization", "MediaBrowser Token=" + token); InputStream in = conn.getInputStream(); android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(in); in.close(); conn.disconnect(); if (bitmap != null) runOnUiThread(() -> poster.setImageBitmap(bitmap)); } catch (Exception ignored) { } });
+        App.io.execute(() -> { try { android.graphics.Bitmap bitmap = loadPrimaryImage(itemId, 360); if (bitmap != null) runOnUiThread(() -> poster.setImageBitmap(bitmap)); } catch (Exception ignored) { } });
     }
 
     void loadSeasons(String seriesId, String seriesName) {
