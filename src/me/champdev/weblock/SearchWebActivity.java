@@ -332,10 +332,11 @@ public class SearchWebActivity extends Activity {
                 String json;
                 try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
                     if(in==null)throw new java.io.IOException("File tidak dapat dibuka");
-                    byte[] b=new byte[4096];int n,total=0;while((n=in.read(b))>0&&total<2*1024*1024){out.write(b,0,n);total+=n;}json=out.toString("UTF-8");
+                    byte[] b=new byte[4096];int n,total=0;while((n=in.read(b))>0){total+=n;if(total>2*1024*1024)throw new java.io.IOException("File impor melebihi batas 2 MB");out.write(b,0,n);}json=out.toString("UTF-8");
                 }
                 JSONObject root=new JSONObject(json);JSONArray a=root.optJSONArray("sites");
                 if(a==null)throw new IllegalArgumentException("Format JSON tidak memiliki daftar sites.");
+                if(a.length()>500)throw new IllegalArgumentException("Daftar website melebihi batas 500 alamat.");
                 int added=0;
                 for(int x=0;x<a.length();x++){
                     JSONObject o=a.optJSONObject(x);if(o==null)continue;
