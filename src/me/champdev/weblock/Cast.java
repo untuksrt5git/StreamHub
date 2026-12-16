@@ -258,7 +258,7 @@ final class Cast {
                     if (address == null) continue;
                     byte[] a = address.getAddress(), b = peer.getAddress();
                     int prefix = local.getNetworkPrefixLength();
-                    if (a.length != b.length || prefix < 0 || prefix > a.length * 8) continue;
+                    if (a.length != b.length || prefix <= 0 || prefix > a.length * 8) continue;
                     int whole = prefix / 8, remainder = prefix % 8;
                     boolean match = true;
                     for (int i = 0; i < whole; i++) if (a[i] != b[i]) { match = false; break; }
