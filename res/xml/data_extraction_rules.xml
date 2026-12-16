@@ -2,8 +2,14 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="jellyfin.xml"/>
+        <exclude domain="sharedpref" path="secure_secrets.xml"/>
+        <exclude domain="sharedpref" path="cast_security.xml"/>
+        <exclude domain="sharedpref" path="cast_security_phone.xml"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="jellyfin.xml"/>
+        <exclude domain="sharedpref" path="secure_secrets.xml"/>
+        <exclude domain="sharedpref" path="cast_security.xml"/>
+        <exclude domain="sharedpref" path="cast_security_phone.xml"/>
     </device-transfer>
 </data-extraction-rules>
