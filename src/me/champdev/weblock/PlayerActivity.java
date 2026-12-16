@@ -182,6 +182,16 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
+        if (getIntent().hasExtra("jellyfinItemId")) {
+            try {
+                String jellyfinServer = getIntent().getStringExtra("jellyfinServer");
+                JellyfinNetworkPolicy.validateMedia(this, jellyfinServer, url);
+            } catch (Exception blocked) {
+                android.widget.Toast.makeText(this, "Jellyfin requires the same local Wi-Fi network: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                finish();
+                return;
+            }
+        }
         base = Sniffer.path(url);
         Subs.delayMs = 0;   // timing belongs to one video
         // The manifest says fullUser: a phone opens the player the way it is held (no landscape flash), a TV is landscape anyway.
@@ -258,6 +268,7 @@ public class PlayerActivity extends Activity {
                     + "&SortBy=Random&Limit=60"
                     + "&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData";
                 URL endpoint = new URL(host + "/Users/" + Uri.encode(user) + "/Items?" + query);
+                JellyfinNetworkPolicy.validate(this, endpoint);
                 connection = (HttpURLConnection) endpoint.openConnection();
                 // Jellyfin credentials must never be replayed to a redirect target.
                 connection.setInstanceFollowRedirects(false);
@@ -317,6 +328,7 @@ public class PlayerActivity extends Activity {
             HttpURLConnection connection = null;
             try {
                 URL endpoint = new URL(host + "/Items/" + Uri.encode(itemId) + "/PlaybackInfo?UserId=" + Uri.encode(user));
+                JellyfinNetworkPolicy.validate(this, endpoint);
                 connection = (HttpURLConnection) endpoint.openConnection();
                 // PlaybackInfo is authenticated; reject redirects rather than forwarding its token.
                 connection.setInstanceFollowRedirects(false);
@@ -1470,6 +1482,10 @@ public class PlayerActivity extends Activity {
 
 
     void startPlayer(String url) {
+        if (getIntent().hasExtra("jellyfinItemId")) {
+            try { JellyfinNetworkPolicy.validateMedia(this, getIntent().getStringExtra("jellyfinServer"), url); }
+            catch (Exception blocked) { say("Jellyfin playback blocked: " + blocked.getMessage()); finish(); return; }
+        }
         Log.i(TAG, "stream provider=" + getIntent().getStringExtra("nuvio_provider") + " url=" + url + " headers=" + getIntent().getStringExtra("headers"));
         Map<String, String> headers = new HashMap<>();
         String ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
@@ -1549,6 +1565,10 @@ public class PlayerActivity extends Activity {
                 } catch (Exception invalidUrl) {
                     subtitleUrl = jellyfinServer + (delivery.startsWith("/") ? "" : "/") + delivery;
                 }
+            }
+            if (getIntent().hasExtra("jellyfinItemId")) {
+                try { JellyfinNetworkPolicy.validateMedia(this, jellyfinServer, subtitleUrl); }
+                catch (Exception blockedSubtitle) { Log.w(TAG, "Blocked Jellyfin subtitle URL", blockedSubtitle); continue; }
             }
             String path = delivery.toLowerCase(Locale.ROOT);
             String subMime = codec.contains("ass") || codec.contains("ssa") || path.contains(".ass") || path.contains(".ssa") ? MimeTypes.TEXT_SSA
@@ -3679,7 +3699,9 @@ public class PlayerActivity extends Activity {
                 if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
                 if (playSessionId != null && !playSessionId.isEmpty()) body.put("PlaySessionId", playSessionId);
                 if (durationTicks > 0) body.put("RunTimeTicks", durationTicks);
-                connection = (HttpURLConnection) new java.net.URL(host + endpoint).openConnection();
+                java.net.URL reportUrl = new java.net.URL(host + endpoint);
+                JellyfinNetworkPolicy.validate(this, reportUrl);
+                connection = (HttpURLConnection) reportUrl.openConnection();
                 // Session reports carry the account token; never replay it across redirects.
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
