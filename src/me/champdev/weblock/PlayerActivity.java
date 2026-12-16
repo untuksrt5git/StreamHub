@@ -2498,8 +2498,8 @@ public class PlayerActivity extends Activity {
             if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index))
                 || formatId.equals("jellyfin-" + index) || formatId.equals(id))) return index;
             String streamLang = stream.optString("Language", "");
-            if (!lang.isEmpty() && !streamLang.isEmpty()
-                && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang)) {
+            if (lang.isEmpty() || ( !streamLang.isEmpty()
+                && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang))) {
                 candidates.add(stream);
             }
         }
@@ -2525,6 +2525,16 @@ public class PlayerActivity extends Activity {
             }
             if (byChannels.size() == 1) return byChannels.get(0).optInt("Index", -1);
             if (!byChannels.isEmpty()) candidates = byChannels;
+        }
+        if (trackType == C.TRACK_TYPE_AUDIO && format.bitrate > 0) {
+            List<org.json.JSONObject> byBitrate = new ArrayList<>();
+            for (org.json.JSONObject stream : candidates) {
+                int bitrate = stream.optInt("BitRate", -1);
+                if (bitrate > 0 && Math.abs((long) bitrate - format.bitrate) <= Math.max(16000L, format.bitrate / 10L))
+                    byBitrate.add(stream);
+            }
+            if (byBitrate.size() == 1) return byBitrate.get(0).optInt("Index", -1);
+            if (!byBitrate.isEmpty()) candidates = byBitrate;
         }
         if (format.sampleMimeType != null && !format.sampleMimeType.isEmpty()) {
             List<org.json.JSONObject> byCodec = new ArrayList<>();
