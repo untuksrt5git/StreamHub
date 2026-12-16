@@ -726,7 +726,7 @@ final class NuvioRuntime {
 
     private HttpURLConnection openFetchConnection(URL u, String method, String headersJson, String body, String redirect, java.net.Proxy proxy) throws Exception {
         HttpURLConnection c=(HttpURLConnection)u.openConnection(proxy);
-        c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(!"manual".equalsIgnoreCase(redirect));
+        c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);
         c.setRequestMethod(method==null||method.isEmpty()?"GET":method.toUpperCase(java.util.Locale.ROOT));
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         if(headersJson!=null&&!headersJson.isEmpty()){
@@ -743,66 +743,93 @@ final class NuvioRuntime {
     }
 
     private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
-        URL u=new URL(address);
-        if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))throw new Exception("Skema URL tidak diizinkan");
-        java.net.Proxy warpProxy=Warp.providerProxyFor(u.getHost());
-        HttpURLConnection c;
-        boolean viaWarp=false;
-        int status;
+        URL current = NuvioNetworkGuard.validate(new URL(address));
+        String requestMethod = method == null || method.isEmpty() ? "GET" : method.toUpperCase(java.util.Locale.ROOT);
+        String requestBody = body;
+        boolean followRedirects = !"manual".equalsIgnoreCase(redirect);
+        HttpURLConnection c = null;
+        boolean viaWarp = false;
+        int status = 0;
         try {
-            c=openFetchConnection(u,method,headersJson,body,redirect,java.net.Proxy.NO_PROXY);
-            status=c.getResponseCode();
-        } catch (java.io.IOException directError) {
-            if(warpProxy==null || warpProxy.type()==java.net.Proxy.Type.DIRECT) throw directError;
-            c=openFetchConnection(u,method,headersJson,body,redirect,warpProxy);
-            viaWarp=true;
-            status=c.getResponseCode();
-        }
-        // A 403 can be caused by the current egress IP. Try the other route once when WARP is available.
-        // Do not retry 429: repeating a rate-limited request can extend the server's restriction.
-        if(status==403 && !viaWarp && warpProxy!=null && warpProxy.type()!=java.net.Proxy.Type.DIRECT) {
-            c.disconnect();
-            c=openFetchConnection(u,method,headersJson,body,redirect,warpProxy);
-            viaWarp=true;
-            status=c.getResponseCode();
-        }
-        if(status>=400) {
-            String retryAfter = "";
-            String retryValue = c.getHeaderField("Retry-After");
-            if (status == 429 && retryValue != null && !retryValue.trim().isEmpty())
-                retryAfter = "; Retry-After: " + retryValue.trim();
-            lastHttpFailure = "HTTP " + status + " @ " + u.getHost()
-                    + (viaWarp ? " via WARP" : " direct") + retryAfter;
-        }
-        InputStream in=status>=400?c.getErrorStream():c.getInputStream();
-        ByteArrayOutputStream out=new ByteArrayOutputStream();
-        if(in!=null){
-            String contentEncoding=c.getHeaderField("Content-Encoding");
-            InputStream decoded=in;
-            if(contentEncoding!=null){
-                String[] encodings=contentEncoding.toLowerCase(java.util.Locale.ROOT).split(",");
-                for(int i=encodings.length-1;i>=0;i--){
-                    String encoding=encodings[i].trim();
-                    if("gzip".equals(encoding) || "x-gzip".equals(encoding)) decoded=new GZIPInputStream(decoded);
-                    else if("deflate".equals(encoding)) decoded=new InflaterInputStream(decoded);
+            for (int hop = 0; hop <= 5; hop++) {
+                NuvioNetworkGuard.validate(current);
+                java.net.Proxy warpProxy = Warp.providerProxyFor(current.getHost());
+                try {
+                    c = openFetchConnection(current, requestMethod, headersJson, requestBody, "manual", java.net.Proxy.NO_PROXY);
+                    status = c.getResponseCode();
+                } catch (java.io.IOException directError) {
+                    if (c != null) c.disconnect();
+                    if (warpProxy == null || warpProxy.type() == java.net.Proxy.Type.DIRECT) throw directError;
+                    c = openFetchConnection(current, requestMethod, headersJson, requestBody, "manual", warpProxy);
+                    viaWarp = true;
+                    status = c.getResponseCode();
+                }
+                if (status == 403 && !viaWarp && warpProxy != null
+                        && warpProxy.type() != java.net.Proxy.Type.DIRECT) {
+                    c.disconnect();
+                    c = openFetchConnection(current, requestMethod, headersJson, requestBody, "manual", warpProxy);
+                    viaWarp = true;
+                    status = c.getResponseCode();
+                }
+                boolean redirectStatus = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+                String location = c.getHeaderField("Location");
+                if (!followRedirects || !redirectStatus || location == null || location.trim().isEmpty()) break;
+                if (hop == 5) throw new java.io.IOException("Too many scraper redirects");
+                URL next = new URL(current, location);
+                c.disconnect();
+                if (status == 303 || ((status == 301 || status == 302)
+                        && !"GET".equals(requestMethod) && !"HEAD".equals(requestMethod))) {
+                    requestMethod = "GET";
+                    requestBody = "";
+                }
+                current = NuvioNetworkGuard.validate(next);
+                viaWarp = false;
+            }
+            if (status >= 400) {
+                String retryAfter = "";
+                String retryValue = c.getHeaderField("Retry-After");
+                if (status == 429 && retryValue != null && !retryValue.trim().isEmpty())
+                    retryAfter = "; Retry-After: " + retryValue.trim();
+                lastHttpFailure = "HTTP " + status + " @ " + current.getHost()
+                        + (viaWarp ? " via WARP" : " direct") + retryAfter;
+            }
+            InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (in != null) {
+                String contentEncoding = c.getHeaderField("Content-Encoding");
+                InputStream decoded = in;
+                if (contentEncoding != null) {
+                    String[] encodings = contentEncoding.toLowerCase(java.util.Locale.ROOT).split(",");
+                    for (int i = encodings.length - 1; i >= 0; i--) {
+                        String encoding = encodings[i].trim();
+                        if ("gzip".equals(encoding) || "x-gzip".equals(encoding)) decoded = new GZIPInputStream(decoded);
+                        else if ("deflate".equals(encoding)) decoded = new InflaterInputStream(decoded);
+                    }
+                }
+                try (InputStream stream = decoded) {
+                    byte[] b = new byte[8192]; int n, total = 0;
+                    while ((n = stream.read(b)) != -1) {
+                        total += n;
+                        if (total > MAX_BODY) throw new Exception("Respons scraper setelah dekompresi melebihi 1 MB");
+                        out.write(b, 0, n);
+                    }
                 }
             }
-            try(InputStream stream=decoded){
-                byte[] b=new byte[8192];int n,total=0;
-                while((n=stream.read(b))!=-1){
-                    total+=n;
-                    if(total>MAX_BODY)throw new Exception("Respons scraper setelah dekompresi melebihi 1 MB");
-                    out.write(b,0,n);
-                }
-            }
+            JSONObject result = new JSONObject(), responseHeaders = new JSONObject();
+            Map<String,List<String>> fields = c.getHeaderFields();
+            if (fields != null) for (Map.Entry<String,List<String>> e : fields.entrySet())
+                if (e.getKey() != null && !e.getValue().isEmpty())
+                    responseHeaders.put(e.getKey().toLowerCase(java.util.Locale.ROOT), e.getValue().get(0));
+            String finalUrl = c.getURL() == null ? current.toString() : c.getURL().toString();
+            result.put("ok", status >= 200 && status < 300).put("status", status)
+                .put("body", new String(out.toByteArray(), StandardCharsets.UTF_8))
+                .put("headers", responseHeaders).put("url", finalUrl)
+                .put("redirected", !address.equals(finalUrl)).put("route", viaWarp ? "warp" : "direct");
+            return result.toString();
+        } finally {
+            if (c != null) c.disconnect();
         }
-        JSONObject result=new JSONObject();JSONObject responseHeaders=new JSONObject();
-        Map<String,List<String>> fields=c.getHeaderFields();if(fields!=null)for(Map.Entry<String,List<String>> e:fields.entrySet())if(e.getKey()!=null&&!e.getValue().isEmpty())responseHeaders.put(e.getKey().toLowerCase(java.util.Locale.ROOT),e.getValue().get(0));
-        String finalUrl=c.getURL()==null?address:c.getURL().toString();
-        result.put("ok",status>=200&&status<300);result.put("status",status);result.put("body",new String(out.toByteArray(),StandardCharsets.UTF_8));result.put("headers",responseHeaders);result.put("url",finalUrl);result.put("redirected",!address.equals(finalUrl));result.put("route",viaWarp?"warp":"direct");
-        c.disconnect();return result.toString();
     }
-
     private String bootstrapJs() {
         return "window.fetch=async function(u,o){o=o||{};var r=JSON.parse(StreamHubNative.fetch(String(u),o.method||'GET',JSON.stringify(o.headers||{}),o.body||'',o.redirect||'follow'));return {ok:r.ok,status:r.status,statusText:'',url:r.url||String(u),redirected:!!r.redirected,headers:{get:function(n){return r.headers[String(n).toLowerCase()]||null;},has:function(n){return Object.prototype.hasOwnProperty.call(r.headers,String(n).toLowerCase());},forEach:function(fn){Object.keys(r.headers).forEach(function(k){fn(r.headers[k],k);});}},text:function(){return Promise.resolve(r.body||'');},json:function(){var b=r.body||'',ct=r.headers[String('content-type').toLowerCase()]||'';try{if(!b.trim())throw new Error('empty response body');return Promise.resolve(JSON.parse(b));}catch(e){var p=b.replace(/[\\r\\n\\t]+/g,' ').slice(0,150);return Promise.reject(new Error('JSON parse failed; HTTP '+r.status+'; Content-Type '+ct+'; body preview: '+(p||'[empty]')+'; '+String(e&&e.message||e)));}},clone:function(){return this;}};};" +
         "window.__streamhubAxios=(function(){function merge(a,b){var o={},k;for(k in (a||{}))o[k]=a[k];for(k in (b||{}))o[k]=b[k];o.headers=Object.assign({},(a&&a.headers)||{},(b&&b.headers)||{});return o;}function request(cfg){cfg=cfg||{};var method=String(cfg.method||'GET').toUpperCase(),url=String(cfg.url||'');if(cfg.baseURL&&!/^https?:/i.test(url))url=new URL(url,cfg.baseURL).toString();if(cfg.params){var u=new URL(url,location.href);Object.keys(cfg.params).forEach(function(k){var v=cfg.params[k];if(v===undefined||v===null)return;(Array.isArray(v)?v:[v]).forEach(function(x){u.searchParams.append(k,String(x));});});url=u.toString();}var data=cfg.data,form=typeof URLSearchParams!=='undefined'&&data instanceof URLSearchParams,body=data==null?'':(typeof data==='string'?data:(form?data.toString():JSON.stringify(data))),headers=cfg.headers||{};if(form&&!headers['Content-Type']&&!headers['content-type'])headers=Object.assign({'Content-Type':'application/x-www-form-urlencoded'},headers);else if(data!=null&&!headers['Content-Type']&&!headers['content-type']&&typeof data!=='string')headers=Object.assign({'Content-Type':'application/json'},headers);return new Promise(function(resolve,reject){try{var raw=JSON.parse(StreamHubNative.fetch(url,method,JSON.stringify(headers),body,cfg.redirect||'follow')),rh=raw.headers||{},outHeaders={};Object.keys(rh).forEach(function(k){outHeaders[k.toLowerCase()]=rh[k];});var responseData=raw.body||'';if(cfg.responseType!=='text'&&(/json/i.test(outHeaders['content-type']||'')||/^\\s*[\\[{]/.test(responseData))){try{responseData=JSON.parse(responseData);}catch(ignore){}}var response={data:responseData,status:raw.status||0,statusText:'',headers:outHeaders,config:cfg,request:{responseURL:raw.url||url},url:raw.url||url};var valid=typeof cfg.validateStatus==='function'?cfg.validateStatus(response.status):(response.status>=200&&response.status<300);if(raw.ok&&valid)resolve(response);else{var error=new Error('Request failed with status code '+response.status);error.response=response;error.config=cfg;reject(error);}}catch(e){reject(e);}});}var ax=function(c){return request(c);};ax.request=request;ax.get=function(url,c){return request(merge(c,{url:url,method:'GET'}));};ax.delete=function(url,c){return request(merge(c,{url:url,method:'DELETE'}));};ax.head=function(url,c){return request(merge(c,{url:url,method:'HEAD'}));};ax.options=function(url,c){return request(merge(c,{url:url,method:'OPTIONS'}));};ax.post=function(url,data,c){return request(merge(c,{url:url,method:'POST',data:data}));};ax.put=function(url,data,c){return request(merge(c,{url:url,method:'PUT',data:data}));};ax.patch=function(url,data,c){return request(merge(c,{url:url,method:'PATCH',data:data}));};ax.create=function(base){var inst=function(c){return request(merge(base,c));};['get','delete','head','options'].forEach(function(m){inst[m]=function(url,c){return request(merge(base,merge(c,{url:url,method:m})));};});['post','put','patch'].forEach(function(m){inst[m]=function(url,data,c){return request(merge(base,merge(c,{url:url,method:m,data:data})));};});inst.request=inst;inst.defaults=base||{};return inst;};ax.all=function(a){return Promise.all(a);};ax.spread=function(fn){return function(a){return fn.apply(null,a);};};ax.isAxiosError=function(e){return !!(e&&e.response);};ax.defaults={headers:{common:{}}};ax.default=ax;return ax;})();" +
