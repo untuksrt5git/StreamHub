@@ -33,8 +33,6 @@ final class JellyfinNetworkPolicy {
                 || url.toExternalForm().length() > 8192)
             throw new SecurityException("Invalid Jellyfin server URL");
 
-        InetAddress[] addresses = InetAddress.getAllByName(url.getHost());
-        if (addresses.length == 0) throw new SecurityException("Jellyfin server did not resolve");
         ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (cm == null) throw new SecurityException("Wi-Fi network state is unavailable");
 
@@ -43,6 +41,11 @@ final class JellyfinNetworkPolicy {
             NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
             if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
                 throw new SecurityException("Jellyfin is available only while connected to the same Wi-Fi network");
+            // Resolve on the exact active Wi-Fi network that will carry the request.
+            // This avoids validating a public/default-network DNS answer and then
+            // opening the connection on a different network with another DNS answer.
+            InetAddress[] addresses = active.getAllByName(url.getHost());
+            if (addresses.length == 0) throw new SecurityException("Jellyfin server did not resolve on Wi-Fi");
             LinkProperties links = cm.getLinkProperties(active);
             if (links == null) throw new SecurityException("Wi-Fi route information is unavailable");
             for (InetAddress target : addresses) {
@@ -64,6 +67,8 @@ final class JellyfinNetworkPolicy {
         NetworkInfo active = cm.getActiveNetworkInfo();
         if (active == null || !active.isConnected() || active.getType() != ConnectivityManager.TYPE_WIFI)
             throw new SecurityException("Jellyfin is available only while connected to the same Wi-Fi network");
+        InetAddress[] addresses = InetAddress.getAllByName(url.getHost());
+        if (addresses.length == 0) throw new SecurityException("Jellyfin server did not resolve");
         for (InetAddress target : addresses) {
             requireLocalAddress(target);
             boolean onWifiSubnet = false;
@@ -80,6 +85,20 @@ final class JellyfinNetworkPolicy {
             }
             if (!onWifiSubnet) throw new SecurityException("Jellyfin server is not on the connected Wi-Fi subnet");
         }
+    }
+
+    /** Open the validated endpoint on the active Wi-Fi network, not an implicit default route. */
+    static java.net.HttpURLConnection openConnection(Context context, URL url) throws Exception {
+        validate(context, url);
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network active = cm == null ? null : cm.getActiveNetwork();
+            NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
+            if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                throw new SecurityException("Jellyfin is available only while connected to the same Wi-Fi network");
+            return (java.net.HttpURLConnection) active.openConnection(url);
+        }
+        return (java.net.HttpURLConnection) url.openConnection();
     }
 
     /** Allows the generic image loader to use only the already configured Jellyfin origin on the active Wi-Fi. */
