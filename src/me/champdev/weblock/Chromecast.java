@@ -71,6 +71,10 @@ final class Chromecast implements Cast.Tv {
     }
 
     @Override public String start(JSONObject v) throws Exception {
+        // LAN casting is disabled for this build. Fail before opening a socket to
+        // a renderer; Jellyfin's same-Wi-Fi exception lives only in Jelly Lokal.
+        throw new IOException("Chromecast/LAN playback is disabled in StreamHub; use Jelly Lokal for Jellyfin.");
+        /*
         title = v.optString("title");
         live = v.optBoolean("live");
         // ponytail: trusts the device's self-signed certificate without Google's device-auth check (LAN only); add the check if spoofing matters
@@ -107,6 +111,7 @@ final class Chromecast implements Cast.Tv {
         for (int n = 0; n < 250 && mediaSession < 0 && failed == null; n++) Thread.sleep(100);
         if (mediaSession < 0) { close(); return failed != null ? failed : App.t(R.string.cast_tv_cant_play); }
         return null;
+        */
     }
 
     static String type(JSONObject v, String url) {
