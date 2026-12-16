@@ -32,12 +32,14 @@ public final class NuvioNetworkGuardTest {
         blocked("link local", "http://169.254.1.1/");
         blocked("documentation address", "http://192.0.2.1/");
         blocked("IETF special-use address", "http://192.0.0.8/");
+        allowed("adjacent public IPv4 range", "https://192.0.1.1/");
         blocked("deprecated 6to4 relay", "http://192.88.99.1/");
         blocked("benchmarking network", "http://198.19.0.1/");
         blocked("reserved IPv4", "http://240.0.0.1/");
         blocked("IPv6 loopback", "http://[::1]/");
         blocked("IPv6 unique local", "http://[fc00::1]/");
         blocked("IPv6 documentation", "http://[2001:db8::1]/");
+        blocked("IPv6 documentation allocation", "http://[3fff::1]/");
         blocked("IPv6 Teredo", "http://[2001::1]/");
         blocked("IPv6 IETF special-purpose range", "http://[2001:1::1]/");
         blocked("IPv6 benchmarking range", "http://[2001:2::1]/");
@@ -45,6 +47,7 @@ public final class NuvioNetworkGuardTest {
         blocked("IPv6 6to4", "http://[2002::1]/");
         blocked("IPv6 non-global mapped range", "http://[::ffff:127.0.0.1]/");
         blocked("localhost name", "http://printer.localhost/");
+        blocked("absolute localhost name", "http://localhost./");
         blocked("URL credentials", "https://user:pass@example.com/");
         blocked("non HTTP scheme", "file:///etc/passwd");
         allowed("public IPv4 literal", "https://8.8.8.8/");
