@@ -1930,8 +1930,12 @@ public class PlayerActivity extends Activity {
         loadSeries();
         showControls();
         App.main.post(tick);
-        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE), 4 /* RECEIVER_NOT_EXPORTED */);
-        else registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE));
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE),
+                "id.untuksrt5git.streamhub.permission.INTERNAL_UPDATE", null, android.content.Context.RECEIVER_NOT_EXPORTED);
+        else
+            registerReceiver(pipToggle, new android.content.IntentFilter(PIP_TOGGLE),
+                "id.untuksrt5git.streamhub.permission.INTERNAL_UPDATE", null);
     }
 
     /**
