@@ -10,6 +10,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -432,13 +435,25 @@ final class WebsiteIndexer {
     }
 
     private static void atomicWrite(File f, String value) throws Exception {
-        File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(value.getBytes("UTF-8"));
-            out.getFD().sync();
+        File parent = f.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs())
+            throw new java.io.IOException("index directory unavailable");
+        File tmp = new File(parent, f.getName() + ".tmp");
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(value.getBytes("UTF-8"));
+                out.getFD().sync();
+            }
+            try {
+                Files.move(tmp.toPath(), f.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                // Keep the old index intact until the replacement file is fully written.
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete();
         }
-        if (f.exists() && !f.delete()) throw new java.io.IOException("replace failed");
-        if (!tmp.renameTo(f)) throw new java.io.IOException("rename failed");
     }
 
     private static final class Task {
