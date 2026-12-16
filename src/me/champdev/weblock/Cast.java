@@ -526,9 +526,12 @@ final class Cast {
     }
 
     static JSONObject call(String tv, String method, String path, JSONObject body, String token) throws IOException, org.json.JSONException {
+        if (tv == null || tv.length() > 512 || path == null || path.length() > 2048)
+            throw new IOException("invalid Cast target");
         URL target = new URL("http://" + tv + path);
         if (!"http".equalsIgnoreCase(target.getProtocol()) || target.getUserInfo() != null
-                || target.getHost() == null || target.getHost().isEmpty())
+                || target.getHost() == null || target.getHost().isEmpty()
+                || target.getPort() < 1 || target.getPort() > 65535)
             throw new IOException("invalid Cast target");
         HttpURLConnection c = (HttpURLConnection) target.openConnection(java.net.Proxy.NO_PROXY);
         c.setConnectTimeout(4000);
