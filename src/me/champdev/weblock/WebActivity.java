@@ -984,8 +984,8 @@ public class WebActivity extends Activity {
             if (label != null && label.length() > 160) label = label.substring(0, 160);
             Map<String, String> h = new HashMap<>();
             try {
-                android.net.Uri p = android.net.Uri.parse(page);
-                if (p.getHost() != null) {
+                if (safeBridgeUrl(page)) {
+                    android.net.Uri p = android.net.Uri.parse(page);
                     h.put("Referer", page);
                     h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 }
