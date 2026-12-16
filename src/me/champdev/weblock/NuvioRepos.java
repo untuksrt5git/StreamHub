@@ -397,6 +397,7 @@ final class NuvioRepos {
 
     /** Download one provider bundle with strict URL, timeout and size limits. */
     static String downloadScript(String address,int maxBytes) throws Exception {
+        if (maxBytes <= 0 || maxBytes > 5 * 1024 * 1024) maxBytes = 5 * 1024 * 1024;
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))
             throw new Exception("URL scraper harus HTTP atau HTTPS.");
@@ -446,6 +447,11 @@ final class NuvioRepos {
                 if(location==null||location.trim().isEmpty())return c;
                 if(hop==5){c.disconnect();throw new java.io.IOException("Too many scraper redirects");}
                 URL next=new URL(current,location);
+                if ("https".equalsIgnoreCase(current.getProtocol())
+                        && !"https".equalsIgnoreCase(next.getProtocol())) {
+                    c.disconnect();
+                    throw new SecurityException("Repository or scraper redirect from HTTPS to HTTP is blocked");
+                }
                 c.disconnect();
                 current=next;
                 continue;
