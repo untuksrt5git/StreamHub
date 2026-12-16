@@ -295,9 +295,13 @@ final class Warp {
         boolean jellyfinLocalOrigin = false;
         try {
             NuvioNetworkGuard.validate(current);
-        } catch (SecurityException nonPublicDestination) {
-            JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
-            jellyfinLocalOrigin = true;
+        } catch (Exception nonPublicDestination) {
+            try {
+                JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
+                jellyfinLocalOrigin = true;
+            } catch (Exception blocked) {
+                throw new IOException("Blocked private or unsafe public resource URL", blocked);
+            }
         }
         URL initialOrigin = current;
         for (int hop = 0; hop <= 5; hop++) {
@@ -305,12 +309,16 @@ final class Warp {
                     || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null
                     || current.toExternalForm().length() > 8192)
                 throw new IOException("unsafe public resource URL");
-            if (jellyfinLocalOrigin) {
-                if (!sameHttpOrigin(initialOrigin, current))
-                    throw new IOException("Jellyfin image redirect left the configured server origin");
-                JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
-            } else {
-                NuvioNetworkGuard.validate(current);
+            try {
+                if (jellyfinLocalOrigin) {
+                    if (!sameHttpOrigin(initialOrigin, current))
+                        throw new SecurityException("Jellyfin image redirect left the configured server origin");
+                    JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
+                } else {
+                    NuvioNetworkGuard.validate(current);
+                }
+            } catch (Exception blocked) {
+                throw new IOException("Blocked public resource destination", blocked);
             }
             HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);
             c.setInstanceFollowRedirects(false);
