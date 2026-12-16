@@ -9,7 +9,7 @@ import (
 // Keep this conservative: a single special-use answer makes the entire DNS
 // result unsafe, even if another answer in the set is public.
 func isPublicDestinationIP(ip netip.Addr) bool {
-	if !ip.IsValid() || ip.Is4In6() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+	if !ip.IsValid() || ip.Zone() != "" || ip.Is4In6() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return false
 	}
 	prefixes := []string{
