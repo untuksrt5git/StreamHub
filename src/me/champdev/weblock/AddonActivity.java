@@ -862,6 +862,7 @@ public final class AddonActivity extends Activity {
 
     /** Small GET/range probe (not HEAD, which many streaming hosts reject). */
     boolean streamAccessible(JSONObject stream){
+        String address=stream.optString("url","").trim();
         HttpURLConnection connection=null;
         try{
             connection=openStreamProbe(stream);
