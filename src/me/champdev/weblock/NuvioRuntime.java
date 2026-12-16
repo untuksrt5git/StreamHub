@@ -637,10 +637,10 @@ final class NuvioRuntime {
         }
         @JavascriptInterface public String fetch(String url, String method, String headers, String body, String redirect) {
             if (fetchRequests.incrementAndGet() > MAX_FETCH_REQUESTS_PER_RUN)
-                return "{\\"ok\\":false,\\"status\\":429,\\"body\\":\\"\\",\\"error\\":\\"Provider request budget exceeded\\",\\"headers\\":{}}";
+                return "{\"ok\":false,\"status\":429,\"body\":\"\",\"error\":\"Provider request budget exceeded\",\"headers\":{}}";
             if (activeFetchRequests.incrementAndGet() > MAX_CONCURRENT_FETCH_REQUESTS) {
                 activeFetchRequests.decrementAndGet();
-                return "{\\"ok\\":false,\\"status\\":429,\\"body\\":\\"\\",\\"error\\":\\"Too many concurrent provider requests\\",\\"headers\\":{}}";
+                return "{\"ok\":false,\"status\":429,\"body\":\"\",\"error\":\"Too many concurrent provider requests\",\"headers\":{}}";
             }
             long startedAt = System.currentTimeMillis();
             try {
