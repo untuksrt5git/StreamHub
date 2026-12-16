@@ -289,7 +289,11 @@ public class PlayerActivity extends Activity {
                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
                 if (input != null) {
                     byte[] buffer = new byte[8192]; int count;
-                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    while ((count = input.read(buffer)) != -1) {
+                        if (output.size() + count > 2 * 1024 * 1024)
+                            throw new IOException("Jellyfin recommendations response is too large");
+                        output.write(buffer, 0, count);
+                    }
                     input.close();
                 }
                 if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
@@ -361,7 +365,11 @@ public class PlayerActivity extends Activity {
                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
                 if (input != null) {
                     byte[] buffer = new byte[8192]; int count;
-                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    while ((count = input.read(buffer)) != -1) {
+                        if (output.size() + count > 2 * 1024 * 1024)
+                            throw new IOException("Jellyfin playback response is too large");
+                        output.write(buffer, 0, count);
+                    }
                     input.close();
                 }
                 if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
