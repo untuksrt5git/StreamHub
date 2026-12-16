@@ -118,43 +118,84 @@ public class SearchWebActivity extends Activity {
         });
     }
 
-    /** Fetch search HTML with an explicit route; avoids routing through a broken WARP CONNECT by default. */
+    /** Fetch search HTML with validated, bounded redirects and no cross-origin POST replay. */
     private String downloadSearch(String address, java.net.Proxy proxy) throws Exception {
-        java.net.HttpURLConnection c=Warp.connect(address,proxy,12000,18000);
-        c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-        c.setRequestProperty("Accept-Language","id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
-        c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36");
-        if(address.contains("duckduckgo.com")) c.setRequestProperty("Referer","https://duckduckgo.com/");
-        try {
-            int code=c.getResponseCode();
-            if(code<200||code>=300) throw new java.io.IOException("HTTP "+code);
-            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()) {
-                byte[] buf=new byte[8192];int n,total=0;
-                while((n=in.read(buf))>0&&total<900*1024){out.write(buf,0,n);total+=n;}
-                return out.toString("UTF-8");
+        String referer = address.contains("duckduckgo.com") ? "https://duckduckgo.com/" : "";
+        return downloadSearchRequest(address, proxy, "GET", "", referer);
+    }
+
+    private String downloadSearchRequest(String address, java.net.Proxy proxy, String method,
+            String body, String initialReferer) throws Exception {
+        java.net.URL current = NuvioNetworkGuard.validate(new java.net.URL(address));
+        String requestMethod = method;
+        String requestBody = body == null ? "" : body;
+        String referer = initialReferer == null ? "" : initialReferer;
+        for (int hop = 0; hop <= 5; hop++) {
+            NuvioNetworkGuard.validate(current);
+            java.net.HttpURLConnection c = Warp.connect(current.toString(), proxy, 12000, 18000);
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(18000);
+            c.setRequestMethod(requestMethod);
+            c.setRequestProperty("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+            c.setRequestProperty("Accept-Language","id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
+            c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36");
+            if (!referer.isEmpty()) c.setRequestProperty("Referer", referer);
+            if ("POST".equals(requestMethod)) {
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
+                byte[] bytes=requestBody.getBytes("UTF-8");
+                if (bytes.length > 16 * 1024) { c.disconnect(); throw new java.io.IOException("Search request body too large"); }
+                try(OutputStream out=c.getOutputStream()){out.write(bytes);out.flush();}
             }
-        } finally { c.disconnect(); }
+            try {
+                int code=c.getResponseCode();
+                if(code==301||code==302||code==303||code==307||code==308) {
+                    String location=c.getHeaderField("Location");
+                    if(location==null||location.trim().isEmpty()||hop==5)
+                        throw new java.io.IOException("Invalid or excessive search redirect");
+                    java.net.URL next=new java.net.URL(current,location);
+                    if("https".equalsIgnoreCase(current.getProtocol())&&!"https".equalsIgnoreCase(next.getProtocol()))
+                        throw new SecurityException("Search redirect from HTTPS to HTTP is blocked");
+                    NuvioNetworkGuard.validate(next);
+                    boolean sameOrigin=current.getProtocol().equalsIgnoreCase(next.getProtocol())
+                        && current.getHost().equalsIgnoreCase(next.getHost())
+                        && (current.getPort()<0?current.getDefaultPort():current.getPort())
+                           ==(next.getPort()<0?next.getDefaultPort():next.getPort());
+                    if(!sameOrigin) {
+                        referer="";
+                        requestMethod="GET";
+                        requestBody="";
+                    } else if(code==303 || ((code==301||code==302)&&"POST".equals(requestMethod))) {
+                        requestMethod="GET";
+                        requestBody="";
+                    }
+                    current=next;
+                    continue;
+                }
+                if(code<200||code>=300) throw new java.io.IOException("Search HTTP "+code);
+                long declared=c.getContentLengthLong();
+                if(declared>900L*1024L) throw new java.io.IOException("Search response exceeds 900 KB");
+                try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+                    byte[] buf=new byte[8192];int n,total=0;
+                    while((n=in.read(buf))>0) {
+                        total+=n;
+                        if(total>900*1024) throw new java.io.IOException("Search response exceeds 900 KB");
+                        out.write(buf,0,n);
+                    }
+                    return out.toString("UTF-8");
+                }
+            } finally { c.disconnect(); }
+        }
+        throw new java.io.IOException("Too many search redirects");
     }
 
     /** DDG HTML/Lite form submission fallback. */
     private String downloadDdgPost(String address,String q) throws Exception {
-        java.net.HttpURLConnection c=Warp.connect(address,java.net.Proxy.NO_PROXY,12000,18000);
-        c.setRequestMethod("POST"); c.setDoOutput(true); c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36");
-        c.setRequestProperty("Accept","text/html,application/xhtml+xml,*/*;q=0.8");
-        c.setRequestProperty("Accept-Language","id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
-        c.setRequestProperty("Referer",address.contains("/lite/")?"https://lite.duckduckgo.com/lite/":"https://html.duckduckgo.com/html/");
-        c.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
+        String referer=address.contains("/lite/")
+            ?"https://lite.duckduckgo.com/lite/":"https://html.duckduckgo.com/html/";
         String body="q="+Uri.encode(q)+"&kl=id-id&b=";
-        try(OutputStream out=c.getOutputStream()){out.write(body.getBytes("UTF-8"));out.flush();}
-        try {
-            int code=c.getResponseCode(); if(code<200||code>=300) throw new java.io.IOException("DDG POST HTTP "+code);
-            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                byte[] buf=new byte[8192];int n,total=0; while((n=in.read(buf))>0&&total<900*1024){out.write(buf,0,n);total+=n;}
-                return out.toString("UTF-8");
-            }
-        } finally { c.disconnect(); }
+        return downloadSearchRequest(address,java.net.Proxy.NO_PROXY,"POST",body,referer);
     }
 
     private List<JSONObject> parse(String html) {
