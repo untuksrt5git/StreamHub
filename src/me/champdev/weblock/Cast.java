@@ -251,7 +251,7 @@ final class Cast {
             if (req.length != 3 || !("GET".equals(req[0]) || "POST".equals(req[0]))
                     || !req[1].startsWith("/") || !"HTTP/1.0".equals(req[2]) && !"HTTP/1.1".equals(req[2])) return;
             int len = 0, headerCount = 0, headerBytes = 0;
-            boolean contentLengthSeen = false;
+            boolean contentLengthSeen = false, authorizationSeen = false;
             String authorization = "";
             for (String h; !(h = line(in)).isEmpty(); ) {
                 if (++headerCount > 40 || (headerBytes += h.length()) > 32 * 1024) return;
@@ -261,7 +261,11 @@ final class Cast {
                     contentLengthSeen = true;
                     len = Integer.parseInt(h.substring(15).trim());
                 } else if (lower.startsWith("transfer-encoding:")) return;
-                else if (lower.startsWith("authorization:")) authorization = h.substring(14).trim();
+                else if (lower.startsWith("authorization:")) {
+                    if (authorizationSeen) return;
+                    authorizationSeen = true;
+                    authorization = h.substring(14).trim();
+                }
             }
             if (len < 0 || len > 256 * 1024) return;
             byte[] body = new byte[len];
@@ -281,7 +285,9 @@ final class Cast {
             }
             OutputStream o = sock.getOutputStream();
             byte[] b = out.toString().getBytes(StandardCharsets.UTF_8);
-            o.write(("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + b.length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            o.write(("HTTP/1.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " + b.length
+                    + "\r\nCache-Control: no-store, max-age=0\r\nPragma: no-cache\r\n"
+                    + "X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             o.write(b);
         } catch (Exception e) { Log.w(TAG, "request failed", e); }
     }
