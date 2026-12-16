@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -77,7 +79,7 @@ jobs:
       # Pull-request builds are untrusted validation only. Never expose release
       # signing secrets to PR code or PR-controlled workflow changes.
       - name: Signing key (trusted events only)
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' && contains(fromJSON('["refs/heads/main","refs/heads/feature/streamhub-foundation","refs/heads/feature/github-website-sync"]'), github.ref)
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
