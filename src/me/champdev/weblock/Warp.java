@@ -326,7 +326,9 @@ final class Warp {
             }
             HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);
             c.setInstanceFollowRedirects(false);
-            applyPageHeaders(c, current.toString(), referer);
+            // Keep WebView cookies on the original image origin only. A redirect
+            // destination may have an unrelated CookieManager session.
+            applyPageHeaders(c, current.toString(), referer, sameHttpOrigin(initialOrigin, current));
             final int code;
             try {
                 code = c.getResponseCode();
@@ -411,7 +413,7 @@ final class Warp {
      * Image hosts often use a different subdomain from the page (Supjav uses img.supjav.com).
      * Cookies are looked up for the IMAGE URL, so CookieManager applies its domain/path rules.
      */
-    private static void applyPageHeaders(HttpURLConnection c, String imageUrl, String referer) {
+    private static void applyPageHeaders(HttpURLConnection c, String imageUrl, String referer, boolean allowCookies) {
         c.setRequestProperty("Accept", "image/webp,image/apng,image/svg+xml,image/jpeg,image/*,*/*;q=0.8");
         c.setRequestProperty("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
         c.setRequestProperty("Cache-Control", "no-cache");
@@ -423,10 +425,12 @@ final class Warp {
                     c.setRequestProperty("Referer", r.toExternalForm());
             } catch (Exception ignored) { }
         }
-        try {
-            android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
-            String cookie = imageUrl == null ? null : cookies.getCookie(imageUrl);
-            if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
-        } catch (RuntimeException ignored) { }
+        if (allowCookies) {
+            try {
+                android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
+                String cookie = imageUrl == null ? null : cookies.getCookie(imageUrl);
+                if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+            } catch (RuntimeException ignored) { }
+        }
     }
 }
