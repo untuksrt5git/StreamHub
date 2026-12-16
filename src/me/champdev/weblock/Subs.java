@@ -549,6 +549,42 @@ final class Subs {
         }
     }
 
+    /** Subtitle providers are public endpoints. Validate every redirect before connecting and never auto-follow. */
+    private static java.net.HttpURLConnection openSubtitleConnection(String address) throws java.io.IOException {
+        java.net.URL current;
+        try { current = new java.net.URL(address); }
+        catch (Exception invalid) { throw new java.io.IOException("Invalid subtitle URL", invalid); }
+        for (int hop = 0; hop <= 5; hop++) {
+            try { NuvioNetworkGuard.validate(current); }
+            catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe subtitle destination", blocked); }
+            java.net.HttpURLConnection connection = Warp.connect(current.toString(),
+                Warp.proxyFor(current.getHost()), 12000, 20000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("User-Agent", SubOs.UA);
+            connection.setRequestProperty("Accept", "application/json, text/plain, */*");
+            final int status;
+            try { status = connection.getResponseCode(); }
+            catch (Exception failure) { connection.disconnect(); throw new java.io.IOException("Subtitle request failed", failure); }
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.trim().isEmpty() || hop == 5)
+                    throw new java.io.IOException("Invalid or excessive subtitle redirect");
+                java.net.URL next = new java.net.URL(current, location);
+                if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
+                    throw new java.io.IOException("Blocked HTTPS to HTTP subtitle redirect");
+                current = next;
+                continue;
+            }
+            if (status < 200 || status >= 300) {
+                connection.disconnect();
+                throw new java.io.IOException("Subtitle HTTP " + status);
+            }
+            return connection;
+        }
+        throw new java.io.IOException("Too many subtitle redirects");
+    }
+
     private static boolean webUrl(java.net.URL url) {
         return (url.getProtocol().equals("https") || url.getProtocol().equals("http")) && !url.getHost().isEmpty();
     }
