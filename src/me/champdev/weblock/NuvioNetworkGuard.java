@@ -1,0 +1,50 @@
+package me.champdev.weblock;
+
+import java.net.InetAddress;
+import java.net.URL;
+
+/** Blocks scraper/repository requests to loopback, private, link-local and reserved destinations. */
+final class NuvioNetworkGuard {
+    private NuvioNetworkGuard() { }
+
+    static URL validate(URL url) throws Exception {
+        if (url == null || (!"http".equalsIgnoreCase(url.getProtocol())
+                && !"https".equalsIgnoreCase(url.getProtocol())))
+            throw new SecurityException("Only HTTP/HTTPS URLs are allowed");
+        if (url.getUserInfo() != null) throw new SecurityException("URL credentials are not allowed");
+        String host = url.getHost();
+        if (host == null || host.trim().isEmpty()) throw new SecurityException("URL host is missing");
+        String name = host.toLowerCase(java.util.Locale.ROOT);
+        if ("localhost".equals(name) || name.endsWith(".localhost") || name.endsWith(".local")
+                || name.endsWith(".internal") || name.endsWith(".lan") || name.endsWith(".home.arpa"))
+            throw new SecurityException("Local network destinations are blocked");
+        InetAddress[] addresses = InetAddress.getAllByName(host);
+        if (addresses.length == 0) throw new SecurityException("URL host did not resolve");
+        for (InetAddress address : addresses) {
+            if (isNonPublic(address)) throw new SecurityException("Local or reserved network destinations are blocked");
+        }
+        return url;
+    }
+
+    private static boolean isNonPublic(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) return true;
+        byte[] b = address.getAddress();
+        if (b.length == 4) {
+            int a = b[0] & 255, second = b[1] & 255, third = b[2] & 255;
+            if (a == 0 || a >= 224) return true;
+            if (a == 100 && second >= 64 && second <= 127) return true; // shared address space
+            if (a == 192 && second == 0 && (third == 0 || third == 2)) return true;
+            if (a == 198 && (second == 18 || second == 19 || (second == 51 && third == 100))) return true;
+            if (a == 203 && second == 0 && third == 113) return true;
+            return false;
+        }
+        if (b.length == 16) {
+            int first = b[0] & 255, second = b[1] & 255;
+            if ((first & 0xfe) == 0xfc) return true; // IPv6 unique-local
+            if (first == 0x20 && second == 0x01 && (b[2] & 255) == 0x0d && (b[3] & 255) == 0xb8)
+                return true; // documentation prefix
+        }
+        return false;
+    }
+}
