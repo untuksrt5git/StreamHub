@@ -1850,11 +1850,15 @@ public class PlayerActivity extends Activity {
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
                     if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException r = (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
-                        Log.w(TAG, "FAILED " + r.responseCode + " " + r.dataSpec.uri + " sent " + r.dataSpec.httpRequestHeaders.keySet() + " + " + getIntent().getStringExtra("headers")
-                            + " answer " + r.headerFields.get("content-type") + " server " + r.headerFields.get("server"));
+                        Log.w(TAG, "Media request failed: HTTP " + r.responseCode
+                            + " host=" + (r.dataSpec.uri == null ? "" : r.dataSpec.uri.getHost())
+                            + " responseType=" + r.headerFields.get("content-type"));
                     } else if (c instanceof androidx.media3.datasource.HttpDataSource.HttpDataSourceException) {
-                        Log.w(TAG, "FAILED " + c + " " + ((androidx.media3.datasource.HttpDataSource.HttpDataSourceException) c).dataSpec.uri);
-                    } else if (c instanceof androidx.media3.common.ParserException) Log.w(TAG, "FAILED parse " + c.getMessage() + " stream " + getIntent().getStringExtra("url"));
+                        androidx.media3.datasource.HttpDataSource.HttpDataSourceException failure =
+                            (androidx.media3.datasource.HttpDataSource.HttpDataSourceException) c;
+                        Log.w(TAG, "Media transport failed for host="
+                            + (failure.dataSpec == null || failure.dataSpec.uri == null ? "" : failure.dataSpec.uri.getHost()));
+                    } else if (c instanceof androidx.media3.common.ParserException) Log.w(TAG, "Media response parse failed: " + c.getMessage());
                 }
                 // Keep the failure code visible and selectable. A short Toast was disappearing or
                 // getting clipped before users could read the Media3 error on streaming pages.
