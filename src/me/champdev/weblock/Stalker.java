@@ -47,7 +47,11 @@ final class Stalker {
 
     /** One API call; the reply's "js" (object, array or text), or null when the portal said no (bad or expired token, not JSON, HTTP error). */
     static Object call(String api, String mac, String token, String query, Proxy proxy) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(api + "?" + query + "&JsHttpRequest=1-xml").openConnection(proxy);
+        URL endpoint = new URL(api + "?" + query + "&JsHttpRequest=1-xml");
+        try { NuvioNetworkGuard.validate(endpoint); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe Stalker portal destination", blocked); }
+        HttpURLConnection c = (HttpURLConnection) endpoint.openConnection(proxy);
+        c.setInstanceFollowRedirects(false); // Never replay MAC cookies or portal bearer tokens to redirects.
         c.setConnectTimeout(10000);
         c.setReadTimeout(30000);
         c.setRequestProperty("User-Agent", UA);
