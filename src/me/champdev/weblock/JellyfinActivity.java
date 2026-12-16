@@ -128,7 +128,7 @@ public final class JellyfinActivity extends Activity {
         header.addView(theme);
         root.addView(header);
 
-        boolean autoHideControls = landscapePhone();
+        boolean autoHideControls = landscape;
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
         controls.setVisibility(autoHideControls ? android.view.View.GONE : android.view.View.VISIBLE);
