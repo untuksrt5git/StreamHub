@@ -23,6 +23,10 @@ final class NuvioRepos {
     private static final String PREF_REPOS = "nuvio_repositories_v1";
     private static final String PREF_PROVIDERS = "nuvio_providers_v1";
     private static final int MAX_BYTES = 1024 * 1024;
+    private static final int MAX_REPOSITORIES = 20;
+    private static final int MAX_PROVIDERS_PER_REPOSITORY = 300;
+    private static final int MAX_TOTAL_PROVIDERS = 1000;
+    private static final int MAX_PROVIDER_RECORD_BYTES = 16 * 1024;
 
     static final class Repository {
         String name, manifestUrl;
@@ -111,6 +115,17 @@ final class NuvioRepos {
             URL u=new URL(address);
             if(!"https".equalsIgnoreCase(u.getProtocol()) && !"http".equalsIgnoreCase(u.getProtocol()))
                 return "URL repository harus HTTP atau HTTPS.";
+            JSONArray existingRepos = readArray(PREF_REPOS);
+            boolean alreadyAdded = false;
+            for (int i = 0; i < existingRepos.length(); i++) {
+                JSONObject existing = existingRepos.optJSONObject(i);
+                if (existing != null && address.equalsIgnoreCase(existing.optString("manifestUrl", ""))) {
+                    alreadyAdded = true;
+                    break;
+                }
+            }
+            if (!alreadyAdded && existingRepos.length() >= MAX_REPOSITORIES)
+                return "Maksimal " + MAX_REPOSITORIES + " repository Nuvio.";
             JSONObject manifest=fetchManifest(address);
             String name=manifestName(manifest,address);
             if(name.isEmpty())return "Manifest Nuvio tidak memiliki nama repository.";
@@ -139,9 +154,17 @@ final class NuvioRepos {
                 JSONArray scrapers=manifestProviders(manifest);
                 if(scrapers==null)throw new Exception("Manifest tidak memiliki daftar scrapers/providers yang dikenali.");
                 JSONArray current=readArray(PREF_PROVIDERS), next=new JSONArray();
+                int retained = 0;
+                for (int k = 0; k < current.length(); k++) {
+                    JSONObject old = current.optJSONObject(k);
+                    if (old != null && !repo.manifestUrl.equals(old.optString("repositoryUrl"))) retained++;
+                }
+                int importLimit = Math.min(MAX_PROVIDERS_PER_REPOSITORY,
+                    Math.max(0, MAX_TOTAL_PROVIDERS - retained));
                 int imported=0;
-                for(int i=0;i<scrapers.length();i++){
+                for(int i=0;i<scrapers.length() && imported<importLimit;i++){
                     JSONObject raw=scrapers.optJSONObject(i);if(raw==null)continue;
+                    if (raw.toString().length() > MAX_PROVIDER_RECORD_BYTES) continue;
                     String filename=scriptPath(raw);
                     String id=providerId(raw,filename);
                     if(id.isEmpty()||filename.isEmpty())continue;
