@@ -28,7 +28,7 @@ final class Iptv {
     }
 
     /** IPTV sources are public internet sources only; private/LAN destinations are blocked. */
-    private static java.net.HttpURLConnection openPublic(java.net.URL initial, int connectMs, int readMs) throws IOException {
+    private static java.net.HttpURLConnection openPublic(java.net.URL initial, int connectMs, int readMs, String userAgent, String referer) throws IOException {
         java.net.URL current = initial;
         for (int hop = 0; hop <= 5; hop++) {
             try { NuvioNetworkGuard.validate(current); }
@@ -37,7 +37,9 @@ final class Iptv {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(connectMs);
             connection.setReadTimeout(readMs);
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36");
+            connection.setRequestProperty("User-Agent", userAgent == null || userAgent.isEmpty()
+                ? "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36" : userAgent);
+            if (referer != null && !referer.isEmpty()) connection.setRequestProperty("Referer", referer);
             int code;
             try { code = connection.getResponseCode(); }
             catch (IOException error) { connection.disconnect(); throw error; }
@@ -58,7 +60,7 @@ final class Iptv {
 
     static String download(String url) throws IOException {
         java.net.URL u = new java.net.URL(url);
-        java.net.HttpURLConnection c = openPublic(u, 15000, 30000);
+        java.net.HttpURLConnection c = openPublic(u, 15000, 30000, null, null);
         try { return Sites.readAll(c.getInputStream()); }
         finally { c.disconnect(); }
     }
