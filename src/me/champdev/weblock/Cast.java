@@ -210,22 +210,7 @@ final class Cast {
     static boolean canOpen(Context c) { return android.provider.Settings.canDrawOverlays(c); }
 
     static void serve() {
-        ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 4, 30, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(16), r -> {
-                Thread t = new Thread(r, "cast-req");
-                t.setDaemon(true);
-                return t;
-            });
-        try (ServerSocket server = new ServerSocket(PORT, 16)) {
-            while (!Thread.currentThread().isInterrupted()) {
-                Socket s = server.accept();
-                try { workers.execute(() -> answer(s)); }
-                catch (RejectedExecutionException busy) {
-                    try { s.close(); } catch (IOException ignored) { }
-                }
-            }
-        } catch (IOException e) { Log.w(TAG, "server stopped", e); }
-        finally { workers.shutdownNow(); }
+        // Hard-disabled: StreamHub does not expose an inbound LAN receiver.
     }
 
     /** Cast is a same-LAN feature: reject peers that are not on a directly connected local subnet. */
@@ -431,20 +416,7 @@ final class Cast {
     // ponytail: one resolve at a time is all older Android allows, so a busy resolver retries; the newer callback API needs API 34
     @SuppressWarnings("deprecation")
     static void resolve(NsdManager nsd, NsdServiceInfo i, Map<String, String> into, int tries) {
-        nsd.resolveService(i, new NsdManager.ResolveListener() {
-            @Override public void onServiceResolved(NsdServiceInfo r) {
-                if (r.getHost() == null) return;
-                String name = shown(r.getServiceName());
-                byte[] fn = into == chromecasts ? r.getAttributes().get("fn") : null;   // the name people gave the TV ("Bedroom")
-                if (fn != null) name = new String(fn, StandardCharsets.UTF_8);
-                synchronized (tvs) { into.put(name, r.getHost().getHostAddress() + ":" + r.getPort()); }
-                changed.run();
-            }
-
-            @Override public void onResolveFailed(NsdServiceInfo r, int e) {
-                if (tries < 10) App.main.postDelayed(() -> resolve(nsd, i, into, tries + 1), 300 + (int) (Math.random() * 300));
-            }
-        });
+        // Hard-disabled: do not resolve LAN-discovered services.
     }
 
     /** Re-scan: forget what was found and look again. */
@@ -456,7 +428,9 @@ final class Cast {
     static boolean any() { return false; }
 
     /** DLNA renderers answer an SSDP search, not mDNS: one search now (and on each Re-scan). */
-    static void searchDlna() { App.io.execute(() -> Dlna.search(renderers, tvs, changed)); }
+    static void searchDlna() {
+        // Hard-disabled: do not send SSDP multicast discovery packets.
+    }
 
     /**
      * What the Cast list shows: AnantPlay TVs first, marked recommended (the stream goes over with everything it needs),
