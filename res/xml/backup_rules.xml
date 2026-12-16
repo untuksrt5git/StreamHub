@@ -2,4 +2,7 @@
 <full-backup-content>
     <!-- Jellyfin access tokens are credentials; keep them out of cloud backups. -->
     <exclude domain="sharedpref" path="jellyfin.xml"/>
+    <exclude domain="sharedpref" path="secure_secrets.xml"/>
+    <exclude domain="sharedpref" path="cast_security.xml"/>
+    <exclude domain="sharedpref" path="cast_security_phone.xml"/>
 </full-backup-content>
