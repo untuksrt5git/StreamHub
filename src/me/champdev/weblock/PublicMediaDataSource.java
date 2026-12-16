@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.TransferListener;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.ByteArrayInputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -104,7 +105,7 @@ final class PublicMediaDataSource implements DataSource {
                 }
                 if (status < 200 || status >= 300) throw new IOException("Media HTTP " + status);
                 if (method == DataSpec.HTTP_METHOD_HEAD) {
-                    input = InputStream.nullInputStream();
+                    input = new ByteArrayInputStream(new byte[0]);
                 } else if (spec.position > 0 && status == HttpURLConnection.HTTP_OK) {
                     input = connection.getInputStream();
                     long skipped = 0;
