@@ -685,7 +685,7 @@ final class NuvioRuntime {
                             || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
                     activeReturned[0] = true;
                     failed++;
-                    addFailure(activeProvider.name, "hasil scraper kosong atau melebihi batas 1 MB");
+                    addFailure(activeProvider.name, "hasil scraper kosong atau melebihi batas 512 KB");
                     waiting = false;
                     notifyCheckpoint(activeProvider.name);
                     runNext();
