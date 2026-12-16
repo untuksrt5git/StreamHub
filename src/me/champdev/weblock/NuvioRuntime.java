@@ -672,6 +672,15 @@ final class NuvioRuntime {
                         JSONObject item=a.optJSONObject(i); if(item==null)continue;
                         String url=item.optString("url","").trim();
                         if(!url.matches("(?i)^https?://.+") || isAdOrRedirectUrl(url))continue;
+                        // Provider output is untrusted just like provider fetch() requests.
+                        // Validate every playable URL before handing it to Media3/native networking.
+                        try {
+                            NuvioNetworkGuard.validate(new URL(url));
+                        } catch (Exception blockedDestination) {
+                            providerConsoleLog = (providerConsoleLog + " | stream URL blocked: "
+                                    + safeHost(url) + " (" + blockedDestination.getClass().getSimpleName() + ")");
+                            continue;
+                        }
                         item.put("_nuvioProvider",activeProvider.name);
                         if(item.optString("name","").isEmpty())item.put("name",activeProvider.name);
                         if(item.optString("title","").isEmpty())item.put("title",item.optString("name",activeProvider.name));
