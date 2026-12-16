@@ -949,9 +949,12 @@ public class WebActivity extends Activity {
         i.addCategory(Intent.CATEGORY_BROWSABLE);
         i.setComponent(null);
         i.setSelector(null);
-        // Do not honor launch flags supplied by an untrusted page's intent: URI grant
-        // and task-management flags are not needed for normal browsable deep links.
-        i.setFlags(0);
+        // Do not honor URI-grant flags supplied by an untrusted page. Keep ordinary
+        // task/navigation flags so legitimate browsable deep links continue to work.
+        i.setFlags(i.getFlags() & ~(Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
         try {
             startActivity(i);
         } catch (ActivityNotFoundException e) {
