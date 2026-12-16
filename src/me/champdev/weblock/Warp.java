@@ -221,12 +221,16 @@ final class Warp {
 
     /** Plain HTTP for the app's own fetches (site list, blocklist, icons), through WARP when it's on. */
     static HttpURLConnection open(String url) throws IOException {
+        try { NuvioNetworkGuard.validate(new URL(url)); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe public request destination", blocked); }
         int p = port;
         return connect(url, p > 0 ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY, 15000, 30000);
     }
 
     static HttpURLConnection connect(String url, Proxy proxy, int connectMs, int readMs) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(proxy);
+        // All callers must opt into manual redirect handling; default-follow is unsafe for credentials and SSRF boundaries.
+        c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(connectMs);
         c.setReadTimeout(readMs);
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36");
