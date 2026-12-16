@@ -212,8 +212,12 @@ public class PlayerActivity extends Activity {
             i -> new String[]{list.get(i).name, list.get(i).logo}, i -> { if (list.get(i) != me) playChannel(list.get(i)); }, at - from);
     }
 
-    /** A movie: other movies to go to (the viewer's country's when there are, else the new ones), as the same strip. Picking one opens its page. */
+    /** More to Watch is isolated by playback origin: Jellyfin sessions only query their own server. */
     void moreShelf() {
+        if (getIntent().hasExtra("jellyfinItemId")) {
+            jellyfinMoreShelf();
+            return;
+        }
         String region = App.region();
         List<Catalog.Title> hit = Catalog.languages(region).length > 0 ? Catalog.cached("movie", "local=" + region) : null;
         if (hit == null || hit.isEmpty()) hit = Catalog.cached("movie", "genre=" + Catalog.NEW);
@@ -227,6 +231,139 @@ public class PlayerActivity extends Activity {
             return;
         }
         moreShelf(hit);
+    }
+
+    /** Fetch recommendations from the connected Jellyfin server only; never consult StreamHub Catalog here. */
+    void jellyfinMoreShelf() {
+        final String host = getIntent().getStringExtra("jellyfinServer");
+        final String auth = getIntent().getStringExtra("jellyfinToken");
+        final String user = getIntent().getStringExtra("jellyfinUserId");
+        final String currentId = getIntent().getStringExtra("jellyfinItemId");
+        if (host == null || auth == null || user == null || host.isEmpty() || auth.isEmpty() || user.isEmpty()) {
+            say("Jellyfin session information is unavailable");
+            return;
+        }
+        say("Loading Jellyfin recommendations…");
+        App.io.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                String query = "Recursive=true&IncludeItemTypes=Movie%2CEpisode&Filters=IsUnplayed"
+                    + "&SortBy=CommunityRating&SortOrder=Descending&Limit=60"
+                    + "&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData";
+                URL endpoint = new URL(host + "/Users/" + Uri.encode(user) + "/Items?" + query);
+                connection = (HttpURLConnection) endpoint.openConnection();
+                connection.setConnectTimeout(9000);
+                connection.setReadTimeout(15000);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("X-Emby-Token", auth);
+                connection.setRequestProperty("Authorization", "MediaBrowser Token=" + auth);
+                int code = connection.getResponseCode();
+                java.io.InputStream input = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
+                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                if (input != null) {
+                    byte[] buffer = new byte[8192]; int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    input.close();
+                }
+                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+                JSONObject response = new JSONObject(new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                org.json.JSONArray source = response.optJSONArray("Items");
+                List<JSONObject> picks = new ArrayList<>();
+                java.util.HashSet<String> seen = new java.util.HashSet<>();
+                if (source != null) for (int i = 0; i < source.length() && picks.size() < 40; i++) {
+                    JSONObject item = source.optJSONObject(i);
+                    if (item == null) continue;
+                    String id = item.optString("Id");
+                    if (id.isEmpty() || id.equals(currentId) || !seen.add(id)) continue;
+                    picks.add(item);
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (picks.isEmpty()) { say("No more Jellyfin videos to recommend"); return; }
+                    shelf("MORE TO WATCH · JELLYFIN", picks.size(), 1,
+                        i -> {
+                            JSONObject item = picks.get(i);
+                            String id = item.optString("Id");
+                            String name = item.optString("Name");
+                            String image = host + "/Items/" + Uri.encode(id) + "/Images/Primary?maxWidth=240&api_key=" + Uri.encode(auth);
+                            return new String[]{name, image};
+                        },
+                        i -> playJellyfinItem(host, auth, user, picks.get(i)),
+                        -1);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> { if (!isFinishing()) say("Jellyfin recommendations failed: " + error.getMessage()); });
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
+    /** Start a selected recommendation as a new Jellyfin playback session, preserving the server-only boundary. */
+    void playJellyfinItem(String host, String auth, String user, JSONObject selected) {
+        final String itemId = selected.optString("Id");
+        final String itemTitle = selected.optString("Name", "Jellyfin");
+        say("Preparing " + itemTitle + "…");
+        App.io.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL endpoint = new URL(host + "/Items/" + Uri.encode(itemId) + "/PlaybackInfo?UserId=" + Uri.encode(user));
+                connection = (HttpURLConnection) endpoint.openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(9000);
+                connection.setReadTimeout(15000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setRequestProperty("X-Emby-Token", auth);
+                connection.setRequestProperty("Authorization", "MediaBrowser Token=" + auth);
+                JSONObject body = new JSONObject().put("UserId", user).put("StartTimeTicks", 0);
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                int code = connection.getResponseCode();
+                java.io.InputStream input = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
+                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                if (input != null) {
+                    byte[] buffer = new byte[8192]; int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    input.close();
+                }
+                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+                JSONObject playback = new JSONObject(new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+                org.json.JSONArray sources = playback.optJSONArray("MediaSources");
+                if (sources == null || sources.length() == 0) throw new IOException("Jellyfin returned no media source");
+                JSONObject source = sources.optJSONObject(0);
+                if (source == null) throw new IOException("Jellyfin media source is empty");
+                String sourceId = source.optString("Id");
+                String streamUrl = source.optString("DirectPlayUrl");
+                if (streamUrl.isEmpty()) streamUrl = host + "/Videos/" + Uri.encode(itemId)
+                    + "/stream?static=true&MediaSourceId=" + Uri.encode(sourceId) + "&api_key=" + Uri.encode(auth);
+                else if (!streamUrl.startsWith("http")) streamUrl = host + (streamUrl.startsWith("/") ? "" : "/") + streamUrl;
+                org.json.JSONArray streams = source.optJSONArray("MediaStreams");
+                if (streams == null) streams = new org.json.JSONArray();
+                final String readyUrl = streamUrl;
+                final String readySourceId = sourceId;
+                final String streamJson = streams.toString();
+                runOnUiThread(() -> {
+                    Intent next = PlayerActivity.open(this, readyUrl, "", Collections.singletonMap("X-Emby-Token", auth), new ArrayList<>(), itemTitle);
+                    next.putExtra("jellyfinServer", host);
+                    next.putExtra("jellyfinToken", auth);
+                    next.putExtra("jellyfinUserId", user);
+                    next.putExtra("jellyfinItemId", itemId);
+                    next.putExtra("jellyfinMediaSourceId", readySourceId);
+                    next.putExtra("jellyfinPlaySessionId", playback.optString("PlaySessionId"));
+                    next.putExtra("jellyfinMediaStreams", streamJson);
+                    next.putExtra("jellyfinResumeMs", 0L);
+                    startActivity(next);
+                    finish();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> { if (!isFinishing()) say("Jellyfin playback failed: " + error.getMessage()); });
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
     }
 
     void moreShelf(List<Catalog.Title> l) {
