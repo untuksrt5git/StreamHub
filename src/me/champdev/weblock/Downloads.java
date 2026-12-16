@@ -1482,10 +1482,15 @@ final class Downloads {
                     c.setRequestProperty(key, h.getString(key));
                 }
             } catch (JSONException ignored) { }
-            try {
-                String cookie = CookieManager.getInstance().getCookie(cur);
-                if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
-            } catch (RuntimeException ignored) { }
+            // Only attach this WebView's cookies to the original request origin.
+            // A cross-origin redirect must not cause the downloader to attach a
+            // pre-existing login cookie for the redirect target.
+            if (sameAsOriginal) {
+                try {
+                    String cookie = CookieManager.getInstance().getCookie(cur);
+                    if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+                } catch (RuntimeException ignored) { }
+            }
             c.setRequestProperty("Accept-Encoding", "identity");
             if (from >= 0) c.setRequestProperty("Range", "bytes=" + from + "-" + (to >= 0 ? to : ""));
             int code;
