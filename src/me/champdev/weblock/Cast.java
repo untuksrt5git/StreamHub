@@ -246,13 +246,15 @@ final class Cast {
         try (Socket sock = s) {
             sock.setSoTimeout(10000);
             InputStream in = sock.getInputStream();
-            String[] req = line(in).split(" ");
-            if (req.length != 3 || !("GET".equals(req[0]) || "POST".equals(req[0]))) return;
-            int len = 0, headerCount = 0;
+            String requestLine = line(in);
+            String[] req = requestLine.split(" ");
+            if (req.length != 3 || !("GET".equals(req[0]) || "POST".equals(req[0]))
+                    || !req[1].startsWith("/") || !"HTTP/1.0".equals(req[2]) && !"HTTP/1.1".equals(req[2])) return;
+            int len = 0, headerCount = 0, headerBytes = 0;
             boolean contentLengthSeen = false;
             String authorization = "";
             for (String h; !(h = line(in)).isEmpty(); ) {
-                if (++headerCount > 40) return;
+                if (++headerCount > 40 || (headerBytes += h.length()) > 32 * 1024) return;
                 String lower = h.toLowerCase(java.util.Locale.ROOT);
                 if (lower.startsWith("content-length:")) {
                     if (contentLengthSeen) return;
@@ -286,7 +288,11 @@ final class Cast {
 
     static String line(InputStream in) throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
-        for (int c; (c = in.read()) != -1 && c != '\n'; ) if (c != '\r' && b.size() < 16384) b.write(c);
+        for (int c; (c = in.read()) != -1 && c != '\n'; ) {
+            if (c == '\r') continue;
+            if (b.size() >= 8192) throw new IOException("Cast request line/header exceeds 8 KB");
+            b.write(c);
+        }
         return b.toString("UTF-8");
     }
 
