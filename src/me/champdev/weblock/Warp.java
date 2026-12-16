@@ -7,6 +7,7 @@ import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewFeature;
 
 import java.io.BufferedReader;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -244,30 +245,87 @@ final class Warp {
     static InputStream openPublic(String url, int connectMs, int readMs, String referer) throws IOException {
         IOException directError;
         try {
-            HttpURLConnection c = connect(url, Proxy.NO_PROXY, connectMs, readMs);
-            applyPageHeaders(c, url, referer);
-            return c.getInputStream();
+            return openPublicWithProxy(url, connectMs, readMs, referer, Proxy.NO_PROXY);
         } catch (IOException direct) {
             directError = direct;
         }
         if (state != State.ON || port <= 0) throw directError;
-        HttpURLConnection c = connect(url, new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)), connectMs, readMs);
-        applyPageHeaders(c, url, referer);
         try {
-            return c.getInputStream();
+            return openPublicWithProxy(url, connectMs, readMs, referer,
+                new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)));
         } catch (IOException viaWarp) {
             viaWarp.addSuppressed(directError);
             throw viaWarp;
         }
     }
 
+    /** Manually follow redirects so cookies and Referer never leak to a different origin. */
+    private static InputStream openPublicWithProxy(String address, int connectMs, int readMs,
+            String initialReferer, Proxy proxy) throws IOException {
+        URL current = new URL(address);
+        String referer = initialReferer;
+        for (int hop = 0; hop <= 5; hop++) {
+            if (!("http".equalsIgnoreCase(current.getProtocol()) || "https".equalsIgnoreCase(current.getProtocol()))
+                    || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null)
+                throw new IOException("unsafe public resource URL");
+            HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);
+            c.setInstanceFollowRedirects(false);
+            applyPageHeaders(c, current.toString(), referer);
+            final int code;
+            try {
+                code = c.getResponseCode();
+            } catch (IOException error) {
+                c.disconnect();
+                throw error;
+            }
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = c.getHeaderField("Location");
+                if (location == null || location.trim().isEmpty() || hop == 5) {
+                    c.disconnect();
+                    throw new IOException("invalid or excessive public resource redirect");
+                }
+                URL next = new URL(current, location);
+                if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol())) {
+                    c.disconnect();
+                    throw new IOException("blocked HTTPS to HTTP resource redirect");
+                }
+                boolean same = sameHttpOrigin(current, next);
+                c.disconnect();
+                current = next;
+                if (!same) referer = "";
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                c.disconnect();
+                throw new IOException("public resource HTTP " + code);
+            }
+            try {
+                InputStream input = c.getInputStream();
+                return new FilterInputStream(input) {
+                    @Override public void close() throws IOException {
+                        try { super.close(); } finally { c.disconnect(); }
+                    }
+                };
+            } catch (IOException error) {
+                c.disconnect();
+                throw error;
+            }
+        }
+        throw new IOException("too many public resource redirects");
+    }
+
+    private static boolean sameHttpOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
     /**
      * Image hosts often use a different subdomain from the page (Supjav uses img.supjav.com).
-     * Cookies must therefore be looked up for the IMAGE URL, not just for the page Referer:
-     * CookieManager applies domain/path rules and returns cookies valid for that image host.
+     * Cookies are looked up for the IMAGE URL, so CookieManager applies its domain/path rules.
      */
     private static void applyPageHeaders(HttpURLConnection c, String imageUrl, String referer) {
-        c.setInstanceFollowRedirects(true);
         c.setRequestProperty("Accept", "image/webp,image/apng,image/svg+xml,image/jpeg,image/*,*/*;q=0.8");
         c.setRequestProperty("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7");
         c.setRequestProperty("Cache-Control", "no-cache");
@@ -275,7 +333,6 @@ final class Warp {
         try {
             android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
             String cookie = imageUrl == null ? null : cookies.getCookie(imageUrl);
-            if (cookie == null || cookie.isEmpty()) cookie = referer == null ? null : cookies.getCookie(referer);
             if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
         } catch (RuntimeException ignored) { }
     }
