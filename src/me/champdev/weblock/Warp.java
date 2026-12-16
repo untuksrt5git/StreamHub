@@ -260,6 +260,8 @@ final class Warp {
     }
 
     /** Manually follow redirects so cookies and Referer never leak to a different origin. */
+    private static final long MAX_PUBLIC_RESPONSE_BYTES = 64L * 1024L * 1024L;
+
     private static InputStream openPublicWithProxy(String address, int connectMs, int readMs,
             String initialReferer, Proxy proxy) throws IOException {
         URL current = new URL(address);
@@ -299,9 +301,33 @@ final class Warp {
                 c.disconnect();
                 throw new IOException("public resource HTTP " + code);
             }
+            long declaredLength = c.getContentLengthLong();
+            if (declaredLength > MAX_PUBLIC_RESPONSE_BYTES) {
+                c.disconnect();
+                throw new IOException("public resource exceeds the 64 MB response limit");
+            }
             try {
                 InputStream input = c.getInputStream();
                 return new FilterInputStream(input) {
+                    private long received;
+                    private void count(int n) throws IOException {
+                        if (n <= 0) return;
+                        received += n;
+                        if (received > MAX_PUBLIC_RESPONSE_BYTES) {
+                            try { close(); } catch (IOException ignored) { }
+                            throw new IOException("public resource exceeds the 64 MB response limit");
+                        }
+                    }
+                    @Override public int read() throws IOException {
+                        int value = super.read();
+                        if (value >= 0) count(1);
+                        return value;
+                    }
+                    @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+                        int n = super.read(buffer, offset, length);
+                        count(n);
+                        return n;
+                    }
                     @Override public void close() throws IOException {
                         try { super.close(); } finally { c.disconnect(); }
                     }
