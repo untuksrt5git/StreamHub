@@ -161,8 +161,7 @@ final class PublicMediaDataSource implements DataSource {
                     || lower.startsWith("proxy-") || lower.equals("transfer-encoding")
                     || lower.equals("te") || lower.equals("trailer") || lower.equals("upgrade")
                     || lower.equals("expect") || lower.equals("accept-encoding")
-                    || lower.equals("cookie") || lower.equals("authorization")
-                    || lower.equals("x-emby-token")) continue;
+                    || lower.equals("cookie")) continue;
             boolean safe = lower.equals("user-agent") || lower.equals("accept") || lower.equals("accept-language");
             if (sameOrigin || safe) {
                 connection.setRequestProperty(key, value);
