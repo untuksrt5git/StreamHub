@@ -938,9 +938,20 @@ public class WebActivity extends Activity {
     void openExternal(String url) {
         Intent i;
         try { i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME); } catch (Exception e) { return; }
+        // A page may ask to open an external link after a physical tap, but it must
+        // never turn that gesture into access to app/device files or a script/data URI.
+        Uri target = i.getData();
+        String scheme = target == null || target.getScheme() == null
+            ? "" : target.getScheme().toLowerCase(java.util.Locale.ROOT);
+        if (scheme.equals("file") || scheme.equals("content") || scheme.equals("javascript")
+                || scheme.equals("data") || scheme.equals("blob") || scheme.equals("streamhub"))
+            return;
         i.addCategory(Intent.CATEGORY_BROWSABLE);
         i.setComponent(null);
         i.setSelector(null);
+        // Do not honor launch flags supplied by an untrusted page's intent: URI grant
+        // and task-management flags are not needed for normal browsable deep links.
+        i.setFlags(0);
         try {
             startActivity(i);
         } catch (ActivityNotFoundException e) {
