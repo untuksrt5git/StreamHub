@@ -737,7 +737,7 @@ final class NuvioRuntime {
         // does not consistently negotiate/decode every encoding; request identity to keep JSON bytes intact.
         c.setRequestProperty("Accept-Encoding","identity");
         if(body!=null&&!body.isEmpty()&&!"GET".equalsIgnoreCase(c.getRequestMethod())&&!"HEAD".equalsIgnoreCase(c.getRequestMethod())){
-            c.setDoOutput(true);byte[] bytes=body.getBytes(StandardCharsets.UTF_8);c.getOutputStream().write(bytes);
+            c.setDoOutput(true);byte[] bytes=body.getBytes(StandardCharsets.UTF_8);try(java.io.OutputStream output=c.getOutputStream()){output.write(bytes);}
         }
         return c;
     }
