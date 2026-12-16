@@ -107,8 +107,10 @@ func main() {
 		fail(err.Error())
 	}
 	fmt.Printf("READY %d\n", ln.Addr().(*net.TCPAddr).Port)
-	tr := &http.Transport{DialContext: tnet.DialContext, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second}
-	http.Serve(ln, &proxy{tnet: tnet, rp: &httputil.ReverseProxy{Director: func(*http.Request) {}, Transport: tr, FlushInterval: -1}})
+	px := &proxy{tnet: tnet}
+	tr := &http.Transport{DialContext: px.dialPublic, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second}
+	px.rp = &httputil.ReverseProxy{Director: func(*http.Request) {}, Transport: tr, FlushInterval: -1}
+	http.Serve(ln, px)
 }
 
 func fail(msg string) {
@@ -350,13 +352,43 @@ type proxy struct {
 	rp   *httputil.ReverseProxy
 }
 
+// dialPublic resolves inside the WARP tunnel, rejects the entire answer set if
+// any address is non-public, then dials the chosen numeric IP. The HTTP
+// transport still owns the original URL hostname for TLS SNI/certificate checks;
+// CONNECT clients retain their own TLS hostname because only the TCP target is pinned.
+func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if literal, parseErr := netip.ParseAddr(strings.Trim(host, "[]")); parseErr == nil {
+		if err := validatePublicAnswers([]netip.Addr{literal}); err != nil {
+			return nil, err
+		}
+		return p.tnet.DialContext(ctx, network, net.JoinHostPort(literal.String(), port))
+	}
+	resolver := &net.Resolver{PreferGo: true, Dial: func(dnsCtx context.Context, dnsNetwork, dnsAddress string) (net.Conn, error) {
+		return p.tnet.DialContext(dnsCtx, dnsNetwork, dnsAddress)
+	}}
+	ips, err := resolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if err := validatePublicAnswers(ips); err != nil {
+		return nil, err
+	}
+	// Pin the actual socket to the checked address: no second hostname lookup
+	// occurs between validation and connect.
+	return p.tnet.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+}
+
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
 		p.rp.ServeHTTP(w, r)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	remote, err := p.tnet.DialContext(ctx, "tcp", r.Host)
+	remote, err := p.dialPublic(ctx, "tcp", r.Host)
 	cancel()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
