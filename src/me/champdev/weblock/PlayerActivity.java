@@ -2460,30 +2460,80 @@ public class PlayerActivity extends Activity {
         return label == null || label.trim().isEmpty() ? "Subtitle #" + number : label;
     }
 
+    String jellyfinTrackText(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT)
+            .replaceAll("[^a-z0-9]+", " ").trim();
+    }
+
+    boolean jellyfinCodecCompatible(String media3Mime, String jellyfinCodec) {
+        String mime = jellyfinTrackText(media3Mime);
+        String codec = jellyfinTrackText(jellyfinCodec);
+        if (mime.isEmpty() || codec.isEmpty()) return false;
+        if (mime.equals(codec) || mime.endsWith(" " + codec) || codec.endsWith(" " + mime)) return true;
+        if (mime.contains("eac3") && (codec.contains("eac3") || codec.contains("e ac 3"))) return true;
+        if (mime.contains("ac3") && codec.contains("ac3")) return true;
+        if (mime.contains("aac") && codec.contains("aac")) return true;
+        if (mime.contains("opus") && codec.contains("opus")) return true;
+        if (mime.contains("vorbis") && codec.contains("vorbis")) return true;
+        if (mime.contains("flac") && codec.contains("flac")) return true;
+        if (mime.contains("mp4a") && codec.contains("aac")) return true;
+        if (mime.contains("subrip") && (codec.contains("srt") || codec.contains("subrip"))) return true;
+        if (mime.contains("vtt") && codec.contains("vtt")) return true;
+        if (mime.contains("ssa") && (codec.contains("ssa") || codec.contains("ass"))) return true;
+        return false;
+    }
+
     int jellyfinIndexForFormat(int trackType, androidx.media3.common.Format format) {
         String wantedType = trackType == C.TRACK_TYPE_AUDIO ? "Audio" : "Subtitle";
         String lang = format.language == null ? "" : androidx.media3.common.util.Util.normalizeLanguageCode(format.language);
         String formatId = format.id == null ? "" : format.id.trim();
-        int languageMatch = -1;
-        int languageMatches = 0;
+        List<org.json.JSONObject> candidates = new ArrayList<>();
         for (int i = 0; i < jellyfinStreams.length(); i++) {
             org.json.JSONObject stream = jellyfinStreams.optJSONObject(i);
             if (stream == null || !wantedType.equalsIgnoreCase(stream.optString("Type"))) continue;
             int index = stream.optInt("Index", -1);
             if (index < 0) continue;
             String id = stream.optString("Id", "");
-            // Prefer an exact Media3/Jellyfin identifier match. This is essential when two tracks share a language.
+            // Explicit stream identifiers are authoritative, including IDs assigned to external subtitles.
             if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index))
                 || formatId.equals("jellyfin-" + index) || formatId.equals(id))) return index;
             String streamLang = stream.optString("Language", "");
             if (!lang.isEmpty() && !streamLang.isEmpty()
                 && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang)) {
-                languageMatch = index;
-                languageMatches++;
+                candidates.add(stream);
             }
         }
-        // Language alone is not a safe key: do not guess between duplicate-language tracks.
-        return languageMatches == 1 ? languageMatch : -1;
+        if (candidates.size() == 1) return candidates.get(0).optInt("Index", -1);
+        if (candidates.isEmpty()) return -1;
+
+        // When languages are duplicated, use metadata only to disambiguate; never select an arbitrary track.
+        String label = jellyfinTrackText(format.label);
+        if (!label.isEmpty()) {
+            List<org.json.JSONObject> byLabel = new ArrayList<>();
+            for (org.json.JSONObject stream : candidates) {
+                String display = jellyfinTrackText(stream.optString("DisplayTitle", ""));
+                String title = jellyfinTrackText(stream.optString("Title", ""));
+                if (label.equals(display) || label.equals(title) || display.equals(label) || title.equals(label)) byLabel.add(stream);
+            }
+            if (byLabel.size() == 1) return byLabel.get(0).optInt("Index", -1);
+            if (!byLabel.isEmpty()) candidates = byLabel;
+        }
+        if (trackType == C.TRACK_TYPE_AUDIO && format.channelCount > 0) {
+            List<org.json.JSONObject> byChannels = new ArrayList<>();
+            for (org.json.JSONObject stream : candidates) {
+                if (stream.optInt("Channels", -1) == format.channelCount) byChannels.add(stream);
+            }
+            if (byChannels.size() == 1) return byChannels.get(0).optInt("Index", -1);
+            if (!byChannels.isEmpty()) candidates = byChannels;
+        }
+        if (format.sampleMimeType != null && !format.sampleMimeType.isEmpty()) {
+            List<org.json.JSONObject> byCodec = new ArrayList<>();
+            for (org.json.JSONObject stream : candidates) {
+                if (jellyfinCodecCompatible(format.sampleMimeType, stream.optString("Codec", ""))) byCodec.add(stream);
+            }
+            if (byCodec.size() == 1) return byCodec.get(0).optInt("Index", -1);
+        }
+        return -1;
     }
 
     void pickTrack(Tracks tracks, int type, String name, boolean canOff) {
