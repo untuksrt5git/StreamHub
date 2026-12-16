@@ -141,7 +141,8 @@ public class PlayerActivity extends Activity {
     long jellyfinResumeTargetMs;
     int jellyfinAudioStreamIndex = -1, jellyfinSubtitleStreamIndex = -1;
     org.json.JSONArray jellyfinStreams = new org.json.JSONArray();
-    boolean jellyfinDefaultsApplied;
+    boolean jellyfinAudioDefaultApplied, jellyfinSubtitleDefaultApplied;
+    boolean jellyfinAudioManuallySelected, jellyfinSubtitleManuallySelected;
     final java.util.concurrent.ExecutorService jellyfinReportQueue = java.util.concurrent.Executors.newSingleThreadExecutor();
     int saveTicks;
     final Runnable tick = new Runnable() {
@@ -1710,6 +1711,7 @@ public class PlayerActivity extends Activity {
             @Override public void onTracksChanged(Tracks t) {
                 refreshChips();
                 if (getIntent().hasExtra("jellyfinItemId")) {
+                    applyJellyfinDefaultTracks();
                     syncJellyfinTrackIndexes();
                     if (jellyfinStarted && !isFinishing()) reportJellyfin("Progress");
                 }
@@ -2385,36 +2387,60 @@ public class PlayerActivity extends Activity {
     }
 
     void applyJellyfinDefaultTracks() {
-        if (jellyfinDefaultsApplied || player == null || jellyfinStreams == null) return;
-        jellyfinDefaultsApplied = true;
-        Tracks tracks = player.getCurrentTracks();
-        for (int streamType = 0; streamType < 2; streamType++) {
-            int mediaType = streamType == 0 ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_TEXT;
-            String wanted = streamType == 0 ? "Audio" : "Subtitle";
-            for (int si = 0; si < jellyfinStreams.length(); si++) {
-                org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
-                if (stream == null || !wanted.equalsIgnoreCase(stream.optString("Type")) || !stream.optBoolean("IsDefault", false)) continue;
-                int jellyfinIndex = stream.optInt("Index", -1);
-                TrackSelectionOverride match = null;
-                for (Tracks.Group group : tracks.getGroups()) {
-                    if (group.getType() != mediaType) continue;
-                    for (int ti = 0; ti < group.length; ti++) {
-                        if (!group.isTrackSupported(ti)) continue;
-                        if (jellyfinIndexForFormat(mediaType, group.getTrackFormat(ti)) == jellyfinIndex) {
-                            match = new TrackSelectionOverride(group.getMediaTrackGroup(), ti);
-                            break;
-                        }
-                    }
-                    if (match != null) break;
-                }
-                if (match != null) {
-                    androidx.media3.common.TrackSelectionParameters.Builder params = player.getTrackSelectionParameters().buildUpon()
-                        .clearOverridesOfType(mediaType).setTrackTypeDisabled(mediaType, false).addOverride(match);
-                    player.setTrackSelectionParameters(params.build());
-                }
+        if (player == null || jellyfinStreams == null) return;
+        applyJellyfinDefaultTrack(C.TRACK_TYPE_AUDIO, "Audio");
+        applyJellyfinDefaultTrack(C.TRACK_TYPE_TEXT, "Subtitle");
+    }
+
+    /**
+     * Wait for the corresponding Media3 track group before considering the server default.
+     * A failed/ambiguous mapping is retried on onTracksChanged; a manual user choice always wins.
+     */
+    void applyJellyfinDefaultTrack(int mediaType, String wanted) {
+        boolean audio = mediaType == C.TRACK_TYPE_AUDIO;
+        if (audio ? jellyfinAudioDefaultApplied || jellyfinAudioManuallySelected
+                  : jellyfinSubtitleDefaultApplied || jellyfinSubtitleManuallySelected) return;
+
+        org.json.JSONObject defaultStream = null;
+        for (int si = 0; si < jellyfinStreams.length(); si++) {
+            org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
+            if (stream != null && wanted.equalsIgnoreCase(stream.optString("Type"))
+                && stream.optBoolean("IsDefault", false)) {
+                defaultStream = stream;
                 break;
             }
         }
+        // No server-designated default: Media3's own selection is authoritative.
+        if (defaultStream == null) {
+            if (audio) jellyfinAudioDefaultApplied = true; else jellyfinSubtitleDefaultApplied = true;
+            return;
+        }
+
+        Tracks tracks = player.getCurrentTracks();
+        boolean groupAvailable = false;
+        boolean supportedTrackAvailable = false;
+        TrackSelectionOverride match = null;
+        int jellyfinIndex = defaultStream.optInt("Index", -1);
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != mediaType) continue;
+            groupAvailable = true;
+            for (int ti = 0; ti < group.length; ti++) {
+                if (!group.isTrackSupported(ti)) continue;
+                supportedTrackAvailable = true;
+                if (jellyfinIndexForFormat(mediaType, group.getTrackFormat(ti)) == jellyfinIndex) {
+                    match = new TrackSelectionOverride(group.getMediaTrackGroup(), ti);
+                    break;
+                }
+            }
+            if (match != null) break;
+        }
+        // Do not lock the default as "applied" while tracks are still arriving or mapping is ambiguous.
+        if (!groupAvailable || !supportedTrackAvailable || match == null) return;
+
+        androidx.media3.common.TrackSelectionParameters.Builder params = player.getTrackSelectionParameters().buildUpon()
+            .clearOverridesOfType(mediaType).setTrackTypeDisabled(mediaType, false).addOverride(match);
+        player.setTrackSelectionParameters(params.build());
+        if (audio) jellyfinAudioDefaultApplied = true; else jellyfinSubtitleDefaultApplied = true;
     }
 
     void syncJellyfinTrackIndexes() {
@@ -2430,9 +2456,9 @@ public class PlayerActivity extends Activity {
                 if (type == C.TRACK_TYPE_TEXT && subtitle < 0) subtitle = index;
             }
         }
-        // A disabled/unmapped track must clear the previous index; never report a stale stream to Jellyfin.
-        jellyfinAudioStreamIndex = audio;
-        jellyfinSubtitleStreamIndex = subtitle;
+        // Preserve explicit user selections, including Off (null on the Jellyfin session payload).
+        if (!jellyfinAudioManuallySelected) jellyfinAudioStreamIndex = audio;
+        if (!jellyfinSubtitleManuallySelected) jellyfinSubtitleStreamIndex = subtitle;
     }
 
     String jellyfinSubtitleMetadataLabel(org.json.JSONObject stream, int index, boolean external) {
@@ -2592,8 +2618,16 @@ public class PlayerActivity extends Activity {
             if (picks.get(i) == null) b.setTrackTypeDisabled(type, true); else b.setTrackTypeDisabled(type, false).addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
             if (getIntent().hasExtra("jellyfinItemId")) {
-                if (type == C.TRACK_TYPE_AUDIO) jellyfinAudioStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
-                if (type == C.TRACK_TYPE_TEXT) jellyfinSubtitleStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                if (type == C.TRACK_TYPE_AUDIO) {
+                    jellyfinAudioManuallySelected = true;
+                    jellyfinAudioDefaultApplied = true;
+                    jellyfinAudioStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                }
+                if (type == C.TRACK_TYPE_TEXT) {
+                    jellyfinSubtitleManuallySelected = true;
+                    jellyfinSubtitleDefaultApplied = true;
+                    jellyfinSubtitleStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                }
                 reportJellyfin("Progress");
             }
             // A language picked for the audio becomes the one every next video starts in, when it has it
