@@ -150,7 +150,8 @@ final class PunchPlay {
     /** POSTs JSON, naming the app in the User-Agent. status[0] = HTTP code, status[1] = Retry-After seconds (5 if missing). Returns the reply, also on errors. */
     private static String call(String path, JSONObject body, int[] status, String token) throws IOException {
         String endpoint = API + path;
-        NuvioNetworkGuard.validate(new java.net.URL(endpoint));
+        try { NuvioNetworkGuard.validate(new java.net.URL(endpoint)); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe PunchPlay API destination", blocked); }
         HttpURLConnection c = Warp.open(endpoint);
         // Playback tokens must not be replayed to a redirect destination.
         c.setInstanceFollowRedirects(false);
