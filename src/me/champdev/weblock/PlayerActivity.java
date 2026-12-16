@@ -318,7 +318,12 @@ public class PlayerActivity extends Activity {
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setRequestProperty("X-Emby-Token", auth);
                 connection.setRequestProperty("Authorization", "MediaBrowser Token=" + auth);
-                JSONObject body = new JSONObject().put("UserId", user).put("StartTimeTicks", 0);
+                long resumeTicks = selected.optJSONObject("UserData") == null ? 0
+                    : selected.optJSONObject("UserData").optLong("PlaybackPositionTicks", 0);
+                long runtimeTicks = selected.optLong("RunTimeTicks", 0);
+                if (selected.optJSONObject("UserData") != null && selected.optJSONObject("UserData").optBoolean("Played", false)) resumeTicks = 0;
+                if (runtimeTicks > 0 && resumeTicks >= runtimeTicks - 300000000L) resumeTicks = 0;
+                JSONObject body = new JSONObject().put("UserId", user).put("StartTimeTicks", Math.max(0, resumeTicks));
                 try (java.io.OutputStream output = connection.getOutputStream()) {
                     output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
@@ -355,7 +360,7 @@ public class PlayerActivity extends Activity {
                     next.putExtra("jellyfinMediaSourceId", readySourceId);
                     next.putExtra("jellyfinPlaySessionId", playback.optString("PlaySessionId"));
                     next.putExtra("jellyfinMediaStreams", streamJson);
-                    next.putExtra("jellyfinResumeMs", 0L);
+                    next.putExtra("jellyfinResumeMs", Math.max(0, resumeTicks / 10000L));
                     startActivity(next);
                     finish();
                 });
@@ -2375,8 +2380,9 @@ public class PlayerActivity extends Activity {
                 if (type == C.TRACK_TYPE_TEXT && subtitle < 0) subtitle = index;
             }
         }
-        if (audio >= 0) jellyfinAudioStreamIndex = audio;
-        if (subtitle >= 0) jellyfinSubtitleStreamIndex = subtitle;
+        // A disabled/unmapped track must clear the previous index; never report a stale stream to Jellyfin.
+        jellyfinAudioStreamIndex = audio;
+        jellyfinSubtitleStreamIndex = subtitle;
     }
 
     String jellyfinSubtitleMetadataLabel(org.json.JSONObject stream, int index, boolean external) {
@@ -2408,19 +2414,26 @@ public class PlayerActivity extends Activity {
         String wantedType = trackType == C.TRACK_TYPE_AUDIO ? "Audio" : "Subtitle";
         String lang = format.language == null ? "" : androidx.media3.common.util.Util.normalizeLanguageCode(format.language);
         String formatId = format.id == null ? "" : format.id.trim();
-        int fallback = -1;
+        int languageMatch = -1;
+        int languageMatches = 0;
         for (int i = 0; i < jellyfinStreams.length(); i++) {
             org.json.JSONObject stream = jellyfinStreams.optJSONObject(i);
             if (stream == null || !wantedType.equalsIgnoreCase(stream.optString("Type"))) continue;
             int index = stream.optInt("Index", -1);
+            if (index < 0) continue;
             String id = stream.optString("Id", "");
-            if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index)) || formatId.equals("jellyfin-" + index) || formatId.equals(id))) return index;
+            // Prefer an exact Media3/Jellyfin identifier match. This is essential when two tracks share a language.
+            if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index))
+                || formatId.equals("jellyfin-" + index) || formatId.equals(id))) return index;
             String streamLang = stream.optString("Language", "");
-            if (!lang.isEmpty() && !streamLang.isEmpty() && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang)) {
-                if (fallback < 0) fallback = index;
+            if (!lang.isEmpty() && !streamLang.isEmpty()
+                && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang)) {
+                languageMatch = index;
+                languageMatches++;
             }
         }
-        return fallback;
+        // Language alone is not a safe key: do not guess between duplicate-language tracks.
+        return languageMatches == 1 ? languageMatch : -1;
     }
 
     void pickTrack(Tracks tracks, int type, String name, boolean canOff) {
