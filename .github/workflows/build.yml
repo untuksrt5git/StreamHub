@@ -3,7 +3,7 @@ run-name: "StreamHub — Android APK & WARP Validation"
 
 on:
   push:
-    branches: [main, feature/streamhub-foundation, feature/github-website-sync]
+    branches: [main, feature/streamhub-foundation, feature/github-website-sync, refactor/jellyfin-extraction]
   pull_request:
   workflow_dispatch:
 
