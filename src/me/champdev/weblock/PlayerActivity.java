@@ -1488,6 +1488,11 @@ public class PlayerActivity extends Activity {
     }
 
 
+    private static String safeHost(String address) {
+        try { return new URL(address).getHost(); }
+        catch (Exception ignored) { return "unknown"; }
+    }
+
     void startPlayer(String url) {
         if (getIntent().hasExtra("jellyfinItemId")) {
             try { JellyfinNetworkPolicy.validateMedia(this, getIntent().getStringExtra("jellyfinServer"), url); }
@@ -1872,10 +1877,10 @@ public class PlayerActivity extends Activity {
                             }
                         }
                     } catch (Exception fallbackError) {
-                        Log.w(TAG, "Nuvio source failover unavailable", fallbackError);
+                        Log.w(TAG, "Nuvio source failover unavailable (" + fallbackError.getClass().getSimpleName() + ")");
                     }
                 }
-                Log.w(TAG, "playback error code=" + e.getErrorCodeName() + " addon=" + getIntent().getBooleanExtra("addon_stream", false), e);
+                Log.w(TAG, "playback error code=" + e.getErrorCodeName() + " addon=" + getIntent().getBooleanExtra("addon_stream", false));
                 // which request failed and how: the answer's status, its address and what was sent with it
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
                     if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
@@ -3342,7 +3347,7 @@ public class PlayerActivity extends Activity {
                     local.add(config.build());
                 } catch (Exception e) {
                     failed.add(label + ": " + (e.getMessage() == null ? "unduhan gagal" : e.getMessage()));
-                    Log.w(TAG, "add-on subtitle download failed: " + address, e);
+                    Log.w(TAG, "add-on subtitle download failed for host=" + safeHost(address));
                 }
             }
             runOnUiThread(() -> {
@@ -3791,12 +3796,12 @@ public class PlayerActivity extends Activity {
                         while ((count = errorStream.read(chunk)) != -1 && total < 1024) { int keep = Math.min(count, 1024 - total); buffer.write(chunk, 0, keep); total += keep; }
                         detail = new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8); errorStream.close();
                     }
-                    Log.w(TAG, "Jellyfin " + event + " HTTP " + response + " " + detail);
+                    Log.w(TAG, "Jellyfin " + event + " HTTP " + response);
                     if (event.equals("Playing")) jellyfinStartPending = false;
                 }
             } catch (Exception error) {
                 if (event.equals("Playing")) jellyfinStartPending = false;
-                Log.w(TAG, "Jellyfin " + event + " report failed: " + error.getMessage());
+                Log.w(TAG, "Jellyfin " + event + " report failed (" + error.getClass().getSimpleName() + ")");
             } finally {
                 if (connection != null) connection.disconnect();
                 if (event.equals("Stopped")) jellyfinReportQueue.shutdown();
