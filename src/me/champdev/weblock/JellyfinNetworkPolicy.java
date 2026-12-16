@@ -82,6 +82,15 @@ final class JellyfinNetworkPolicy {
         }
     }
 
+    /** Allows the generic image loader to use only the already configured Jellyfin origin on the active Wi-Fi. */
+    static void validateConfiguredMedia(Context context, URL media) throws Exception {
+        android.content.SharedPreferences prefs = context.getSharedPreferences("jellyfin", Context.MODE_PRIVATE);
+        String configured = prefs.getString("server", "");
+        if (configured == null || configured.trim().isEmpty())
+            throw new SecurityException("No Jellyfin server is configured");
+        validateMedia(context, configured, media.toExternalForm());
+    }
+
     static void validateMedia(Context context, String serverAddress, String mediaAddress) throws Exception {
         validate(context, serverAddress);
         URL server = new URL(serverAddress);
