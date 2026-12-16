@@ -347,14 +347,25 @@ public class PlayerActivity extends Activity {
                 JSONObject source = sources.optJSONObject(0);
                 if (source == null) throw new IOException("Jellyfin media source is empty");
                 String sourceId = source.optString("Id");
-                String streamUrl = source.optString("DirectPlayUrl");
-                if (streamUrl.isEmpty()) streamUrl = host + "/Videos/" + Uri.encode(itemId)
-                    + "/stream?static=true&MediaSourceId=" + Uri.encode(sourceId) + "&api_key=" + Uri.encode(auth);
-                else if (!streamUrl.startsWith("http")) streamUrl = host + (streamUrl.startsWith("/") ? "" : "/") + streamUrl;
+                boolean supportsDirectPlay = source.optBoolean("SupportsDirectPlay", false);
+                String transcodeUrl = source.optString("TranscodingUrl");
+                String streamUrl;
+                String playMethod;
+                if (!supportsDirectPlay && !transcodeUrl.isEmpty()) {
+                    streamUrl = transcodeUrl;
+                    playMethod = "Transcode";
+                } else {
+                    streamUrl = source.optString("DirectPlayUrl");
+                    playMethod = "DirectPlay";
+                    if (streamUrl.isEmpty()) streamUrl = host + "/Videos/" + Uri.encode(itemId)
+                        + "/stream?static=true&MediaSourceId=" + Uri.encode(sourceId) + "&api_key=" + Uri.encode(auth);
+                }
+                if (!streamUrl.startsWith("http")) streamUrl = host + (streamUrl.startsWith("/") ? "" : "/") + streamUrl;
                 org.json.JSONArray streams = source.optJSONArray("MediaStreams");
                 if (streams == null) streams = new org.json.JSONArray();
                 final String readyUrl = streamUrl;
                 final String readySourceId = sourceId;
+                final String readyPlayMethod = playMethod;
                 final String streamJson = streams.toString();
                 final long readyResumeMs = Math.max(0, resumeTicks / 10000L);
                 runOnUiThread(() -> {
@@ -365,6 +376,7 @@ public class PlayerActivity extends Activity {
                     next.putExtra("jellyfinItemId", itemId);
                     next.putExtra("jellyfinMediaSourceId", readySourceId);
                     next.putExtra("jellyfinPlaySessionId", playback.optString("PlaySessionId"));
+                    next.putExtra("jellyfinPlayMethod", readyPlayMethod);
                     next.putExtra("jellyfinMediaStreams", streamJson);
                     next.putExtra("jellyfinResumeMs", readyResumeMs);
                     startActivity(next);
@@ -3493,8 +3505,10 @@ public class PlayerActivity extends Activity {
                 // The single-thread queue guarantees Playing completes before queued Progress/Stopped.
                 // Do not send session events if the initial Playing request failed.
                 if (!event.equals("Playing") && !jellyfinStarted) return;
+                String playMethod = in.getStringExtra("jellyfinPlayMethod");
+                if (playMethod == null || playMethod.isEmpty()) playMethod = "DirectPlay";
                 JSONObject body = new JSONObject().put("ItemId", itemId)
-                    .put("PositionTicks", positionTicks).put("PlayMethod", "DirectPlay")
+                    .put("PositionTicks", positionTicks).put("PlayMethod", playMethod)
                     .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
                 body.put("AudioStreamIndex", jellyfinAudioStreamIndex >= 0 ? jellyfinAudioStreamIndex : org.json.JSONObject.NULL);
                 body.put("SubtitleStreamIndex", jellyfinSubtitleStreamIndex >= 0 ? jellyfinSubtitleStreamIndex : org.json.JSONObject.NULL);
