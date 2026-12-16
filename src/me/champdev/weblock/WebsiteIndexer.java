@@ -163,6 +163,8 @@ final class WebsiteIndexer {
             }
             HttpURLConnection connection = Warp.connect(current.toString(), Warp.proxyFor(current.getHost()), connectMs, readMs);
             connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
+            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml");
             int status;
             try { status = connection.getResponseCode(); }
             catch (Exception error) { connection.disconnect(); throw error; }
@@ -207,8 +209,6 @@ final class WebsiteIndexer {
             c = openSafe(address, (int) TIMEOUT, (int) TIMEOUT, true);
             c.setConnectTimeout((int) TIMEOUT);
             c.setReadTimeout((int) TIMEOUT);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
             int code = c.getResponseCode();
             String type = c.getContentType();
             if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
