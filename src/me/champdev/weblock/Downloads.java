@@ -59,6 +59,7 @@ import javax.crypto.spec.SecretKeySpec;
 final class Downloads {
     static final String TAG = "Downloads";
     static final int DEFAULT_CONNS = 4, MAX_CONNS = 8, PARALLEL = 2;   // PARALLEL: downloads running at once, the rest wait
+    private static final long MAX_RESOURCE_BYTES = 64L * 1024L * 1024L; // HLS/DASH segment, init map or key response
 
     static final class Item {
         String id, name, url, headers = "{}", kind = "", status = "queued", error = "", ext = "", out = "", path = "";   // path: where the file is, to show
@@ -1519,6 +1520,8 @@ final class Downloads {
 
     /** A whole resource, or `len` bytes of it from `from`: a piece of an HLS or DASH stream that is a range of a bigger file. */
     private static byte[] get(Item it, String url, long from, long len) throws IOException {
+        if (from >= 0 && (len <= 0 || len > MAX_RESOURCE_BYTES))
+            throw new IOException("Media segment range exceeds the 64 MB resource limit");
         IOException last = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             if (it.stop) throw new Stopped();
@@ -1529,12 +1532,15 @@ final class Downloads {
                 if (from >= 0 ? code != 206 : code != 200 && code != 206)   // a server that ignores the range sends the whole file: not read into memory
                     throw new IOException("HTTP " + code + (from >= 0 ? " (the site does not allow ranges)" : ""));
                 long size = from >= 0 ? len : c.getContentLengthLong();   // sized up front: a growing buffer doubles and copies, twice the memory of the piece
-                ByteArrayOutputStream out = new ByteArrayOutputStream(size > 0 && size < (64 << 20) ? (int) size : 1 << 16);
+                if (size > MAX_RESOURCE_BYTES) throw new IOException("Media segment exceeds the 64 MB resource limit");
+                ByteArrayOutputStream out = new ByteArrayOutputStream(size > 0 ? (int) size : 1 << 16);
                 byte[] b = new byte[65536];
                 int n;
                 try (InputStream in = c.getInputStream()) {
                     while ((n = in.read(b)) > 0) {
                         if (it.stop) throw new Stopped();
+                        if ((long) out.size() + n > MAX_RESOURCE_BYTES)
+                            throw new IOException("Media segment exceeds the 64 MB resource limit");
                         out.write(b, 0, n);
                     }
                 }
