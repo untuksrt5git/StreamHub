@@ -71,7 +71,9 @@ final class WebsiteIndexer {
                 Task task = queue.remove(0);
                 String key = cleanUrl(task.url);
                 if (!visited.add(key)) continue;
-                Page page = fetch(task.url);
+                // Only the URL explicitly supplied as the site root may target a LAN host.
+                // Crawled links from that page must pass the public-destination guard.
+                Page page = fetch(task.url, task.depth == 0);
                 checked++;
                 if (page == null) { failed++; continue; }
                 if (task.depth == 0) rootHost = host(new URL(page.url).getHost()); // follow a site's redirect before crawling its new domain
@@ -156,8 +158,11 @@ final class WebsiteIndexer {
         if (address == null || address.length() > 8192) throw new java.io.IOException("Site URL is missing or too long");
         URL initial = new URL(address), current = initial;
         validateHttpUrl(initial);
+        // LAN access is an exception only for a site root deliberately entered by the user,
+        // and only when every resolved address for that root is local/private.
+        boolean explicitPrivateRoot = allowPrivateInitial && resolvesOnlyToPrivateAddresses(initial);
         for (int hop = 0; hop <= 5; hop++) {
-            if (!allowPrivateInitial || !sameHost(initial, current)) {
+            if (!explicitPrivateRoot || !sameHost(initial, current)) {
                 try { NuvioNetworkGuard.validate(current); }
                 catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
             }
@@ -201,10 +206,22 @@ final class WebsiteIndexer {
             && a.getHost().equalsIgnoreCase(b.getHost());
     }
 
-    private static Page fetch(String address) {
+    private static boolean resolvesOnlyToPrivateAddresses(URL url) {
+        try {
+            java.net.InetAddress[] addresses = java.net.InetAddress.getAllByName(url.getHost());
+            if (addresses.length == 0) return false;
+            for (java.net.InetAddress address : addresses) {
+                if (!(address.isAnyLocalAddress() || address.isLoopbackAddress()
+                        || address.isLinkLocalAddress() || address.isSiteLocalAddress())) return false;
+            }
+            return true;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static Page fetch(String address, boolean allowPrivateInitial) {
         HttpURLConnection c = null;
         try {
-            c = openSafe(address, (int) TIMEOUT, (int) TIMEOUT, true);
+            c = openSafe(address, (int) TIMEOUT, (int) TIMEOUT, allowPrivateInitial);
             int code = c.getResponseCode();
             String type = c.getContentType();
             if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
