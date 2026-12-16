@@ -42,6 +42,7 @@ public final class JellyfinActivity extends Activity {
     Spinner sortSpinner;
     String searchTerm = "", sortBy = "SortName";
     TextView loadMoreButton;
+    ScrollView libraryScroll;
     boolean pageLoading = false, spinnerReady = false, controlsExpanded = false;
     int requestGeneration = 0;
     final String deviceId = "StreamHub-Jellyfin-Android";
@@ -207,25 +208,40 @@ public final class JellyfinActivity extends Activity {
         root.addView(controls);
 
         ScrollView sc = new ScrollView(this);
+        libraryScroll = sc;
         sc.setFillViewport(false);
         sc.setClipToPadding(false);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(2), dp(4), dp(2), dp(18));
+        list.setPadding(dp(2), dp(4), dp(2), dp(landscape ? 84 : 96));
         sc.addView(list);
         root.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(bg());
         if (landscape) {
-            FrameLayout frame = new FrameLayout(this);
-            frame.setBackgroundColor(bg());
             int maxContentWidth = dp(1240);
             int availableWidth = getResources().getDisplayMetrics().widthPixels - dp(28);
             FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
                 Math.min(maxContentWidth, availableWidth), -1, Gravity.CENTER);
             frame.addView(root, contentLp);
-            setContentView(frame);
         } else {
-            setContentView(root);
+            frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
         }
+
+        // Floating shortcut appears after scrolling and returns the library to its top.
+        TextView backToTop = actionChip("↑  Top", 13, accent());
+        backToTop.setTextColor(0xFFFFFFFF);
+        backToTop.setElevation(dp(8));
+        backToTop.setVisibility(android.view.View.GONE);
+        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
+            -2, -2, Gravity.BOTTOM | Gravity.END);
+        topLp.setMargins(0, 0, dp(20), dp(22));
+        frame.addView(backToTop, topLp);
+        backToTop.setOnClickListener(v -> libraryScroll.smoothScrollTo(0, 0));
+        sc.setOnScrollChangeListener((android.view.View v, int x, int y, int oldX, int oldY) -> {
+            backToTop.setVisibility(y > dp(360) ? android.view.View.VISIBLE : android.view.View.GONE);
+        });
+        setContentView(frame);
         getWindow().setStatusBarColor(bg());
         getWindow().setNavigationBarColor(bg());
     }
