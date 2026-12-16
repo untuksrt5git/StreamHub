@@ -51,12 +51,20 @@ jobs:
 
       # v2.12.0 -> versionName 2.12.0, versionCode 21200 (always rises with the tag)
       - name: Version from the tag
+        shell: bash
         run: |
+          set -euo pipefail
           V="${GITHUB_REF_NAME#v}"
-          IFS=. read -r MA MI PA <<< "$V"
-          PA="${PA%%[^0-9]*}"
-          echo "VERSION_NAME=$V" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=$((MA * 10000 + MI * 100 + ${PA:-0}))" >> "$GITHUB_ENV"
+          if [[ ! "$V" =~ ^([0-9]{1,2})\\.([0-9]{1,2})\\.([0-9]{1,2})$ ]]; then
+            echo "::error::Release tag must be vMAJOR.MINOR.PATCH (each component 0-99)"
+            exit 1
+          fi
+          MA="${BASH_REMATCH[1]}"
+          MI="${BASH_REMATCH[2]}"
+          PA="${BASH_REMATCH[3]}"
+          CODE=$((10#$MA * 10000 + 10#$MI * 100 + 10#$PA))
+          printf 'VERSION_NAME=%s\\n' "$V" >> "$GITHUB_ENV"
+          printf 'VERSION_CODE=%s\\n' "$CODE" >> "$GITHUB_ENV"
 
       # The version's section of CHANGELOG.md becomes the release notes
       - name: Release notes
