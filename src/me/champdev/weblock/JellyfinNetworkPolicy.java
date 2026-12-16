@@ -28,7 +28,16 @@ final class JellyfinNetworkPolicy {
     }
 
     static void validate(Context context, URL url) throws Exception {
-        if (url == null || (!"http".equalsIgnoreCase(url.getProtocol()) && !"https".equalsIgnoreCase(url.getProtocol()))
+        validatedWifiNetwork(context, url);
+    }
+
+    /**
+     * Validate and return the exact active Wi-Fi Network used for the request.
+     * Returning the Network prevents a second active-network lookup between
+     * validation and opening the connection if Android changes connectivity.
+     */
+    private static Network validatedWifiNetwork(Context context, URL url) throws Exception {
+        if (context == null || url == null || (!"http".equalsIgnoreCase(url.getProtocol()) && !"https".equalsIgnoreCase(url.getProtocol()))
                 || url.getHost() == null || url.getHost().trim().isEmpty() || url.getUserInfo() != null
                 || url.toExternalForm().length() > 8192)
             throw new SecurityException("Invalid Jellyfin server URL");
@@ -37,13 +46,12 @@ final class JellyfinNetworkPolicy {
         if (cm == null) throw new SecurityException("Wi-Fi network state is unavailable");
 
         if (android.os.Build.VERSION.SDK_INT >= 23) {
-            Network active = cm.getActiveNetwork();
+            final Network active = cm.getActiveNetwork();
             NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
             if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
                 throw new SecurityException("Jellyfin is available only while connected to the same Wi-Fi network");
-            // Resolve on the exact active Wi-Fi network that will carry the request.
-            // This avoids validating a public/default-network DNS answer and then
-            // opening the connection on a different network with another DNS answer.
+            // Resolve and inspect routes on the same Network object that will open
+            // the socket. Never validate on one network and connect on another.
             InetAddress[] addresses = active.getAllByName(url.getHost());
             if (addresses.length == 0) throw new SecurityException("Jellyfin server did not resolve on Wi-Fi");
             LinkProperties links = cm.getLinkProperties(active);
@@ -61,7 +69,7 @@ final class JellyfinNetworkPolicy {
                 if (!onWifiSubnet)
                     throw new SecurityException("Jellyfin server is not on the connected Wi-Fi subnet");
             }
-            return;
+            return active;
         }
 
         NetworkInfo active = cm.getActiveNetworkInfo();
@@ -85,18 +93,15 @@ final class JellyfinNetworkPolicy {
             }
             if (!onWifiSubnet) throw new SecurityException("Jellyfin server is not on the connected Wi-Fi subnet");
         }
+        return null;
     }
 
-    /** Open the validated endpoint on the active Wi-Fi network, not an implicit default route. */
+    /** Open on the exact Wi-Fi Network instance that passed validation. */
     static java.net.HttpURLConnection openConnection(Context context, URL url) throws Exception {
-        validate(context, url);
+        Network validated = validatedWifiNetwork(context, url);
         if (android.os.Build.VERSION.SDK_INT >= 23) {
-            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            Network active = cm == null ? null : cm.getActiveNetwork();
-            NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
-            if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
-                throw new SecurityException("Jellyfin is available only while connected to the same Wi-Fi network");
-            return (java.net.HttpURLConnection) active.openConnection(url);
+            if (validated == null) throw new SecurityException("Validated Wi-Fi network is unavailable");
+            return (java.net.HttpURLConnection) validated.openConnection(url);
         }
         return (java.net.HttpURLConnection) url.openConnection();
     }
