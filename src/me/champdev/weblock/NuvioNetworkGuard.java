@@ -15,7 +15,9 @@ final class NuvioNetworkGuard {
         String host = url.getHost();
         if (host == null || host.trim().isEmpty()) throw new SecurityException("URL host is missing");
         String name = host.toLowerCase(java.util.Locale.ROOT);
-        if ("localhost".equals(name) || name.endsWith(".localhost") || name.endsWith(".local")
+        // DNS treats a terminal dot as the absolute form of the same name.
+        while (name.endsWith(".")) name = name.substring(0, name.length() - 1);
+        if (name.isEmpty() || "localhost".equals(name) || name.endsWith(".localhost") || name.endsWith(".local")
                 || name.endsWith(".internal") || name.endsWith(".lan") || name.endsWith(".home.arpa"))
             throw new SecurityException("Local network destinations are blocked");
         InetAddress[] addresses = InetAddress.getAllByName(host);
@@ -35,6 +37,7 @@ final class NuvioNetworkGuard {
             if (a == 0 || a >= 224) return true; // "this" network, multicast and reserved
             if (a == 100 && second >= 64 && second <= 127) return true; // shared address space (100.64/10)
             if (a == 192 && second == 0) return true; // IETF protocol assignments (192.0.0/24)
+            if (a == 192 && second == 0 && third == 2) return true; // TEST-NET-1 documentation
             if (a == 192 && second == 88 && third == 99) return true; // deprecated 6to4 relay anycast
             if (a == 198 && (second == 18 || second == 19 || (second == 51 && third == 100))) return true;
             if (a == 203 && second == 0 && third == 113) return true; // documentation
@@ -50,6 +53,7 @@ final class NuvioNetworkGuard {
             if (first == 0x20 && second == 0x01 && (b[2] & 255) == 0x0d && (b[3] & 255) == 0xb8)
                 return true; // documentation prefix (2001:db8::/32)
             if (first == 0x20 && second == 0x02) return true; // 6to4 (2002::/16), may tunnel to private IPv4
+            if (first == 0x3f && (second & 0xf0) == 0xf0) return true; // IPv6 documentation prefix (3fff::/20)
         }
         return false;
     }
