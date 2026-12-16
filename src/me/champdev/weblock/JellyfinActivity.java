@@ -368,7 +368,7 @@ public final class JellyfinActivity extends Activity {
         String requestUrl = base + path + (extraQuery == null || extraQuery.isEmpty() ? "" : "?" + extraQuery);
         URL endpoint = new URL(requestUrl);
         JellyfinNetworkPolicy.validate(this, endpoint);
-        HttpURLConnection c = (HttpURLConnection) endpoint.openConnection();
+        HttpURLConnection c = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, endpoint);
         try {
             c.setRequestMethod(method);
             c.setConnectTimeout(9000);
@@ -442,7 +442,7 @@ public final class JellyfinActivity extends Activity {
             boolean sameOrigin = true;
             if ("https".equalsIgnoreCase(origin.getProtocol()) && !"https".equalsIgnoreCase(protocol))
                 throw new SecurityException("Jellyfin image redirect downgraded HTTPS");
-            HttpURLConnection conn = (HttpURLConnection) current.openConnection();
+            HttpURLConnection conn = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, current);
             try {
                 conn.setConnectTimeout(9000);
                 conn.setReadTimeout(15000);
