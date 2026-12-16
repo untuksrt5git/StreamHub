@@ -17,6 +17,15 @@ public class DownloadsTest {
 
     public static void main(String[] a) {
         try {
+            check("safe same-origin provider header", Downloads.allowDownloadHeader("X-Playback-Token", "abc123", true), true);
+            check("safe cross-origin accept header", Downloads.allowDownloadHeader("Accept", "video/*", false), true);
+            check("cross-origin custom header stripped", Downloads.allowDownloadHeader("X-Playback-Token", "abc123", false), false);
+            check("CRLF header injection rejected", Downloads.allowDownloadHeader("X-Test", "ok\\r\\nHost: 127.0.0.1", true), false);
+            check("host override rejected", Downloads.allowDownloadHeader("Host", "127.0.0.1", true), false);
+            check("content length override rejected", Downloads.allowDownloadHeader("Content-Length", "0", true), false);
+            check("transfer encoding override rejected", Downloads.allowDownloadHeader("Transfer-Encoding", "chunked", true), false);
+            check("proxy authorization rejected", Downloads.allowDownloadHeader("Proxy-Authorization", "secret", true), false);
+            check("cookie header rejected", Downloads.allowDownloadHeader("Cookie", "session=secret", true), false);
             java.net.URL origin = new java.net.URL("https://media.example/video.m3u8");
             check("cookie stays on exact origin", Downloads.shouldAttachWebViewCookies(origin,
                 new java.net.URL("https://MEDIA.example/segment.ts")), true);
