@@ -260,6 +260,16 @@ public final class SiteScanActivity extends Activity {
             }
         });
         web.setWebViewClient(new WebViewClient(){
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
+                String scheme = String.valueOf(request.getUrl().getScheme()).toLowerCase(Locale.ROOT);
+                if (!scheme.equals("http") && !scheme.equals("https")) return null;
+                try { NuvioNetworkGuard.validate(new java.net.URL(request.getUrl().toString())); }
+                catch (Exception blockedPrivateDestination) {
+                    android.util.Log.w("StreamHubScan", "Blocked private/LAN page resource: " + request.getUrl().getHost());
+                    return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                }
+                return null;
+            }
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){
                 resourceHttpErrors=0;resourceNetworkErrors=0;lastResourceFailure="";autoMainFrameErrorCode=0;
                 lastAutoScanUrl="";
