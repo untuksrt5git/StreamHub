@@ -161,7 +161,6 @@ final class CustomSites {
         HttpURLConnection c = null;
         try {
             c = WebsiteIndexer.openSafe(address, 8000, 8000, true);
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Safari/537.36");
             c.connect(); finalUrl = c.getURL().toString();
             String type = c.getContentType();
             if (c.getResponseCode() >= 200 && c.getResponseCode() < 300 &&
