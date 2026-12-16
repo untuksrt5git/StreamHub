@@ -82,11 +82,7 @@ public class App extends Application {
 
         if (prefs.getBoolean("warp", true)) Warp.start();
         io.execute(AdBlock::load);
-        // The TV listens for casts from phones (not in the WebView's sandboxed processes, which also start an App)
-        if (android.os.Build.VERSION.SDK_INT < 28 || getPackageName().equals(getProcessName())) {
-            if (tv) Cast.start(this);
-            else Cast.discover(this, () -> main.post(() -> { if (PlayerActivity.current != null) PlayerActivity.current.refreshChips(); }));   // TVs to cast to, ready before the player opens
-        }
+        // LAN casting and discovery are disabled by policy; do not initialize either path.
 
         // No screen of ours visible for 2 minutes: stop WARP (no keepalive traffic in the background), restart on return
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
