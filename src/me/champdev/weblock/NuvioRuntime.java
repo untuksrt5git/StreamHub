@@ -834,7 +834,7 @@ final class NuvioRuntime {
                         || lower.equals("transfer-encoding") || lower.equals("te")
                         || lower.equals("trailer") || lower.equals("upgrade")
                         || lower.equals("expect")) continue;
-                if (v.length() > 8192 || v.indexOf('\\r') >= 0 || v.indexOf('\\n') >= 0)
+                if (v.length() > 8192 || v.indexOf('\r') >= 0 || v.indexOf('\n') >= 0)
                     throw new SecurityException("Invalid provider HTTP header value");
                 c.setRequestProperty(k,v);
             }
