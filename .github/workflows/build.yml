@@ -60,6 +60,9 @@ jobs:
         working-directory: warp
         run: go test ./...
 
+      - name: Test website control classification
+        run: node test/roles.test.mjs
+
       - name: Build the WARP helper
         run: warp/build.sh
 
