@@ -348,17 +348,36 @@ public class PlayerActivity extends Activity {
                 if (source == null) throw new IOException("Jellyfin media source is empty");
                 String sourceId = source.optString("Id");
                 boolean supportsDirectPlay = source.optBoolean("SupportsDirectPlay", false);
-                String transcodeUrl = source.optString("TranscodingUrl");
+                boolean supportsDirectStream = source.optBoolean("SupportsDirectStream", false);
+                boolean supportsTranscoding = source.optBoolean("SupportsTranscoding", false);
+                String directPlayUrl = source.optString("DirectPlayUrl", "");
+                String transcodeUrl = source.optString("TranscodingUrl", "");
                 String streamUrl;
                 String playMethod;
-                if (!supportsDirectPlay && !transcodeUrl.isEmpty()) {
+                String streamEndpoint = host + "/Videos/" + Uri.encode(itemId) + "/stream"
+                    + "?MediaSourceId=" + Uri.encode(sourceId) + "&api_key=" + Uri.encode(auth);
+                if (supportsDirectPlay && !directPlayUrl.isEmpty()) {
+                    streamUrl = directPlayUrl;
+                    playMethod = "DirectPlay";
+                } else if (!transcodeUrl.isEmpty()) {
+                    // Jellyfin has already negotiated a transcode URL for this source.
                     streamUrl = transcodeUrl;
                     playMethod = "Transcode";
-                } else {
-                    streamUrl = source.optString("DirectPlayUrl");
+                } else if (supportsDirectStream) {
+                    // Direct stream remuxes without a transcode; do not misreport it as DirectPlay.
+                    streamUrl = streamEndpoint + "&static=true";
+                    playMethod = "DirectStream";
+                } else if (supportsTranscoding) {
+                    // Some servers omit TranscodingUrl in the source DTO; the non-static endpoint
+                    // lets Jellyfin negotiate the transcode instead of forcing a static file read.
+                    streamUrl = streamEndpoint;
+                    playMethod = "Transcode";
+                } else if (supportsDirectPlay) {
+                    // Older servers may omit DirectPlayUrl while still marking the source playable.
+                    streamUrl = streamEndpoint + "&static=true";
                     playMethod = "DirectPlay";
-                    if (streamUrl.isEmpty()) streamUrl = host + "/Videos/" + Uri.encode(itemId)
-                        + "/stream?static=true&MediaSourceId=" + Uri.encode(sourceId) + "&api_key=" + Uri.encode(auth);
+                } else {
+                    throw new IOException("Jellyfin source has no supported playback route");
                 }
                 if (!streamUrl.startsWith("http")) streamUrl = host + (streamUrl.startsWith("/") ? "" : "/") + streamUrl;
                 org.json.JSONArray streams = source.optJSONArray("MediaStreams");
