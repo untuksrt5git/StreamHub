@@ -3685,10 +3685,10 @@ public class Home extends Activity {
         v.setClickable(true);
         GradientDrawable ring = new GradientDrawable();
         ring.setCornerRadius(radius);
-        ring.setStroke(dp(App.tv ? 3 : 2), Color.WHITE);
+        ring.setStroke(dp(App.tv ? 3 : 2), ACCENT);
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_focused}, ring);
-        v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), states, rounded(Color.WHITE, radius)));
+        v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x332368A8), states, rounded(ACCENT, radius)));
         v.setOnFocusChangeListener((view, has) -> {
             // not a text box, and not a view focused before it has a size (width 0 passed as "small": the search box grew off the screen)
             // only cards on the page grow: the rail's buttons keep their size (grown, the rail cut their rings)
