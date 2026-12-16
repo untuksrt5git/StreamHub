@@ -743,6 +743,27 @@ final class NuvioRuntime {
         return false;
     }
 
+    private static boolean sameOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : ("https".equalsIgnoreCase(a.getProtocol()) ? 443 : 80);
+        int bp = b.getPort() >= 0 ? b.getPort() : ("https".equalsIgnoreCase(b.getProtocol()) ? 443 : 80);
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
+    /** Scraper-supplied credentials and session headers belong only to the original origin. */
+    private static String headersForHop(String headersJson, URL original, URL current) throws Exception {
+        if (headersJson == null || headersJson.isEmpty() || sameOrigin(original, current)) return headersJson;
+        JSONObject source = new JSONObject(headersJson), safe = new JSONObject();
+        Iterator<String> keys = source.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (key.equalsIgnoreCase("User-Agent") || key.equalsIgnoreCase("Accept")
+                    || key.equalsIgnoreCase("Accept-Language"))
+                safe.put(key, source.optString(key, ""));
+        }
+        return safe.toString();
+    }
+
     private HttpURLConnection openFetchConnection(URL u, String method, String headersJson, String body, String redirect, java.net.Proxy proxy) throws Exception {
         HttpURLConnection c=(HttpURLConnection)u.openConnection(proxy);
         c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);
@@ -762,7 +783,8 @@ final class NuvioRuntime {
     }
 
     private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
-        URL current = NuvioNetworkGuard.validate(new URL(address));
+        URL original = NuvioNetworkGuard.validate(new URL(address));
+        URL current = original;
         String requestMethod = method == null || method.isEmpty() ? "GET" : method.toUpperCase(java.util.Locale.ROOT);
         String requestBody = body;
         boolean followRedirects = !"manual".equalsIgnoreCase(redirect);
@@ -774,12 +796,12 @@ final class NuvioRuntime {
                 NuvioNetworkGuard.validate(current);
                 java.net.Proxy warpProxy = Warp.providerProxyFor(current.getHost());
                 try {
-                    c = openFetchConnection(current, requestMethod, headersJson, requestBody, "manual", java.net.Proxy.NO_PROXY);
+                    c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", java.net.Proxy.NO_PROXY);
                     status = c.getResponseCode();
                 } catch (java.io.IOException directError) {
                     if (c != null) c.disconnect();
                     if (warpProxy == null || warpProxy.type() == java.net.Proxy.Type.DIRECT) throw directError;
-                    c = openFetchConnection(current, requestMethod, headersJson, requestBody, "manual", warpProxy);
+                    c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", warpProxy);
                     viaWarp = true;
                     status = c.getResponseCode();
                 }
@@ -795,6 +817,8 @@ final class NuvioRuntime {
                 if (!followRedirects || !redirectStatus || location == null || location.trim().isEmpty()) break;
                 if (hop == 5) throw new java.io.IOException("Too many scraper redirects");
                 URL next = new URL(current, location);
+                if ("https".equalsIgnoreCase(current.getProtocol()) && "http".equalsIgnoreCase(next.getProtocol()))
+                    throw new SecurityException("Scraper redirect from HTTPS to HTTP is blocked");
                 c.disconnect();
                 if (status == 303 || ((status == 301 || status == 302)
                         && !"GET".equals(requestMethod) && !"HEAD".equals(requestMethod))) {
