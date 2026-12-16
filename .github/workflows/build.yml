@@ -1,5 +1,5 @@
 name: StreamHub Android APK
-run-name: "Jellyfin Player — Subtitle, Session & Resume Audit"
+run-name: "Jellyfin Player — DirectPlay, DirectStream & Transcode Audit"
 
 on:
   push:
