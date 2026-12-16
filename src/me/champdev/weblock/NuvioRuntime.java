@@ -830,7 +830,7 @@ final class NuvioRuntime {
                         || lower.equals("host") || lower.equals("content-length")
                         || lower.equals("accept-encoding") || lower.equals("connection")
                         || lower.equals("keep-alive") || lower.equals("proxy-connection")
-                        || lower.equals("proxy-authorization") || lower.equals("proxy-authenticate")
+                        || lower.startsWith("proxy-")
                         || lower.equals("transfer-encoding") || lower.equals("te")
                         || lower.equals("trailer") || lower.equals("upgrade")
                         || lower.equals("expect")) continue;
