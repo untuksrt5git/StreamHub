@@ -34,6 +34,9 @@ public final class NuvioNetworkGuardTest {
         blocked("IETF special-use address", "http://192.0.0.8/");
         allowed("adjacent public IPv4 range", "https://192.0.1.1/");
         blocked("deprecated 6to4 relay", "http://192.88.99.1/");
+        blocked("AS112 IPv4 anycast 1", "http://192.31.196.1/");
+        blocked("AS112 IPv4 anycast 2", "http://192.52.193.1/");
+        blocked("AS112 IPv4 anycast 3", "http://192.175.48.1/");
         blocked("benchmarking network", "http://198.19.0.1/");
         blocked("reserved IPv4", "http://240.0.0.1/");
         blocked("IPv6 loopback", "http://[::1]/");
