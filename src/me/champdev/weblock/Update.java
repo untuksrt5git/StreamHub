@@ -28,6 +28,7 @@ final class Update {
     static final int HOURLY = 7001, AT_BOOT = 7002;
     private static final long MAX_APK_BYTES = 150L * 1024L * 1024L;
     private static final int MAX_REDIRECTS = 5;
+    private static final String UPDATE_PERMISSION = "id.untuksrt5git.streamhub.permission.INTERNAL_UPDATE";
     private static volatile boolean busy;
     private static BroadcastReceiver waiting;   // listens for the installer's answer; one at a time
 
@@ -234,7 +235,10 @@ final class Update {
                     }
                 };
                 IntentFilter f = new IntentFilter("me.champdev.weblock.UPDATE");
-                if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED); else app.registerReceiver(r, f);
+                if (Build.VERSION.SDK_INT >= 33)
+                    app.registerReceiver(r, f, UPDATE_PERMISSION, null, Context.RECEIVER_NOT_EXPORTED);
+                else
+                    app.registerReceiver(r, f, UPDATE_PERMISSION, null);
                 session.commit(PendingIntent.getBroadcast(app, id, new Intent("me.champdev.weblock.UPDATE").setPackage(app.getPackageName()),
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0)).getIntentSender());
             } catch (Exception e) {
