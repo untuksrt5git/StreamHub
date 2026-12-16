@@ -61,6 +61,12 @@ final class NuvioNetworkGuard {
             if (first == 0x20 && second == 0x01 && (b[2] & 255) == 0x0d && (b[3] & 255) == 0xb8)
                 return true; // documentation prefix (2001:db8::/32)
             if (first == 0x20 && second == 0x02) return true; // 6to4 (2002::/16), may tunnel to private IPv4
+            // IANA special-purpose ranges that sit inside 2000::/3 but are not
+            // globally reachable: SRv6 SIDs and the Direct Delegation AS112 prefix.
+            if (first == 0x5f && second == 0x00) return true; // SRv6 SIDs (5f00::/16)
+            if (first == 0x26 && second == 0x20 && (b[2] & 255) == 0x00
+                    && (b[3] & 255) == 0x4f && (b[4] & 255) == 0x80)
+                return true; // Direct Delegation AS112 (2620:4f:8000::/48)
             if (first == 0x3f && (second & 0xf0) == 0xf0) return true; // IPv6 documentation prefix (3fff::/20)
         }
         return false;
