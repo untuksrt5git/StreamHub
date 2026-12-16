@@ -1056,12 +1056,21 @@ public class WebActivity extends Activity {
                     try {
                         if (gen < listsGen) return;   // an answer to an older scan
                         if (gen > listsGen) { servers.clear(); qualities.clear(); listsGen = gen; }   // the first answer to a newer one starts the lists afresh
-                        for (int i = 0; i < a.length(); i++) if ("a".equals(a.getJSONObject(i).optString("kind"))) { audios.clear(); break; }   // a fresh Sub / Dub list
-                        for (int i = 0; i < a.length(); i++) {
-                            JSONObject o = a.getJSONObject(i);
-                            String kind = o.optString("kind");
-                            if ("a".equals(kind) && NOT_AUDIO.matcher(o.getString("label")).find()) continue;   // a quality menu read as languages: no Sub / Dub on a movie
-                            ("q".equals(kind) ? qualities : "a".equals(kind) ? audios : servers).put(o.getString("k"), new String[]{o.getString("label"), o.optBoolean("on") ? "1" : ""});
+                        int limit = Math.min(a.length(), 100);
+                        for (int i = 0; i < limit; i++) {
+                            JSONObject item = a.optJSONObject(i);
+                            if (item != null && "a".equals(item.optString("kind"))) { audios.clear(); break; }
+                        }
+                        for (int i = 0; i < limit; i++) {
+                            JSONObject o = a.optJSONObject(i);
+                            if (o == null) continue;
+                            String kind = o.optString("kind", "");
+                            if (!"q".equals(kind) && !"a".equals(kind) && !"s".equals(kind)) continue;
+                            String key = o.optString("k", ""), label = o.optString("label", "");
+                            if (key.isEmpty() || key.length() > 256 || label.length() > 256) continue;
+                            if ("a".equals(kind) && NOT_AUDIO.matcher(label).find()) continue;   // a quality menu read as languages: no Sub / Dub on a movie
+                            ("q".equals(kind) ? qualities : "a".equals(kind) ? audios : servers)
+                                .put(key, new String[]{label, o.optBoolean("on") ? "1" : ""});
                         }
                     } catch (Exception ignored) { }
                 });
