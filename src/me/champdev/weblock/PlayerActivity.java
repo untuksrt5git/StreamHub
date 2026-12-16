@@ -3237,33 +3237,9 @@ public class PlayerActivity extends Activity {
                 String label = labelMap.optString(address, Subs.language(lang));
                 try {
                     SubFetch.Fetched fetched = SubFetch.fetch(downloadUrl -> {
-                        HttpURLConnection connection = Warp.open(downloadUrl);
-                        connection.setConnectTimeout(12000);
-                        connection.setReadTimeout(20000);
-                        connection.setInstanceFollowRedirects(true);
-                        connection.setRequestProperty("Accept", "text/plain, text/vtt, */*");
-                        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 StreamHub/1.0");
                         JSONObject supplied = headerMap.optJSONObject(address);
                         if (supplied == null) supplied = new JSONObject();
-                        // Stream headers are only reused on the same host; never leak Authorization/Cookie to a third-party subtitle host.
-                        try {
-                            android.net.Uri video = android.net.Uri.parse(streamUrl);
-                            android.net.Uri sub = android.net.Uri.parse(downloadUrl);
-                            if (video.getHost() != null && video.getHost().equalsIgnoreCase(sub.getHost())) {
-                                JSONObject original = new JSONObject(streamHeaders == null ? "{}" : streamHeaders);
-                                for (java.util.Iterator<String> it = original.keys(); it.hasNext();) {
-                                    String key = it.next();
-                                    if (!supplied.has(key)) supplied.put(key, original.optString(key));
-                                }
-                            }
-                        } catch (Exception ignored) { }
-                        for (java.util.Iterator<String> it = supplied.keys(); it.hasNext();) {
-                            String key = it.next();
-                            if (!key.equalsIgnoreCase("Host") && !key.equalsIgnoreCase("Content-Length") && !key.equalsIgnoreCase("Connection"))
-                                connection.setRequestProperty(key, supplied.optString(key));
-                        }
-                        String cookie = CookieManager.getInstance().getCookie(downloadUrl);
-                        if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+                        HttpURLConnection connection = openSubtitleConnection(downloadUrl, supplied, streamUrl, streamHeaders);
                         return SubFetch.openDownload(connection);
                     }, address, "", lang, new java.io.File(App.app.getCacheDir(), "subs"));
                     String mime = fetched.ext.equals("vtt") ? MimeTypes.TEXT_VTT
@@ -3300,6 +3276,84 @@ public class PlayerActivity extends Activity {
                 say("Subtitle berhasil dimuat: " + local.size() + (failed.isEmpty() ? "" : " · gagal " + failed.size()));
             });
         });
+    }
+
+    /**
+     * Download add-on subtitles without allowing a redirect to replay Authorization,
+     * Cookie, Referer or Origin headers to another host.
+     */
+    private HttpURLConnection openSubtitleConnection(String address, JSONObject supplied,
+                                                       String streamUrl, String streamHeaders) throws Exception {
+        if (address == null || address.length() > 8192 || supplied == null || supplied.toString().length() > 16384)
+            throw new SecurityException("Subtitle request is too large");
+        java.net.URL original = new java.net.URL(address);
+        if (original.getUserInfo() != null || !("http".equalsIgnoreCase(original.getProtocol())
+                || "https".equalsIgnoreCase(original.getProtocol())))
+            throw new SecurityException("Unsupported subtitle URL");
+        JSONObject initialHeaders = new JSONObject(supplied.toString());
+        try {
+            java.net.URL video = new java.net.URL(streamUrl);
+            if (sameHttpOrigin(video, original)) {
+                JSONObject inherited = new JSONObject(streamHeaders == null ? "{}" : streamHeaders);
+                java.util.Iterator<String> it = inherited.keys();
+                while (it.hasNext()) {
+                    String key = it.next();
+                    if (!initialHeaders.has(key)) initialHeaders.put(key, inherited.optString(key));
+                }
+            }
+        } catch (Exception ignored) { }
+
+        java.net.URL current = original;
+        for (int hop = 0; hop <= 5; hop++) {
+            if (current.getUserInfo() != null || !("http".equalsIgnoreCase(current.getProtocol())
+                    || "https".equalsIgnoreCase(current.getProtocol())))
+                throw new SecurityException("Unsupported subtitle redirect URL");
+            if ("https".equalsIgnoreCase(original.getProtocol()) && !"https".equalsIgnoreCase(current.getProtocol()))
+                throw new SecurityException("Subtitle redirect from HTTPS to HTTP is blocked");
+            HttpURLConnection connection = Warp.open(current.toString());
+            connection.setConnectTimeout(12000);
+            connection.setReadTimeout(20000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Accept", "text/plain, text/vtt, */*");
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 StreamHub/1.0");
+            boolean sameOrigin = sameHttpOrigin(original, current);
+            java.util.Iterator<String> it = initialHeaders.keys();
+            while (it.hasNext()) {
+                String key = it.next();
+                boolean safe = key.equalsIgnoreCase("User-Agent") || key.equalsIgnoreCase("Accept")
+                    || key.equalsIgnoreCase("Accept-Language");
+                if (sameOrigin || safe) {
+                    if (!key.equalsIgnoreCase("Host") && !key.equalsIgnoreCase("Content-Length")
+                            && !key.equalsIgnoreCase("Connection") && !key.equalsIgnoreCase("Cookie"))
+                        connection.setRequestProperty(key, initialHeaders.optString(key));
+                }
+            }
+            // Cookies are fetched for the current destination only; never carry the previous host's Cookie header.
+            String cookie = CookieManager.getInstance().getCookie(current.toString());
+            if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
+            int status = connection.getResponseCode();
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.trim().isEmpty() || hop == 5)
+                    throw new java.io.IOException("Invalid or excessive subtitle redirect");
+                current = new java.net.URL(current, location);
+                continue;
+            }
+            if (status < 200 || status >= 300) {
+                connection.disconnect();
+                throw new java.io.IOException("Subtitle HTTP " + status);
+            }
+            return connection;
+        }
+        throw new java.io.IOException("Too many subtitle redirects");
+    }
+
+    private static boolean sameHttpOrigin(java.net.URL a, java.net.URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : ("https".equalsIgnoreCase(a.getProtocol()) ? 443 : 80);
+        int bp = b.getPort() >= 0 ? b.getPort() : ("https".equalsIgnoreCase(b.getProtocol()) ? 443 : 80);
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
     }
 
     // ---- Volume boost ----
