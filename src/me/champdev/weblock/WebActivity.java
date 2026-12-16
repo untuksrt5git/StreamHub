@@ -93,7 +93,7 @@ public class WebActivity extends Activity {
         + "b.onclick=e=>{e.stopPropagation();location.href='streamhub://open-native'};document.documentElement.appendChild(b)})()";
     private static final String WEB_BRIDGE_HOOK =
         "(function(){'use strict';" +
-        "function send(name,args){var m={__streamhubBridge:1,name:name,args:args||[]};" +
+        "function send(name,args){args=Array.prototype.slice.call(args||[]);var m={__streamhubBridge:1,name:name,args:args};" +
         "if(window===top){try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(e){}}" +
         "else{try{parent.postMessage(m,'*');}catch(e){}}}" +
         "window.AnantPlay={" +
