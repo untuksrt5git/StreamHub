@@ -543,8 +543,8 @@ final class NuvioRuntime {
                 : "7movies".equalsIgnoreCase(provider.id) ? 24000L
                 : "desiflix".equalsIgnoreCase(provider.id) ? 22000L
                 : "uhdmovies".equalsIgnoreCase(provider.id) ? 22000L
-                : "yflix".equalsIgnoreCase(provider.id) ? 16000L
-                : "xpass".equalsIgnoreCase(provider.id) ? 16000L
+                : "yflix".equalsIgnoreCase(provider.id) ? 22000L
+                : "xpass".equalsIgnoreCase(provider.id) ? 22000L
                 : NuvioRepos.DIRECT_STREAMS_MANIFEST.equals(provider.repositoryUrl)
                     || NuvioRepos.KASSRA_PROVIDERS_MANIFEST.equals(provider.repositoryUrl)
                         ? 12000L
