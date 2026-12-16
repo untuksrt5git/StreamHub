@@ -566,16 +566,15 @@ public final class AddonActivity extends Activity {
     void loadAddonPoster(ImageView target,String address){
         target.setTag(address);
         App.io.execute(()->{
-            HttpURLConnection connection=null;Bitmap bitmap=null;
-            try{
-                connection=(HttpURLConnection)new URL(address).openConnection();
-                connection.setConnectTimeout(7000);connection.setReadTimeout(9000);
-                connection.setInstanceFollowRedirects(true);connection.setRequestProperty("User-Agent","StreamHub/1.0");
-                try(java.io.InputStream in=connection.getInputStream()){
-                    BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.RGB_565;
-                    bitmap=BitmapFactory.decodeStream(in,null,options);
-                }
-            }catch(Exception ignored){}finally{if(connection!=null)connection.disconnect();}
+            Bitmap bitmap=null;
+            try(java.io.InputStream in=Warp.openPublic(address,7000,9000);
+                java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+                byte[] buffer=new byte[8192];int n,total=0;
+                while((n=in.read(buffer))!=-1){total+=n;if(total>8*1024*1024)throw new java.io.IOException("Poster exceeds 8 MB");out.write(buffer,0,n);}
+                byte[] bytes=out.toByteArray();
+                BitmapFactory.Options options=new BitmapFactory.Options();options.inPreferredConfig=Bitmap.Config.RGB_565;
+                bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
+            }catch(Exception ignored){}
             final Bitmap result=bitmap;
             runOnUiThread(()->{if(!isFinishing()&&result!=null&&address.equals(target.getTag()))target.setImageBitmap(result);});
         });
@@ -865,17 +864,7 @@ public final class AddonActivity extends Activity {
     boolean streamAccessible(JSONObject stream){
         HttpURLConnection connection=null;
         try{
-            String address=stream.optString("url","").trim();
-            if(!address.startsWith("http://")&&!address.startsWith("https://"))return false;
-            connection=(HttpURLConnection)new URL(address).openConnection();
-            connection.setRequestMethod("GET");
-            connection.setConnectTimeout(3500);connection.setReadTimeout(3500);
-            connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 StreamHub/1.0");
-            connection.setRequestProperty("Accept","*/*");
-            connection.setRequestProperty("Range","bytes=0-4095");
-            JSONObject hints=stream.optJSONObject("behaviorHints"),proxy=hints==null?null:hints.optJSONObject("proxyHeaders"),request=proxy==null?null:proxy.optJSONObject("request");
-            if(request!=null){java.util.Iterator<String> keys=request.keys();while(keys.hasNext()){String key=keys.next();String value=request.optString(key,"");if(!key.isEmpty()&&!value.isEmpty())connection.setRequestProperty(key,value);}}
+            connection=openStreamProbe(stream);
             int code=connection.getResponseCode();
             if(code<200||code>=300)return false;
             String lowerAddress=address.toLowerCase(java.util.Locale.ROOT);int queryAt=lowerAddress.indexOf('?');String path=queryAt<0?lowerAddress:lowerAddress.substring(0,queryAt);
@@ -889,6 +878,47 @@ public final class AddonActivity extends Activity {
             try(java.io.InputStream in=connection.getInputStream()){return in.read()>=0;}
         }catch(Exception ignored){return false;}
         finally{if(connection!=null)connection.disconnect();}
+    }
+
+    /** Probe only public HTTP media; validate every redirect before opening it. */
+    private HttpURLConnection openStreamProbe(JSONObject stream) throws Exception {
+        String address=stream.optString("url","").trim();
+        if(address.length()>8192)throw new java.io.IOException("Stream URL too long");
+        java.net.URL current=new java.net.URL(address);
+        java.net.URL original=current;
+        JSONObject hints=stream.optJSONObject("behaviorHints"),proxy=hints==null?null:hints.optJSONObject("proxyHeaders"),request=proxy==null?null:proxy.optJSONObject("request");
+        for(int hop=0;hop<=5;hop++){
+            NuvioNetworkGuard.validate(current);
+            HttpURLConnection connection=Warp.connect(current.toString(),Warp.proxyFor(current.getHost()),3500,3500);
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(3500);connection.setReadTimeout(3500);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 StreamHub/1.0");
+            connection.setRequestProperty("Accept","*/*");
+            connection.setRequestProperty("Range","bytes=0-4095");
+            boolean same=current.getProtocol().equalsIgnoreCase(original.getProtocol())
+                && current.getHost().equalsIgnoreCase(original.getHost())
+                && (current.getPort()<0?current.getDefaultPort():current.getPort())==(original.getPort()<0?original.getDefaultPort():original.getPort());
+            if(request!=null){java.util.Iterator<String> keys=request.keys();while(keys.hasNext()){
+                String key=keys.next(),value=request.optString(key,""),lower=key.toLowerCase(java.util.Locale.ROOT);
+                if(key.isEmpty()||value.isEmpty()||lower.equals("host")||lower.equals("connection")
+                    ||lower.equals("content-length")||lower.equals("proxy-authorization"))continue;
+                boolean safe=lower.equals("user-agent")||lower.equals("accept")||lower.equals("accept-language");
+                if(same||safe)connection.setRequestProperty(key,value);
+            }}
+            int status;
+            try{status=connection.getResponseCode();}catch(Exception error){connection.disconnect();throw error;}
+            if(status==301||status==302||status==303||status==307||status==308){
+                String location=connection.getHeaderField("Location");connection.disconnect();
+                if(location==null||location.trim().isEmpty()||hop==5)throw new java.io.IOException("Invalid or excessive stream redirect");
+                java.net.URL next=new java.net.URL(current,location);
+                if("https".equalsIgnoreCase(current.getProtocol())&&!"https".equalsIgnoreCase(next.getProtocol()))
+                    throw new SecurityException("Stream redirect from HTTPS to HTTP is blocked");
+                current=next;continue;
+            }
+            return connection;
+        }
+        throw new java.io.IOException("Too many stream redirects");
     }
 
     int streamPriority(JSONObject stream) {
