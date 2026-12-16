@@ -558,6 +558,7 @@ final class Downloads {
                 throw e;
             } catch (IOException e) {
                 last = e;
+                if (e.getMessage() != null && e.getMessage().contains("64 MB resource limit")) throw e;
                 nap(600L * (attempt + 1), it);
             } finally {
                 if (c != null) c.disconnect();
