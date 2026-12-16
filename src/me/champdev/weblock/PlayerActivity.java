@@ -136,6 +136,7 @@ public class PlayerActivity extends Activity {
 
     long startedAt;   // where this video was resumed (0: from the start)
     volatile boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped;
+    long jellyfinLastStartAttemptMs;
     boolean jellyfinResumePending;
     long jellyfinResumeTargetMs;
     int jellyfinAudioStreamIndex = -1, jellyfinSubtitleStreamIndex = -1;
@@ -148,6 +149,10 @@ public class PlayerActivity extends Activity {
             update();
             checkSkip();
             if (++saveTicks >= 10) { saveTicks = 0; if (player != null && player.isPlaying()) savePosition(); }   // every 5 s: persist progress while playing
+            // Retry session registration after transient network/server errors; do not spam the server.
+            if (player != null && player.getPlaybackState() == Player.STATE_READY && player.isPlaying()
+                && getIntent().hasExtra("jellyfinItemId") && !jellyfinStarted && !jellyfinStartPending
+                && SystemClock.elapsedRealtime() - jellyfinLastStartAttemptMs >= 10000L) reportJellyfin("Playing");
             if (Math.round(measuredFps) != Math.round(shownFps)) { shownFps = measuredFps; refreshChips(); }
             App.main.postDelayed(this, 500);
         }
@@ -3466,6 +3471,9 @@ public class PlayerActivity extends Activity {
         if (host == null || itemId == null || authToken == null || jellyfinStopped) return;
         if (event.equals("Playing")) {
             if (jellyfinStarted || jellyfinStartPending) return;
+            long now = SystemClock.elapsedRealtime();
+            if (jellyfinLastStartAttemptMs > 0 && now - jellyfinLastStartAttemptMs < 10000L) return;
+            jellyfinLastStartAttemptMs = now;
             jellyfinStartPending = true;
         }
         // If Playing is still in flight, queue Progress behind it rather than dropping the final position.
