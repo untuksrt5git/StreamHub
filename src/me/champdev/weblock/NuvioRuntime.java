@@ -127,6 +127,10 @@ final class NuvioRuntime {
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        // Provider scripts use only the bounded native StreamHubNative.fetch() bridge.
+        // Block every WebView-originated network load (XHR, EventSource, images, CSS,
+        // scripts, frames and any API not explicitly adapted) to close sandbox bypasses.
+        settings.setBlockNetworkLoads(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
