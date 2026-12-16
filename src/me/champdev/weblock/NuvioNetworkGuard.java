@@ -32,18 +32,24 @@ final class NuvioNetworkGuard {
         byte[] b = address.getAddress();
         if (b.length == 4) {
             int a = b[0] & 255, second = b[1] & 255, third = b[2] & 255;
-            if (a == 0 || a >= 224) return true;
-            if (a == 100 && second >= 64 && second <= 127) return true; // shared address space
-            if (a == 192 && second == 0 && (third == 0 || third == 2)) return true;
+            if (a == 0 || a >= 224) return true; // "this" network, multicast and reserved
+            if (a == 100 && second >= 64 && second <= 127) return true; // shared address space (100.64/10)
+            if (a == 192 && second == 0) return true; // IETF protocol assignments (192.0.0/24)
+            if (a == 192 && second == 88 && third == 99) return true; // deprecated 6to4 relay anycast
             if (a == 198 && (second == 18 || second == 19 || (second == 51 && third == 100))) return true;
-            if (a == 203 && second == 0 && third == 113) return true;
+            if (a == 203 && second == 0 && third == 113) return true; // documentation
             return false;
         }
         if (b.length == 16) {
             int first = b[0] & 255, second = b[1] & 255;
-            if ((first & 0xfe) == 0xfc) return true; // IPv6 unique-local
+            // Only global-unicast IPv6 (2000::/3) is eligible. This also blocks
+            // IPv4-mapped, NAT64-local, ULA, link-local and other special-use ranges.
+            if ((first & 0xe0) != 0x20) return true;
+            if (first == 0x20 && second == 0x01 && (b[2] & 255) == 0x00 && (b[3] & 255) == 0x00)
+                return true; // Teredo (2001::/32)
             if (first == 0x20 && second == 0x01 && (b[2] & 255) == 0x0d && (b[3] & 255) == 0xb8)
-                return true; // documentation prefix
+                return true; // documentation prefix (2001:db8::/32)
+            if (first == 0x20 && second == 0x02) return true; // 6to4 (2002::/16), may tunnel to private IPv4
         }
         return false;
     }
