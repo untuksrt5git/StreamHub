@@ -48,6 +48,8 @@ public final class NuvioNetworkGuardTest {
         blocked("IPv6 non-global mapped range", "http://[::ffff:127.0.0.1]/");
         blocked("localhost name", "http://printer.localhost/");
         blocked("absolute localhost name", "http://localhost./");
+        blocked("reserved test suffix", "http://provider.test/");
+        blocked("reserved invalid suffix", "http://provider.invalid/");
         blocked("URL credentials", "https://user:pass@example.com/");
         blocked("non HTTP scheme", "file:///etc/passwd");
         StringBuilder oversizedUrl = new StringBuilder("https://example.com/");
