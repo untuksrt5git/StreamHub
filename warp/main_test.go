@@ -58,3 +58,52 @@ func TestEndpointFallbacksWithoutLastGoodKeepsAllCandidates(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicDestinationIPPolicy(t *testing.T) {
+	cases := []struct {
+		ip string
+		ok bool
+	}{
+		{"8.8.8.8", true},
+		{"1.1.1.1", true},
+		{"2001:4860:4860::8888", true},
+		{"127.1.0.1", false},
+		{"10.0.0.1", false},
+		{"100.64.0.1", false},
+		{"169.254.1.1", false},
+		{"192.0.2.1", false},
+		{"192.31.196.1", false},
+		{"198.19.0.1", false},
+		{"203.0.113.1", false},
+		{"240.0.0.1", false},
+		{"::1", false},
+		{"fc00::1", false},
+		{"2001:db8::1", false},
+		{"2002::1", false},
+		{"3fff::1", false},
+		{"5f00::1", false},
+		{"2620:4f:8000::1", false},
+		{"::ffff:127.0.0.1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.ip, func(t *testing.T) {
+			got := isPublicDestinationIP(netip.MustParseAddr(tc.ip))
+			if got != tc.ok {
+				t.Fatalf("isPublicDestinationIP(%s) = %v, want %v", tc.ip, got, tc.ok)
+			}
+		})
+	}
+}
+
+func TestPublicAnswersRejectMixedPublicAndPrivateDNS(t *testing.T) {
+	answers := []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("192.168.1.1")}
+	if err := validatePublicAnswers(answers); err == nil {
+		t.Fatal("mixed public/private DNS answer set was accepted")
+	}
+}
+
+func TestPublicAnswersRejectEmptySet(t *testing.T) {
+	if err := validatePublicAnswers(nil); err == nil {
+		t.Fatal("empty DNS answer set was accepted")
+	}
+}
