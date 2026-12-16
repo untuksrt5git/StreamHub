@@ -64,7 +64,7 @@ public final class JellyfinActivity extends Activity {
             } catch (Exception migrationError) {
                 token = "";
                 p.edit().remove("token").remove("userId").apply();
-            SecretStore.remove(this, "jellyfin_token");
+                SecretStore.remove(this, "jellyfin_token");
             }
         } else if (p.contains("token")) {
             p.edit().remove("token").apply();
@@ -82,6 +82,7 @@ public final class JellyfinActivity extends Activity {
             token = "";
             userId = "";
             p.edit().remove("token").remove("userId").apply();
+            SecretStore.remove(this, "jellyfin_token");
         }
         build();
         if (!server.isEmpty() && !token.isEmpty() && !userId.isEmpty()) loadLibrary();
