@@ -89,8 +89,12 @@ final class JellyfinNetworkPolicy {
         validate(context, media);
         int serverPort = server.getPort() >= 0 ? server.getPort() : ("https".equalsIgnoreCase(server.getProtocol()) ? 443 : 80);
         int mediaPort = media.getPort() >= 0 ? media.getPort() : ("https".equalsIgnoreCase(media.getProtocol()) ? 443 : 80);
-        if (!server.getHost().equalsIgnoreCase(media.getHost()) || serverPort != mediaPort)
-            throw new SecurityException("Jellyfin media and subtitle URLs must stay on the configured server");
+        // Match the complete origin, not merely host and port. An HTTPS server
+        // configured on a non-standard port must not accept an HTTP media URL on
+        // that same port (a protocol downgrade that a port-only check would miss).
+        if (!server.getProtocol().equalsIgnoreCase(media.getProtocol())
+                || !server.getHost().equalsIgnoreCase(media.getHost()) || serverPort != mediaPort)
+            throw new SecurityException("Jellyfin media and subtitle URLs must stay on the configured server origin");
     }
 
     private static void requireLocalAddress(InetAddress address) {
