@@ -1434,14 +1434,43 @@ final class Downloads {
     // ---- Requests ----
 
     /** A request the way the player makes it: its headers, the WebView's cookie for that host, through WARP unless the host is local. Follows redirects across http and https. */
+    private static boolean sameOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
+    private static URL checkedDownloadUrl(String value) throws IOException {
+        URL u = new URL(value);
+        String scheme = u.getProtocol();
+        if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                || u.getHost() == null || u.getHost().isEmpty() || u.getUserInfo() != null)
+            throw new IOException("unsafe download redirect URL");
+        return u;
+    }
+
     private static HttpURLConnection connect(Item it, String url, long from, long to) throws IOException {
-        String cur = url;
-        for (int hop = 0; hop < 6; hop++) {
-            HttpURLConnection c = Warp.connect(cur, Warp.proxyFor(String.valueOf(Uri.parse(cur).getHost())), 15000, 30000);
+        URL current = checkedDownloadUrl(url);
+        URL original = current;
+        for (int hop = 0; hop <= 5; hop++) {
+            String cur = current.toString();
+            HttpURLConnection c = Warp.connect(cur, Warp.proxyFor(current.getHost()), 15000, 30000);
             c.setInstanceFollowRedirects(false);
+            boolean sameAsOriginal = sameOrigin(original, current);
             try {
                 JSONObject h = new JSONObject(it.headers);
-                for (Iterator<String> k = h.keys(); k.hasNext(); ) { String key = k.next(); c.setRequestProperty(key, h.getString(key)); }
+                for (Iterator<String> k = h.keys(); k.hasNext(); ) {
+                    String key = k.next();
+                    String lower = key.toLowerCase(Locale.ROOT);
+                    // Never replay credentials or hop-by-hop/host-specific headers on a redirect.
+                    if (lower.equals("cookie") || lower.equals("authorization") || lower.equals("proxy-authorization")
+                            || lower.equals("host") || lower.equals("content-length") || lower.equals("connection")) continue;
+                    if (!sameAsOriginal && !(lower.equals("user-agent") || lower.equals("accept")
+                            || lower.equals("accept-language"))) continue;
+                    if ((lower.equals("origin") || lower.equals("referer")) && !sameAsOriginal) continue;
+                    c.setRequestProperty(key, h.getString(key));
+                }
             } catch (JSONException ignored) { }
             try {
                 String cookie = CookieManager.getInstance().getCookie(cur);
@@ -1449,9 +1478,19 @@ final class Downloads {
             } catch (RuntimeException ignored) { }
             c.setRequestProperty("Accept-Encoding", "identity");
             if (from >= 0) c.setRequestProperty("Range", "bytes=" + from + "-" + (to >= 0 ? to : ""));
-            int code = c.getResponseCode();
+            int code;
+            try { code = c.getResponseCode(); }
+            catch (IOException e) { c.disconnect(); throw e; }
             String where = c.getHeaderField("Location");
-            if (code >= 300 && code < 400 && where != null) { cur = new URL(new URL(cur), where).toString(); c.disconnect(); continue; }
+            if (code >= 300 && code < 400 && where != null) {
+                c.disconnect();
+                if (hop == 5) throw new IOException("too many redirects");
+                URL next = checkedDownloadUrl(new URL(current, where).toString());
+                if ("https".equalsIgnoreCase(current.getProtocol()) && "http".equalsIgnoreCase(next.getProtocol()))
+                    throw new IOException("blocked HTTPS to HTTP redirect downgrade");
+                current = next;
+                continue;
+            }
             return c;
         }
         throw new IOException("too many redirects");
