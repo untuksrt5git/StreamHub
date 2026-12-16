@@ -74,14 +74,21 @@ jobs:
 
       # With the key stored as secrets the APKs are signed with the project key; without them (forks, pull requests)
       # build.sh makes a throw-away key, fine for checking that it builds
-      - name: Signing key
+      # Pull-request builds are untrusted validation only. Never expose release
+      # signing secrets to PR code or PR-controlled workflow changes.
+      - name: Signing key (trusted events only)
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
+          set -eu
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > release.jks
-            printf %s "$KEYSTORE_PASS" > release.pass
+            umask 077
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > release.jks
+            printf '%s' "$KEYSTORE_PASS" > release.pass
+            test -s release.jks
+            test -s release.pass
           fi
 
       - name: Build
