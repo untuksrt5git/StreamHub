@@ -61,6 +61,11 @@ jobs:
       - name: Build
         run: ./build.sh
 
+      # The signing key is no longer needed once the APKs have been produced.
+      - name: Remove signing material
+        if: always()
+        run: rm -f release.jks release.pass
+
       # Fixed names too, so https://github.com/untuksrt5git/StreamHub/releases/latest/download/StreamHub-TV.apk is always the newest
       # (Fire TV Downloader codes and links point there). The in-app updater only picks the versioned "-TV-" / "-Android-" files.
       - name: Latest copies
