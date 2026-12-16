@@ -158,14 +158,10 @@ final class WebsiteIndexer {
         if (address == null || address.length() > 8192) throw new java.io.IOException("Site URL is missing or too long");
         URL initial = new URL(address), current = initial;
         validateHttpUrl(initial);
-        // LAN access is an exception only for a site root deliberately entered by the user,
-        // and only when every resolved address for that root is local/private.
-        boolean explicitPrivateRoot = allowPrivateInitial && resolvesOnlyToPrivateAddresses(initial);
+        // LAN/private destinations are never scanned, even when a URL was entered manually.
         for (int hop = 0; hop <= 5; hop++) {
-            if (!explicitPrivateRoot || !sameHost(initial, current)) {
-                try { NuvioNetworkGuard.validate(current); }
-                catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
-            }
+            try { NuvioNetworkGuard.validate(current); }
+            catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site destination", blocked); }
             HttpURLConnection connection = Warp.connect(current.toString(), Warp.proxyFor(current.getHost()), connectMs, readMs);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
@@ -182,10 +178,8 @@ final class WebsiteIndexer {
                 validateHttpUrl(next);
                 if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
                     throw new java.io.IOException("Blocked HTTPS to HTTP site redirect");
-                if (!allowPrivateInitial || !sameHost(initial, next)) {
-                    try { NuvioNetworkGuard.validate(next); }
-                    catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
-                }
+                try { NuvioNetworkGuard.validate(next); }
+                catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
                 current = next;
                 continue;
             }
@@ -204,18 +198,6 @@ final class WebsiteIndexer {
     private static boolean sameHost(URL a, URL b) {
         return a.getHost() != null && b.getHost() != null
             && a.getHost().equalsIgnoreCase(b.getHost());
-    }
-
-    private static boolean resolvesOnlyToPrivateAddresses(URL url) {
-        try {
-            java.net.InetAddress[] addresses = java.net.InetAddress.getAllByName(url.getHost());
-            if (addresses.length == 0) return false;
-            for (java.net.InetAddress address : addresses) {
-                if (!(address.isAnyLocalAddress() || address.isLoopbackAddress()
-                        || address.isLinkLocalAddress() || address.isSiteLocalAddress())) return false;
-            }
-            return true;
-        } catch (Exception ignored) { return false; }
     }
 
     private static Page fetch(String address, boolean allowPrivateInitial) {
