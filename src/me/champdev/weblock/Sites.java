@@ -211,7 +211,12 @@ final class Sites {
         try (InputStream src = in) {   // closed also when the read fails half way
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             byte[] b = new byte[16384];
-            for (int n; (n = src.read(b)) > 0; ) buf.write(b, 0, n);
+            int n;
+            while ((n = src.read(b)) > 0) {
+                if ((long) buf.size() + n > 8L * 1024L * 1024L)
+                    throw new IOException("Resource exceeds the 8 MB read limit");
+                buf.write(b, 0, n);
+            }
             return buf.toString("UTF-8");
         }
     }
