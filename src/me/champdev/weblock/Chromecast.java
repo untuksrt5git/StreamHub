@@ -71,47 +71,9 @@ final class Chromecast implements Cast.Tv {
     }
 
     @Override public String start(JSONObject v) throws Exception {
-        // LAN casting is disabled for this build. Fail before opening a socket to
-        // a renderer; Jellyfin's same-Wi-Fi exception lives only in Jelly Lokal.
+        // Fail before opening a socket: StreamHub is LAN-closed. Jellyfin's
+        // same-Wi-Fi exception is implemented separately in Jelly Lokal.
         throw new IOException("Chromecast/LAN playback is disabled in StreamHub; use Jelly Lokal for Jellyfin.");
-        /*
-        title = v.optString("title");
-        live = v.optBoolean("live");
-        // ponytail: trusts the device's self-signed certificate without Google's device-auth check (LAN only); add the check if spoofing matters
-        SSLContext tls = SSLContext.getInstance("TLS");
-        tls.init(null, new TrustManager[]{new X509TrustManager() {
-            @Override public void checkClientTrusted(X509Certificate[] c, String a) { }
-            @Override public void checkServerTrusted(X509Certificate[] c, String a) { }
-            @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-        }}, null);
-        sock = (SSLSocket) tls.getSocketFactory().createSocket();
-        sock.connect(new InetSocketAddress(host, port), 5000);
-        sock.startHandshake();
-        out = new DataOutputStream(sock.getOutputStream());
-        new Thread(this::read, "cast-read").start();
-        send("receiver-0", CONN, new JSONObject().put("type", "CONNECT"));
-        send("receiver-0", RECV, new JSONObject().put("type", "LAUNCH").put("appId", APP).put("requestId", requestId++));
-        for (int n = 0; n < 150 && transport == null && failed == null; n++) Thread.sleep(100);
-        if (transport == null) { close(); return failed != null ? failed : App.t(R.string.cast_no_receiver); }
-        send(transport, CONN, new JSONObject().put("type", "CONNECT"));
-        new Thread(this::beat, "cast-beat").start();
-
-        Map<String, String> headers = new HashMap<>();
-        JSONObject h = new JSONObject(v.optString("headers", "{}"));
-        for (Iterator<String> it = h.keys(); it.hasNext(); ) { String k = it.next(); headers.put(k, h.getString(k)); }
-        relay = new Relay(sock.getLocalAddress(), headers);
-        awake(true);
-        String url = v.getString("url");
-        JSONObject m = new JSONObject().put("contentId", relay.wrap(url)).put("contentUrl", relay.wrap(url))
-            .put("streamType", live ? "LIVE" : "BUFFERED").put("contentType", type(v, url))
-            .put("metadata", new JSONObject().put("metadataType", 0).put("title", title));
-        JSONObject load = new JSONObject().put("type", "LOAD").put("requestId", requestId++).put("sessionId", session).put("media", m).put("autoplay", true);
-        if (!live && v.optLong("at") > 0) load.put("currentTime", v.optLong("at") / 1000.0);
-        send(transport, MEDIA, load);
-        for (int n = 0; n < 250 && mediaSession < 0 && failed == null; n++) Thread.sleep(100);
-        if (mediaSession < 0) { close(); return failed != null ? failed : App.t(R.string.cast_tv_cant_play); }
-        return null;
-        */
     }
 
     static String type(JSONObject v, String url) {
