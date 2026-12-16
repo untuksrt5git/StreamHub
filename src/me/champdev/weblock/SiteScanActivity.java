@@ -211,6 +211,13 @@ public final class SiteScanActivity extends Activity {
         // Keep the scanner close to its original working WebView configuration.
         // Only retain same-WebView handling so links such as Supjav More+ keep working.
         android.webkit.WebSettings scanSettings=web.getSettings();
+        // User-added catalog pages are untrusted: keep their scripts working, but deny
+        // access to local files and content-provider URIs.
+        scanSettings.setAllowFileAccess(false);
+        scanSettings.setAllowContentAccess(false);
+        scanSettings.setAllowFileAccessFromFileURLs(false);
+        scanSettings.setAllowUniversalAccessFromFileURLs(false);
+        if(android.os.Build.VERSION.SDK_INT>=26) scanSettings.setSafeBrowsingEnabled(true);
         scanSettings.setJavaScriptEnabled(true);
         scanSettings.setDomStorageEnabled(true);
         scanSettings.setDatabaseEnabled(true);
