@@ -11,6 +11,8 @@ final class NuvioNetworkGuard {
         if (url == null || (!"http".equalsIgnoreCase(url.getProtocol())
                 && !"https".equalsIgnoreCase(url.getProtocol())))
             throw new SecurityException("Only HTTP/HTTPS URLs are allowed");
+        if (url.toExternalForm().length() > 8192)
+            throw new SecurityException("URL exceeds the 8 KB limit");
         if (url.getUserInfo() != null) throw new SecurityException("URL credentials are not allowed");
         String host = url.getHost();
         if (host == null || host.trim().isEmpty()) throw new SecurityException("URL host is missing");
