@@ -2421,6 +2421,7 @@ public class PlayerActivity extends Activity {
         boolean supportedTrackAvailable = false;
         TrackSelectionOverride match = null;
         int jellyfinIndex = defaultStream.optInt("Index", -1);
+        if (jellyfinIndex < 0) return;
         for (Tracks.Group group : tracks.getGroups()) {
             if (group.getType() != mediaType) continue;
             groupAvailable = true;
