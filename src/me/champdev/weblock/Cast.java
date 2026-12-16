@@ -44,7 +44,7 @@ import java.util.Set;
 import java.security.SecureRandom;
 import java.security.MessageDigest;
 import java.util.Base64;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -65,7 +65,17 @@ final class Cast {
     static final int PORT = 8765;
     static final String PREFIX = "StreamHub on ";
     private static final String PAIR_CODE = String.format(java.util.Locale.ROOT, "%08d", new SecureRandom().nextInt(100000000));
-    private static final AtomicInteger PAIR_ATTEMPTS = new AtomicInteger();
+    private static final Map<String, long[]> PAIR_ATTEMPTS = new ConcurrentHashMap<>();
+
+    private static boolean allowPairAttempt(String address) {
+        long now = System.currentTimeMillis();
+        long[] window = PAIR_ATTEMPTS.compute(address, (key, old) -> {
+            if (old == null || now - old[0] > 5 * 60_000L) return new long[]{now, 1};
+            old[1]++;
+            return old;
+        });
+        return window[1] <= 6;
+    }
     private static final int MAX_PAIRED_DEVICES = 8;
 
     private static Set<String> pairedTokens() {
@@ -82,8 +92,8 @@ final class Cast {
         return false;
     }
 
-    private static JSONObject pair(String code) throws Exception {
-        if (PAIR_ATTEMPTS.incrementAndGet() > 12 || code == null
+    private static JSONObject pair(String code, String remoteAddress) throws Exception {
+        if (!allowPairAttempt(remoteAddress) || code == null
                 || !MessageDigest.isEqual(PAIR_CODE.getBytes(StandardCharsets.US_ASCII), code.getBytes(StandardCharsets.US_ASCII)))
             return new JSONObject().put("ok", false).put("why", "pairing rejected");
         Set<String> tokens = pairedTokens();
@@ -174,7 +184,7 @@ final class Cast {
             String path = u.getPath() == null ? "" : u.getPath();
             JSONObject out;
             if ("/pair".equals(path) && "POST".equals(req[0])) {
-                out = pair(new JSONObject(new String(body, StandardCharsets.UTF_8)).optString("code"));
+                out = pair(new JSONObject(new String(body, StandardCharsets.UTF_8)).optString("code"), sock.getInetAddress().getHostAddress());
             } else if (!authorization.startsWith("Bearer ") || !authorized(authorization.substring(7))) {
                 out = new JSONObject().put("ok", false).put("why", "unauthorized");
             } else switch (path) {
