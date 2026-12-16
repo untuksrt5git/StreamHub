@@ -48,6 +48,8 @@ public final class NuvioNetworkGuardTest {
         blocked("IPv6 benchmarking range", "http://[2001:2::1]/");
         blocked("IPv6 ORCHID range", "http://[2001:10::1]/");
         blocked("IPv6 6to4", "http://[2002::1]/");
+        blocked("IPv6 SRv6 special-purpose range", "http://[5f00::1]/");
+        blocked("IPv6 AS112 special-purpose range", "http://[2620:4f:8000::1]/");
         blocked("IPv6 non-global mapped range", "http://[::ffff:127.0.0.1]/");
         blocked("localhost name", "http://printer.localhost/");
         blocked("absolute localhost name", "http://localhost./");
