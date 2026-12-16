@@ -1,4 +1,5 @@
-name: Build
+name: StreamHub Android APK
+run-name: "Jellyfin Player — More to Watch & Subtitle Fix"
 
 on:
   push:
