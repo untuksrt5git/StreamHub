@@ -108,9 +108,14 @@ final class Update {
         try {
             java.net.URL u = new java.net.URL(value);
             String host = u.getHost().toLowerCase(java.util.Locale.ROOT);
-            return "https".equalsIgnoreCase(u.getProtocol()) && u.getUserInfo() == null
-                && (host.equals("github.com") || host.equals("release-assets.githubusercontent.com")
-                    || host.equals("objects.githubusercontent.com") || host.equals("github-releases.githubusercontent.com"));
+            if (!"https".equalsIgnoreCase(u.getProtocol()) || u.getUserInfo() != null
+                    || !(host.equals("github.com") || host.equals("release-assets.githubusercontent.com")
+                        || host.equals("objects.githubusercontent.com") || host.equals("github-releases.githubusercontent.com")))
+                return false;
+            // The hostname allowlist alone is insufficient if DNS is poisoned or
+            // rebound to a private/reserved address. Validate every resolved address.
+            NuvioNetworkGuard.validate(u);
+            return true;
         } catch (Exception ignored) { return false; }
     }
 
