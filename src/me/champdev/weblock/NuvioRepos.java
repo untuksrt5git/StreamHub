@@ -367,8 +367,8 @@ final class NuvioRepos {
     static JSONObject fetchManifest(String address) throws Exception {
         HttpURLConnection c=null;
         try{
-            c=(HttpURLConnection)new URL(address).openConnection();
-            c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(true);
+            c=openSafeGet(new URL(address),java.net.Proxy.NO_PROXY,"StreamHub/1.0 NuvioRepository","application/json");
+            c.setConnectTimeout(10000);c.setReadTimeout(15000);
             c.setRequestProperty("Accept","application/json");
             c.setRequestProperty("User-Agent","StreamHub/1.0 NuvioRepository");
             int code=c.getResponseCode();
@@ -428,11 +428,31 @@ final class NuvioRepos {
     }
 
     private static HttpURLConnection openScriptConnection(URL u,java.net.Proxy proxy) throws Exception {
-        HttpURLConnection c=(HttpURLConnection)u.openConnection(proxy);
-        c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("User-Agent","StreamHub/1.0 NuvioPluginRuntime");
-        c.setRequestProperty("Accept","application/javascript,text/javascript,*/*");
-        return c;
+        return openSafeGet(u,proxy,"StreamHub/1.0 NuvioPluginRuntime","application/javascript,text/javascript,*/*");
+    }
+
+    /** Follow only a small number of redirects, validating every destination before connecting. */
+    private static HttpURLConnection openSafeGet(URL start,java.net.Proxy proxy,String userAgent,String accept) throws Exception {
+        URL current=start;
+        for(int hop=0;hop<=5;hop++){
+            NuvioNetworkGuard.validate(current);
+            HttpURLConnection c=(HttpURLConnection)current.openConnection(proxy);
+            c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent",userAgent);
+            c.setRequestProperty("Accept",accept);
+            int code=c.getResponseCode();
+            if(code==301||code==302||code==303||code==307||code==308){
+                String location=c.getHeaderField("Location");
+                if(location==null||location.trim().isEmpty())return c;
+                if(hop==5){c.disconnect();throw new java.io.IOException("Too many scraper redirects");}
+                URL next=new URL(current,location);
+                c.disconnect();
+                current=next;
+                continue;
+            }
+            return c;
+        }
+        throw new java.io.IOException("Too many scraper redirects");
     }
     private static void updateRepoCount(String url,int count,String name) {
         JSONArray a=readArray(PREF_REPOS),next=new JSONArray();
