@@ -124,7 +124,11 @@ final class Trakt {
 
     /** One JSON POST; returns the reply, also on errors (status[0] says which). */
     private static String call(String path, JSONObject body, int[] status, String token) throws IOException {
-        HttpURLConnection c = Warp.open(API + path);
+        String endpoint = API + path;
+        NuvioNetworkGuard.validate(new java.net.URL(endpoint));
+        HttpURLConnection c = Warp.open(endpoint);
+        // Never replay Trakt credentials or scrobble mutations to a redirect destination.
+        c.setInstanceFollowRedirects(false);
         c.setRequestMethod("POST");
         c.setRequestProperty("User-Agent", "AnantPlay/" + Update.installed());
         c.setRequestProperty("Content-Type", "application/json");
