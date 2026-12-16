@@ -211,7 +211,7 @@ final class WebsiteIndexer {
             c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
             int code = c.getResponseCode();
             String type = c.getContentType();
-            if (code < 200 || code >= 400 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
+            if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
             long declared = c.getContentLengthLong();
             if (declared > MAX_BYTES) throw new java.io.IOException("Site page exceeds index size limit");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -261,7 +261,7 @@ final class WebsiteIndexer {
             c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
             int code = c.getResponseCode();
             String type = c.getContentType();
-            if (code < 200 || code >= 400 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
+            if (code < 200 || code >= 300 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
             long declared = c.getContentLengthLong();
             if (declared > 192 * 1024) throw new java.io.IOException("Embedded page exceeds metadata size limit");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
