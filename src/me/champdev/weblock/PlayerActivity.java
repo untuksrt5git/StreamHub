@@ -276,7 +276,7 @@ public class PlayerActivity extends Activity {
                     + "&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData";
                 URL endpoint = new URL(host + "/Users/" + Uri.encode(user) + "/Items?" + query);
                 JellyfinNetworkPolicy.validate(this, endpoint);
-                connection = (HttpURLConnection) endpoint.openConnection();
+                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, endpoint);
                 // Jellyfin credentials must never be replayed to a redirect target.
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(9000);
@@ -340,7 +340,7 @@ public class PlayerActivity extends Activity {
             try {
                 URL endpoint = new URL(host + "/Items/" + Uri.encode(itemId) + "/PlaybackInfo?UserId=" + Uri.encode(user));
                 JellyfinNetworkPolicy.validate(this, endpoint);
-                connection = (HttpURLConnection) endpoint.openConnection();
+                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, endpoint);
                 // PlaybackInfo is authenticated; reject redirects rather than forwarding its token.
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
@@ -3799,7 +3799,7 @@ public class PlayerActivity extends Activity {
                 if (durationTicks > 0) body.put("RunTimeTicks", durationTicks);
                 java.net.URL reportUrl = new java.net.URL(host + endpoint);
                 JellyfinNetworkPolicy.validate(this, reportUrl);
-                connection = (HttpURLConnection) reportUrl.openConnection();
+                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, reportUrl);
                 // Session reports carry the account token; never replay it across redirects.
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
