@@ -146,11 +146,65 @@ final class WebsiteIndexer {
         return result;
     }
 
+    /**
+     * Open a bounded site request with redirects checked hop by hop. A user may
+     * explicitly add a LAN site, but a public site may not redirect the indexer
+     * into a private/local destination. Embedded URLs are never allowed to start
+     * on private destinations.
+     */
+    static HttpURLConnection openSafe(String address, int connectMs, int readMs, boolean allowPrivateInitial) throws Exception {
+        if (address == null || address.length() > 8192) throw new java.io.IOException("Site URL is missing or too long");
+        URL initial = new URL(address), current = initial;
+        validateHttpUrl(initial);
+        for (int hop = 0; hop <= 5; hop++) {
+            if (!allowPrivateInitial || !sameOrigin(initial, current)) {
+                try { NuvioNetworkGuard.validate(current); }
+                catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
+            }
+            HttpURLConnection connection = Warp.connect(current.toString(), Warp.proxyFor(current.getHost()), connectMs, readMs);
+            connection.setInstanceFollowRedirects(false);
+            int status;
+            try { status = connection.getResponseCode(); }
+            catch (Exception error) { connection.disconnect(); throw error; }
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.trim().isEmpty() || hop == 5)
+                    throw new java.io.IOException("Invalid or excessive site redirect");
+                URL next = new URL(current, location);
+                validateHttpUrl(next);
+                if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
+                    throw new java.io.IOException("Blocked HTTPS to HTTP site redirect");
+                if (!allowPrivateInitial || !sameOrigin(initial, next)) {
+                    try { NuvioNetworkGuard.validate(next); }
+                    catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe site redirect destination", blocked); }
+                }
+                current = next;
+                continue;
+            }
+            return connection;
+        }
+        throw new java.io.IOException("Too many site redirects");
+    }
+
+    private static void validateHttpUrl(URL url) throws java.io.IOException {
+        if (url == null || (!"http".equalsIgnoreCase(url.getProtocol()) && !"https".equalsIgnoreCase(url.getProtocol()))
+                || url.getHost() == null || url.getHost().isEmpty() || url.getUserInfo() != null
+                || url.toExternalForm().length() > 8192)
+            throw new java.io.IOException("Invalid site URL");
+    }
+
+    private static boolean sameOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
     private static Page fetch(String address) {
         HttpURLConnection c = null;
         try {
-            c = Warp.open(address);
-            c.setInstanceFollowRedirects(true);
+            c = openSafe(address, (int) TIMEOUT, (int) TIMEOUT, true);
             c.setConnectTimeout((int) TIMEOUT);
             c.setReadTimeout((int) TIMEOUT);
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
@@ -158,11 +212,17 @@ final class WebsiteIndexer {
             int code = c.getResponseCode();
             String type = c.getContentType();
             if (code < 200 || code >= 400 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
+            long declared = c.getContentLengthLong();
+            if (declared > MAX_BYTES) throw new java.io.IOException("Site page exceeds index size limit");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = c.getInputStream()) {
                 byte[] b = new byte[8192];
                 int n, total = 0;
-                while ((n = in.read(b)) > 0 && total < MAX_BYTES) { out.write(b, 0, n); total += n; }
+                while ((n = in.read(b)) > 0) {
+                    total += n;
+                    if (total > MAX_BYTES) throw new java.io.IOException("Site page exceeds index size limit");
+                    out.write(b, 0, n);
+                }
             }
             String html = out.toString("UTF-8");
             Page p = new Page();
@@ -196,20 +256,21 @@ final class WebsiteIndexer {
     private static Page fetchEmbedMetadata(String address) {
         HttpURLConnection c = null;
         try {
-            c = Warp.open(address);
-            c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout(3500);
-            c.setReadTimeout(3500);
+            c = openSafe(address, 3500, 3500, false);
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36");
             c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
             int code = c.getResponseCode();
             String type = c.getContentType();
             if (code < 200 || code >= 400 || (type != null && !type.toLowerCase(Locale.ROOT).contains("html"))) return null;
+            long declared = c.getContentLengthLong();
+            if (declared > 192 * 1024) throw new java.io.IOException("Embedded page exceeds metadata size limit");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (InputStream in = c.getInputStream()) {
                 byte[] buf = new byte[8192]; int n, total = 0;
-                while ((n = in.read(buf)) > 0 && total < 192 * 1024) {
-                    int take = Math.min(n, 192 * 1024 - total); out.write(buf, 0, take); total += take;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > 192 * 1024) throw new java.io.IOException("Embedded page exceeds metadata size limit");
+                    out.write(buf, 0, n);
                 }
             }
             String html = out.toString("UTF-8");
