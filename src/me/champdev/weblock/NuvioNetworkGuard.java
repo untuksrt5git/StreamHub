@@ -19,9 +19,12 @@ final class NuvioNetworkGuard {
         String name = host.toLowerCase(java.util.Locale.ROOT);
         // DNS treats a terminal dot as the absolute form of the same name.
         while (name.endsWith(".")) name = name.substring(0, name.length() - 1);
-        if (name.isEmpty() || "localhost".equals(name) || name.endsWith(".localhost") || name.endsWith(".local")
-                || name.endsWith(".internal") || name.endsWith(".lan") || name.endsWith(".home.arpa"))
-            throw new SecurityException("Local network destinations are blocked");
+        if (name.isEmpty() || "localhost".equals(name) || "local".equals(name) || name.endsWith(".localhost")
+                || name.endsWith(".local") || name.endsWith(".localdomain") || name.endsWith(".internal")
+                || name.endsWith(".lan") || name.endsWith(".home") || name.endsWith(".home.arpa")
+                || name.endsWith(".test") || name.endsWith(".example") || name.endsWith(".invalid")
+                || name.endsWith(".onion"))
+            throw new SecurityException("Local or special-use network destinations are blocked");
         InetAddress[] addresses = InetAddress.getAllByName(host);
         if (addresses.length == 0) throw new SecurityException("URL host did not resolve");
         for (InetAddress address : addresses) {
