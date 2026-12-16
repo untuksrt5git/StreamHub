@@ -131,6 +131,25 @@ final class NuvioRuntime {
             @Override public void onPageFinished(WebView view, String url) { runNext(); }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return true; }
             @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) { return true; }
+            // All scraper networking must pass through StreamHubNative.fetch(), where destinations
+            // and redirects are validated. Do not let plugin JavaScript bypass that guard with XHR,
+            // images, scripts, WebSockets, or other native WebView resource requests.
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
+                String scheme = request.getUrl().getScheme();
+                if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    return new android.webkit.WebResourceResponse("text/plain", "UTF-8",
+                        new java.io.ByteArrayInputStream(new byte[0]));
+                return null;
+            }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+                try {
+                    String scheme = new URL(url).getProtocol();
+                    if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                        return new android.webkit.WebResourceResponse("text/plain", "UTF-8",
+                            new java.io.ByteArrayInputStream(new byte[0]));
+                } catch (Exception ignored) { }
+                return null;
+            }
         });
         web.loadDataWithBaseURL("https://streamhub.invalid/", "<!doctype html><html><head><meta charset=utf-8></head><body></body></html>", "text/html", "UTF-8", null);
     }
