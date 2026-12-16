@@ -164,7 +164,7 @@ final class CustomSites {
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Safari/537.36");
             c.connect(); finalUrl = c.getURL().toString();
             String type = c.getContentType();
-            if (c.getResponseCode() >= 200 && c.getResponseCode() < 400 &&
+            if (c.getResponseCode() >= 200 && c.getResponseCode() < 300 &&
                     (type == null || type.toLowerCase(Locale.ROOT).contains("html"))) {
                 long declared = c.getContentLengthLong();
                 if (declared > 384 * 1024) throw new java.io.IOException("Website metadata exceeds 384 KB");
