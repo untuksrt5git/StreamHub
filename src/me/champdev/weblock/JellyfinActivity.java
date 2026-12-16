@@ -128,6 +128,19 @@ public final class JellyfinActivity extends Activity {
         header.addView(theme);
         root.addView(header);
 
+        boolean autoHideControls = landscapePhone();
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setVisibility(autoHideControls ? android.view.View.GONE : android.view.View.VISIBLE);
+
+        TextView menu = actionChip("☰  Browse", 12, cardHi());
+        menu.setOnClickListener(v -> {
+            boolean show = controls.getVisibility() != android.view.View.VISIBLE;
+            controls.setVisibility(show ? android.view.View.VISIBLE : android.view.View.GONE);
+            menu.setText(show ? "✕  Hide" : "☰  Browse");
+        });
+        if (autoHideControls) header.addView(menu);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         TextView connect = actionChip("Server / Login", landscape ? 12 : 14, cardColor());
@@ -140,7 +153,7 @@ public final class JellyfinActivity extends Activity {
         LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(landscape ? 40 : 46), 1);
         half2.setMargins(dp(4), dp(2), dp(2), dp(2));
         actions.addView(refresh, half2);
-        root.addView(actions);
+        controls.addView(actions);
 
         LinearLayout types = new LinearLayout(this);
         types.setOrientation(LinearLayout.HORIZONTAL);
@@ -154,7 +167,7 @@ public final class JellyfinActivity extends Activity {
         type2.setMargins(dp(4), dp(2), dp(2), dp(4));
         types.addView(movies, type1);
         types.addView(series, type2);
-        root.addView(types);
+        controls.addView(types);
 
         LinearLayout filters = new LinearLayout(this);
         filters.setGravity(Gravity.CENTER_VERTICAL);
@@ -181,7 +194,7 @@ public final class JellyfinActivity extends Activity {
         LinearLayout.LayoutParams sortLp = new LinearLayout.LayoutParams(0, dp(landscape ? 42 : 48), 1);
         sortLp.setMargins(dp(8), 0, 0, 0);
         filters.addView(sortSpinner, sortLp);
-        root.addView(filters);
+        controls.addView(filters);
 
         status = text("Connect to your Jellyfin server to browse your library.", landscape ? 11 : 13);
         status.setTextColor(muted());
@@ -190,7 +203,8 @@ public final class JellyfinActivity extends Activity {
         status.setBackground(Home.rounded(cardColor(), dp(10)));
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(-1, -2);
         statusLp.setMargins(0, dp(6), 0, dp(4));
-        root.addView(status, statusLp);
+        controls.addView(status, statusLp);
+        root.addView(controls);
 
         ScrollView sc = new ScrollView(this);
         sc.setFillViewport(false);
