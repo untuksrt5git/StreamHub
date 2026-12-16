@@ -3239,8 +3239,14 @@ public class PlayerActivity extends Activity {
                     SubFetch.Fetched fetched = SubFetch.fetch(downloadUrl -> {
                         JSONObject supplied = headerMap.optJSONObject(address);
                         if (supplied == null) supplied = new JSONObject();
-                        HttpURLConnection connection = openSubtitleConnection(downloadUrl, supplied, streamUrl, streamHeaders);
-                        return SubFetch.openDownload(connection);
+                        try {
+                            HttpURLConnection connection = openSubtitleConnection(downloadUrl, supplied, streamUrl, streamHeaders);
+                            return SubFetch.openDownload(connection);
+                        } catch (IOException error) {
+                            throw error;
+                        } catch (Exception error) {
+                            throw new IOException("Subtitle request rejected: " + error.getMessage(), error);
+                        }
                     }, address, "", lang, new java.io.File(App.app.getCacheDir(), "subs"));
                     String mime = fetched.ext.equals("vtt") ? MimeTypes.TEXT_VTT
                         : fetched.ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
