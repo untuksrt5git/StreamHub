@@ -248,8 +248,8 @@ public class PlayerActivity extends Activity {
         App.io.execute(() -> {
             HttpURLConnection connection = null;
             try {
-                String query = "Recursive=true&IncludeItemTypes=Movie%2CEpisode&Filters=IsUnplayed"
-                    + "&SortBy=CommunityRating&SortOrder=Descending&Limit=60"
+                String query = "Recursive=true&IncludeItemTypes=Movie"
+                    + "&SortBy=Random&Limit=60"
                     + "&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData";
                 URL endpoint = new URL(host + "/Users/" + Uri.encode(user) + "/Items?" + query);
                 connection = (HttpURLConnection) endpoint.openConnection();
