@@ -3616,6 +3616,8 @@ public class PlayerActivity extends Activity {
                 if (playSessionId != null && !playSessionId.isEmpty()) body.put("PlaySessionId", playSessionId);
                 if (durationTicks > 0) body.put("RunTimeTicks", durationTicks);
                 connection = (HttpURLConnection) new java.net.URL(host + endpoint).openConnection();
+                // Session reports carry the account token; never replay it across redirects.
+                connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
                 connection.setConnectTimeout(7000);
                 connection.setReadTimeout(7000);
