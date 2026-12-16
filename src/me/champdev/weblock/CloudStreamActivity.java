@@ -168,18 +168,12 @@ public final class CloudStreamActivity extends Activity {
         File temp=new File(dir,target.getName()+".part");
         toast("Mengunduh dan memverifikasi "+p.optString("name","plugin")+"...");
         App.io.execute(()->{
-            HttpURLConnection conn=null; String error=null; JSONObject manifest=null;
+            String error=null; JSONObject manifest=null;
             try {
-                conn=(HttpURLConnection)new URL(url).openConnection();
-                conn.setConnectTimeout(15000);conn.setReadTimeout(30000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent","StreamHub/CloudStreamPackage");
-                int code=conn.getResponseCode();
-                if(code<200||code>=300)throw new Exception("HTTP "+code);
                 long declared=p.optLong("fileSize",0), total=0;
                 if(declared>50L*1024*1024)throw new Exception("Paket melebihi batas 50 MB");
                 MessageDigest digest=MessageDigest.getInstance("SHA-256");
-                try(InputStream in=conn.getInputStream();FileOutputStream out=new FileOutputStream(temp)){
+                try(InputStream in=Warp.openPublic(url,15000,30000);FileOutputStream out=new FileOutputStream(temp)){
                     byte[] buf=new byte[16384];int n;
                     while((n=in.read(buf))!=-1){
                         total+=n;if(total>50L*1024*1024)throw new Exception("Paket melebihi batas 50 MB");
@@ -208,7 +202,7 @@ public final class CloudStreamActivity extends Activity {
                 if(target.exists()&&!target.delete())throw new Exception("Tidak dapat mengganti paket lama.");
                 if(!temp.renameTo(target))throw new Exception("Tidak dapat menyimpan paket terverifikasi.");
             }catch(Exception e){error=e.getMessage()==null?"Validasi paket gagal":e.getMessage();}
-            finally{if(conn!=null)conn.disconnect();if(temp.exists())temp.delete();}
+            finally{if(temp.exists())temp.delete();}
             final String result=error;final JSONObject meta=manifest;
             runOnUiThread(()->{
                 if(isFinishing())return;
@@ -240,22 +234,17 @@ public final class CloudStreamActivity extends Activity {
         if(status!=null)status.setText("Mengunduh manifest CloudStream...");
         App.io.execute(()->{
             JSONArray result=null;String error=null;
-            HttpURLConnection c=null;
             try{
-                c=(HttpURLConnection)new URL(repo()).openConnection();
-                c.setConnectTimeout(15000);c.setReadTimeout(20000);
-                c.setRequestProperty("User-Agent","StreamHub/CloudStreamRepository");
-                c.setRequestProperty("Accept","application/json");
-                int code=c.getResponseCode();
-                if(code<200||code>=300)throw new Exception("HTTP "+code);
-                try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                String repository=repo();
+                if(!repository.startsWith("https://"))throw new SecurityException("Repository CloudStream wajib HTTPS.");
+                try(InputStream in=Warp.openPublic(repository,15000,20000);ByteArrayOutputStream out=new ByteArrayOutputStream()){
                     byte[] buf=new byte[8192];int n,total=0;
                     while((n=in.read(buf))!=-1){total+=n;if(total>8*1024*1024)throw new Exception("Manifest lebih besar dari 8 MB");out.write(buf,0,n);}
                     String raw=new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
                     result=new JSONArray(raw);
                 }
             }catch(Exception e){error=e.getMessage()==null?"Gagal membaca manifest":e.getMessage();}
-            finally{if(c!=null)c.disconnect();}
+
             final JSONArray parsed=result;final String err=error;
             runOnUiThread(()->{
                 busy=false;if(isFinishing())return;
