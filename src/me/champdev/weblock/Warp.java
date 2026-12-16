@@ -266,11 +266,29 @@ final class Warp {
             String initialReferer, Proxy proxy) throws IOException {
         URL current = new URL(address);
         String referer = initialReferer;
+        // Public artwork must stay on public destinations. The only local-network
+        // exception is the exact Jellyfin origin already configured by the user,
+        // and Jellyfin itself must still be on the active Wi-Fi subnet.
+        boolean jellyfinLocalOrigin = false;
+        try {
+            NuvioNetworkGuard.validate(current);
+        } catch (SecurityException nonPublicDestination) {
+            JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
+            jellyfinLocalOrigin = true;
+        }
+        URL initialOrigin = current;
         for (int hop = 0; hop <= 5; hop++) {
             if (!("http".equalsIgnoreCase(current.getProtocol()) || "https".equalsIgnoreCase(current.getProtocol()))
                     || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null
                     || current.toExternalForm().length() > 8192)
                 throw new IOException("unsafe public resource URL");
+            if (jellyfinLocalOrigin) {
+                if (!sameHttpOrigin(initialOrigin, current))
+                    throw new IOException("Jellyfin image redirect left the configured server origin");
+                JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
+            } else {
+                NuvioNetworkGuard.validate(current);
+            }
             HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);
             c.setInstanceFollowRedirects(false);
             applyPageHeaders(c, current.toString(), referer);
@@ -288,6 +306,12 @@ final class Warp {
                     throw new IOException("invalid or excessive public resource redirect");
                 }
                 URL next = new URL(current, location);
+                // Never let a local Jellyfin URL (which may contain api_key) redirect
+                // to another host. Public redirects are validated on the next loop hop.
+                if (jellyfinLocalOrigin && !sameHttpOrigin(initialOrigin, next)) {
+                    c.disconnect();
+                    throw new IOException("blocked cross-origin Jellyfin image redirect");
+                }
                 if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol())) {
                     c.disconnect();
                     throw new IOException("blocked HTTPS to HTTP resource redirect");
