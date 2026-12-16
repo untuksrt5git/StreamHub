@@ -69,7 +69,8 @@ final class AniList {
     }
 
     private static String call(String query, JSONObject vars, String token) throws IOException, JSONException {
-        NuvioNetworkGuard.validate(new java.net.URL(API));
+        try { NuvioNetworkGuard.validate(new java.net.URL(API)); }
+        catch (Exception blocked) { throw new IOException("Blocked unsafe AniList API destination", blocked); }
         HttpURLConnection c = Warp.open(API);
         // Authenticated GraphQL POSTs never follow redirects: do not replay Bearer tokens.
         c.setInstanceFollowRedirects(false);
