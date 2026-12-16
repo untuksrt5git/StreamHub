@@ -490,40 +490,7 @@ final class Cast {
     }
 
     static JSONObject call(String tv, String method, String path, JSONObject body, String token) throws IOException, org.json.JSONException {
-        if (tv == null || tv.length() > 512 || path == null || path.length() > 2048)
-            throw new IOException("invalid Cast target");
-        URL target = new URL("http://" + tv + path);
-        if (!"http".equalsIgnoreCase(target.getProtocol()) || target.getUserInfo() != null
-                || target.getHost() == null || target.getHost().isEmpty()
-                || target.getPort() < 1 || target.getPort() > 65535)
-            throw new IOException("invalid Cast target");
-        HttpURLConnection c = (HttpURLConnection) target.openConnection(java.net.Proxy.NO_PROXY);
-        c.setConnectTimeout(4000);
-        c.setReadTimeout(8000);
-        c.setInstanceFollowRedirects(false); // Never forward a paired-device bearer token to a redirect target.
-        c.setRequestProperty("Connection", "close");
-        c.setRequestMethod(method);
-        if (token != null && !token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
-        if (body != null) {
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
-            try (OutputStream out = c.getOutputStream()) { out.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
-        }
-        try {
-            int code = c.getResponseCode();
-            if (code >= 300 && code < 400) throw new IOException("TV redirect rejected; reconnect to the discovered TV address");
-            InputStream stream = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
-            if (stream == null) throw new IOException("TV returned HTTP " + code);
-            try (InputStream in = stream) {
-                ByteArrayOutputStream b = new ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                for (int n; (n = in.read(buf)) > 0; ) {
-                    if (b.size() + n > 256 * 1024) throw new IOException("TV response too large");
-                    b.write(buf, 0, n);
-                }
-                return new JSONObject(b.toString("UTF-8"));
-            }
-        } finally { c.disconnect(); }
+        throw new IOException("Cast/LAN control is disabled in StreamHub; Jellyfin is handled by Jelly Lokal.");
     }
 
     /** The phone as a remote for what the TV is playing. Stop casting hands the spot back to the phone's player. */
