@@ -276,12 +276,7 @@ final class Iptv {
         java.net.HttpURLConnection h = null;
         try {
             java.net.URL u = new java.net.URL(c.url);
-            h = (java.net.HttpURLConnection) u.openConnection(Warp.proxyFor(u.getHost()));
-            h.setConnectTimeout(6000);
-            h.setReadTimeout(6000);
-            h.setInstanceFollowRedirects(true);
-            h.setRequestProperty("User-Agent", c.ua.isEmpty() ? "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36" : c.ua);
-            if (!c.ref.isEmpty()) h.setRequestProperty("Referer", c.ref);
+            h = openPublic(u, 6000, 6000, c.ua, c.ref);
             int code = h.getResponseCode();
             if (code >= 300 && code < 400) return true;   // a redirect to another protocol: the player follows it, a plain check can't
             if (code >= 400) return false;
