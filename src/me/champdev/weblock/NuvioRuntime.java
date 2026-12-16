@@ -35,6 +35,9 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} default void onCheckpoint(List<JSONObject> streams, String provider, int nextOffset, int totalProviders) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
+    private static final int MAX_REQUEST_BODY = 256 * 1024;
+    private static final int MAX_REQUEST_HEADERS = 16 * 1024;
+    private static final int MAX_REQUEST_URL = 8192;
     private static final long PLUGIN_TIMEOUT = 18000L;
     private final Activity activity;
     private final Callback callback;
@@ -783,9 +786,20 @@ final class NuvioRuntime {
     }
 
     private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
+        if (address == null || address.length() > MAX_REQUEST_URL || address.trim().isEmpty())
+            throw new SecurityException("Scraper request URL is missing or too long");
+        if (headersJson != null && headersJson.length() > MAX_REQUEST_HEADERS)
+            throw new SecurityException("Scraper request headers are too large");
+        if (body != null && body.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BODY)
+            throw new SecurityException("Scraper request body exceeds 256 KB");
+        String requestMethod = method == null || method.trim().isEmpty() ? "GET" : method.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!requestMethod.matches("GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS"))
+            throw new SecurityException("Unsupported scraper HTTP method");
+        if (redirect != null && !redirect.trim().isEmpty()
+                && !"manual".equalsIgnoreCase(redirect) && !"follow".equalsIgnoreCase(redirect))
+            throw new SecurityException("Unsupported scraper redirect mode");
         URL original = NuvioNetworkGuard.validate(new URL(address));
         URL current = original;
-        String requestMethod = method == null || method.isEmpty() ? "GET" : method.toUpperCase(java.util.Locale.ROOT);
         String requestBody = body;
         boolean followRedirects = !"manual".equalsIgnoreCase(redirect);
         HttpURLConnection c = null;
@@ -836,6 +850,9 @@ final class NuvioRuntime {
                 lastHttpFailure = "HTTP " + status + " @ " + current.getHost()
                         + (viaWarp ? " via WARP" : " direct") + retryAfter;
             }
+            long declaredLength = c.getContentLengthLong();
+            if (declaredLength > MAX_BODY)
+                throw new Exception("Respons scraper melebihi batas 1 MB");
             InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             if (in != null) {
