@@ -925,9 +925,10 @@ public class WebActivity extends Activity {
             return;
         }
         try {
+            // DownloadManager follows redirects internally. Do not attach WebView session
+            // cookies here: they may be replayed to a different host by the system downloader.
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mime)
-                .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url))
                 .addRequestHeader("User-Agent", ua)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
