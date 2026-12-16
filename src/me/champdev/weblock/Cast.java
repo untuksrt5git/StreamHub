@@ -45,6 +45,9 @@ import java.security.SecureRandom;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -155,12 +158,22 @@ final class Cast {
     static boolean canOpen(Context c) { return android.provider.Settings.canDrawOverlays(c); }
 
     static void serve() {
-        try (ServerSocket server = new ServerSocket(PORT)) {
-            while (true) {
+        ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 4, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(16), r -> {
+                Thread t = new Thread(r, "cast-req");
+                t.setDaemon(true);
+                return t;
+            });
+        try (ServerSocket server = new ServerSocket(PORT, 16)) {
+            while (!Thread.currentThread().isInterrupted()) {
                 Socket s = server.accept();
-                new Thread(() -> answer(s), "cast-req").start();
+                try { workers.execute(() -> answer(s)); }
+                catch (RejectedExecutionException busy) {
+                    try { s.close(); } catch (IOException ignored) { }
+                }
             }
         } catch (IOException e) { Log.w(TAG, "server stopped", e); }
+        finally { workers.shutdownNow(); }
     }
 
     static void answer(Socket s) {
@@ -170,11 +183,16 @@ final class Cast {
             String[] req = line(in).split(" ");
             if (req.length != 3 || !("GET".equals(req[0]) || "POST".equals(req[0]))) return;
             int len = 0, headerCount = 0;
+            boolean contentLengthSeen = false;
             String authorization = "";
             for (String h; !(h = line(in)).isEmpty(); ) {
                 if (++headerCount > 40) return;
                 String lower = h.toLowerCase(java.util.Locale.ROOT);
-                if (lower.startsWith("content-length:")) len = Integer.parseInt(h.substring(15).trim());
+                if (lower.startsWith("content-length:")) {
+                    if (contentLengthSeen) return;
+                    contentLengthSeen = true;
+                    len = Integer.parseInt(h.substring(15).trim());
+                } else if (lower.startsWith("transfer-encoding:")) return;
                 else if (lower.startsWith("authorization:")) authorization = h.substring(14).trim();
             }
             if (len < 0 || len > 256 * 1024) return;
