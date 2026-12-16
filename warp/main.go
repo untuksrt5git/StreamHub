@@ -3,7 +3,7 @@
 //
 // Usage: warp <stateDir>
 // Prints "READY <port>" once traffic flows through WARP, or "FAIL <reason>" and exits.
-// Exits when stdin closes, i.e. when the app process dies.
+// On Android, exits when its parent app process disappears; Windows uses stdin closure.
 package main
 
 import (
