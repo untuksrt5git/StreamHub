@@ -1527,6 +1527,17 @@ public class PlayerActivity extends Activity {
         }
         final boolean jellyfinPlayback = getIntent().hasExtra("jellyfinItemId");
         final String guardedJellyfinServer = getIntent().getStringExtra("jellyfinServer");
+        final String guardedJellyfinToken = getIntent().getStringExtra("jellyfinToken");
+        // Do not put Jellyfin credentials in a reusable HTTP header: Media3's internal
+        // redirect handling can reuse custom headers on a different host. Add the token
+        // as a query parameter only after the resolver has verified the configured host.
+        if (jellyfinPlayback) {
+            for (String key : new ArrayList<>(headers.keySet())) {
+                if (key.equalsIgnoreCase("X-Emby-Token")
+                        || key.equalsIgnoreCase("Authorization")
+                        || key.equalsIgnoreCase("Cookie")) headers.remove(key);
+            }
+        }
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua)
             // Jellyfin must never downgrade or leave its configured server during a redirect.
             // Other streaming sites retain the existing cross-protocol compatibility.
@@ -1548,9 +1559,22 @@ public class PlayerActivity extends Activity {
                     ? "Blocked Jellyfin media request outside the configured Wi-Fi server"
                     : "Blocked private or unsafe media request", blocked);
             }
+            androidx.media3.datasource.DataSpec resolved = spec;
+            if (jellyfinPlayback) {
+                if (guardedJellyfinToken == null || guardedJellyfinToken.isEmpty())
+                    throw new IOException("Missing Jellyfin playback credential");
+                android.net.Uri currentUri = spec.uri;
+                if (currentUri.getQueryParameter("api_key") == null) {
+                    android.net.Uri authenticated = currentUri.buildUpon()
+                        .appendQueryParameter("api_key", guardedJellyfinToken).build();
+                    resolved = spec.buildUpon().setUri(authenticated).build();
+                }
+                // Never attach WebView cookies to Jellyfin requests or their redirects.
+                return resolved;
+            }
             String cookie = CookieManager.getInstance().getCookie(spec.uri.toString());
             return cookie == null || cookie.isEmpty()
-                ? spec : spec.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
+                ? resolved : resolved.withAdditionalHeaders(Collections.singletonMap("Cookie", cookie));
         });
         // Media3 may follow HTTP redirects inside DefaultHttpDataSource. Validate the
         // effective response URI after open as well, before any bytes are handed to the decoder.
