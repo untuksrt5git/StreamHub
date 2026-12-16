@@ -35,7 +35,7 @@ final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} default void onCheckpoint(List<JSONObject> streams, String provider, int nextOffset, int totalProviders) {} }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
-    private static final int MAX_RESULT_JSON = 1024 * 1024;
+    private static final int MAX_RESULT_JSON = 512 * 1024;
     private static final int MAX_STREAMS_PER_PROVIDER = 100;
     private static final int MAX_TOTAL_STREAMS = 500;
     private static final int MAX_FETCH_REQUESTS_PER_RUN = 400;
@@ -753,7 +753,8 @@ final class NuvioRuntime {
         }
         JSONArray out = new JSONArray();
         if (input == null) return out;
-        for (int i=0;i<input.length();i++) {
+        int limit = Math.min(input.length(), MAX_STREAMS_PER_PROVIDER);
+        for (int i=0;i<limit && streams.size()+out.length()<MAX_TOTAL_STREAMS;i++) {
             Object value = input.opt(i);
             JSONObject item;
             if (value instanceof JSONObject) item = new JSONObject(value.toString());
