@@ -2447,19 +2447,26 @@ public class PlayerActivity extends Activity {
     void syncJellyfinTrackIndexes() {
         if (player == null || jellyfinStreams == null) return;
         int audio = -1, subtitle = -1;
+        boolean audioSelected = false, subtitleSelected = false;
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
             int type = group.getType();
             if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
             for (int i = 0; i < group.length; i++) {
                 if (!group.isTrackSelected(i)) continue;
                 int index = jellyfinIndexForFormat(type, group.getTrackFormat(i));
-                if (type == C.TRACK_TYPE_AUDIO && audio < 0) audio = index;
-                if (type == C.TRACK_TYPE_TEXT && subtitle < 0) subtitle = index;
+                if (type == C.TRACK_TYPE_AUDIO && !audioSelected) {
+                    audioSelected = true;
+                    audio = index >= 0 ? index : -2; // -2 = selected locally, Jellyfin index not safely mapped
+                }
+                if (type == C.TRACK_TYPE_TEXT && !subtitleSelected) {
+                    subtitleSelected = true;
+                    subtitle = index >= 0 ? index : -2;
+                }
             }
         }
-        // Preserve explicit user selections, including Off (null on the Jellyfin session payload).
-        if (!jellyfinAudioManuallySelected) jellyfinAudioStreamIndex = audio;
-        if (!jellyfinSubtitleManuallySelected) jellyfinSubtitleStreamIndex = subtitle;
+        // -1 means explicitly/no track selected (send JSON null); -2 means unknown (omit the field).
+        if (!jellyfinAudioManuallySelected) jellyfinAudioStreamIndex = audioSelected ? audio : -1;
+        if (!jellyfinSubtitleManuallySelected) jellyfinSubtitleStreamIndex = subtitleSelected ? subtitle : -1;
     }
 
     String jellyfinSubtitleMetadataLabel(org.json.JSONObject stream, int index, boolean external) {
@@ -2622,12 +2629,14 @@ public class PlayerActivity extends Activity {
                 if (type == C.TRACK_TYPE_AUDIO) {
                     jellyfinAudioManuallySelected = true;
                     jellyfinAudioDefaultApplied = true;
-                    jellyfinAudioStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                    int mapped = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                    jellyfinAudioStreamIndex = picks.get(i) == null ? -1 : mapped >= 0 ? mapped : -2;
                 }
                 if (type == C.TRACK_TYPE_TEXT) {
                     jellyfinSubtitleManuallySelected = true;
                     jellyfinSubtitleDefaultApplied = true;
-                    jellyfinSubtitleStreamIndex = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                    int mapped = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
+                    jellyfinSubtitleStreamIndex = picks.get(i) == null ? -1 : mapped >= 0 ? mapped : -2;
                 }
                 reportJellyfin("Progress");
             }
@@ -3624,8 +3633,11 @@ public class PlayerActivity extends Activity {
                 JSONObject body = new JSONObject().put("ItemId", itemId)
                     .put("PositionTicks", positionTicks).put("PlayMethod", playMethod)
                     .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
-                body.put("AudioStreamIndex", jellyfinAudioStreamIndex >= 0 ? jellyfinAudioStreamIndex : org.json.JSONObject.NULL);
-                body.put("SubtitleStreamIndex", jellyfinSubtitleStreamIndex >= 0 ? jellyfinSubtitleStreamIndex : org.json.JSONObject.NULL);
+                // Explicit Off is JSON null; an unresolved local track is omitted, never misreported as Off.
+                if (jellyfinAudioStreamIndex >= 0) body.put("AudioStreamIndex", jellyfinAudioStreamIndex);
+                else if (jellyfinAudioStreamIndex == -1) body.put("AudioStreamIndex", org.json.JSONObject.NULL);
+                if (jellyfinSubtitleStreamIndex >= 0) body.put("SubtitleStreamIndex", jellyfinSubtitleStreamIndex);
+                else if (jellyfinSubtitleStreamIndex == -1) body.put("SubtitleStreamIndex", org.json.JSONObject.NULL);
                 if (event.equals("Playing")) body.put("RepeatMode", "RepeatNone").put("PlaybackOrder", "Default");
                 if (event.equals("Stopped")) body.put("Failed", false);
                 if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
