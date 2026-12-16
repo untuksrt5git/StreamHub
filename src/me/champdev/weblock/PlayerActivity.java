@@ -1493,7 +1493,9 @@ public class PlayerActivity extends Activity {
             try { JellyfinNetworkPolicy.validateMedia(this, getIntent().getStringExtra("jellyfinServer"), url); }
             catch (Exception blocked) { say("Jellyfin playback blocked: " + blocked.getMessage()); finish(); return; }
         }
-        Log.i(TAG, "stream provider=" + getIntent().getStringExtra("nuvio_provider") + " url=" + url + " headers=" + getIntent().getStringExtra("headers"));
+        // Media URLs and request headers may contain Jellyfin api_key values, cookies or
+        // provider credentials. Never write either to logcat, even in debug builds.
+        Log.i(TAG, "Starting playback; jellyfin=" + getIntent().hasExtra("jellyfinItemId"));
         Map<String, String> headers = new HashMap<>();
         String ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
         try {
