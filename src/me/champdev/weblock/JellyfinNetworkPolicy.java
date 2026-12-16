@@ -99,11 +99,17 @@ final class JellyfinNetworkPolicy {
     /** Open on the exact Wi-Fi Network instance that passed validation. */
     static java.net.HttpURLConnection openConnection(Context context, URL url) throws Exception {
         Network validated = validatedWifiNetwork(context, url);
+        final java.net.HttpURLConnection connection;
         if (android.os.Build.VERSION.SDK_INT >= 23) {
             if (validated == null) throw new SecurityException("Validated Wi-Fi network is unavailable");
-            return (java.net.HttpURLConnection) validated.openConnection(url);
+            connection = (java.net.HttpURLConnection) validated.openConnection(url);
+        } else {
+            connection = (java.net.HttpURLConnection) url.openConnection();
         }
-        return (java.net.HttpURLConnection) url.openConnection();
+        // Jellyfin API and media requests carry credentials; redirects must be handled
+        // by the caller only after re-validating the target.
+        connection.setInstanceFollowRedirects(false);
+        return connection;
     }
 
     /** Allows the generic image loader to use only the already configured Jellyfin origin on the active Wi-Fi. */
@@ -131,8 +137,12 @@ final class JellyfinNetworkPolicy {
     }
 
     private static void requireLocalAddress(InetAddress address) {
+        byte[] bytes = address.getAddress();
+        // Java's isSiteLocalAddress() does not classify IPv6 Unique Local
+        // Addresses (fc00::/7), although they are valid private LAN addresses.
+        boolean uniqueLocalV6 = bytes.length == 16 && (bytes[0] & 0xfe) == 0xfc;
         if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isMulticastAddress()
-                || !(address.isSiteLocalAddress() || address.isLinkLocalAddress()))
+                || !(address.isSiteLocalAddress() || address.isLinkLocalAddress() || uniqueLocalV6))
             throw new SecurityException("Jellyfin server must use a private address on the local Wi-Fi network");
     }
 
