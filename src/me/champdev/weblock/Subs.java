@@ -50,11 +50,7 @@ final class Subs {
         return out;
     }
 
-    static final SubOs.Http HTTP = url -> {
-        java.net.HttpURLConnection c = Warp.open(url);
-        c.setRequestProperty("User-Agent", SubOs.UA);   // OpenSubtitles' legacy API wants this one
-        return c.getInputStream();
-    };
+    static final SubOs.Http HTTP = url -> SubFetch.openDownload(openSubtitleConnection(url));
 
     /**
      * Files in one language for a movie (season 0) or episode: your subtitle addon's when you set one (Settings), else
@@ -93,11 +89,7 @@ final class Subs {
     static SubFetch.Fetched fetch(Sub s) throws java.io.IOException {
         java.io.File dir = new java.io.File(App.app.getCacheDir(), "subs");
         dir.mkdirs();
-        return SubFetch.fetch(url -> {
-            java.net.HttpURLConnection c = Warp.open(url);
-            c.setRequestProperty("User-Agent", SubOs.UA);
-            return SubFetch.openDownload(c);   // a 202 (an addon still translating) comes as RetryLaterException
-        }, s.url, s.encoding, s.lang, dir);
+        return SubFetch.fetch(url -> SubFetch.openDownload(openSubtitleConnection(url)), s.url, s.encoding, s.lang, dir);
     }
 
     /** Settings value: "Off", else the addon's host. */
@@ -527,7 +519,7 @@ final class Subs {
         try {
             java.net.URL endpoint = new java.net.URL(base + path + ".json");
             if (!webUrl(endpoint)) return null;
-            connection = Warp.open(endpoint.toString());
+            connection = openSubtitleConnection(endpoint.toString());
             JSONArray a;
             try (java.io.InputStream in = connection.getInputStream()) {
                 a = new JSONObject(Sites.readAll(in)).getJSONArray("subtitles");
