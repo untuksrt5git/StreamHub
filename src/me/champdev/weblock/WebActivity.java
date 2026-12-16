@@ -1000,15 +1000,21 @@ public class WebActivity extends Activity {
         } catch (Exception ignored) { return false; }
     }
 
-    /** Reject local/reserved targets before handing a page-discovered media URL to native networking. */
-    private static boolean safeRemoteMediaUrl(String value) {
-        if (!safeBridgeUrl(value)) return false;
-        try {
-            NuvioNetworkGuard.validate(new java.net.URL(value));
-            return true;
-        } catch (Exception blocked) {
-            return false;
-        }
+    /** Resolve and validate page-discovered media URLs off the WebView UI thread. */
+    private void validateMediaUrlAsync(String value, Runnable accepted) {
+        if (!safeBridgeUrl(value)) return;
+        App.io.execute(() -> {
+            boolean allowed;
+            try {
+                NuvioNetworkGuard.validate(new java.net.URL(value));
+                allowed = true;
+            } catch (Exception blocked) {
+                allowed = false;
+            }
+            if (allowed) App.main.post(() -> {
+                if (!isFinishing() && !isDestroyed()) accepted.run();
+            });
+        });
     }
 
     private void handleWebBridgeMessage(String raw, boolean isMainFrame) {
@@ -1079,8 +1085,9 @@ public class WebActivity extends Activity {
 
         // A frame's player exposes a subtitle file it has not downloaded yet (a <track> or its settings).
         @JavascriptInterface public void subtitle(String url, String label, String page) {
-            if (!safeRemoteMediaUrl(url)) return;
+            if (!safeBridgeUrl(url)) return;
             if (label != null && label.length() > 160) label = label.substring(0, 160);
+            final String subtitleLabel = label;
             Map<String, String> h = new HashMap<>();
             try {
                 if (safeBridgeUrl(page)) {
@@ -1089,12 +1096,12 @@ public class WebActivity extends Activity {
                     h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 }
             } catch (Exception ignored) { }
-            sniffer.subtitle(url, label, h);
+            validateMediaUrlAsync(url, () -> sniffer.subtitle(url, subtitleLabel, h));
         }
 
         // A real HTML5 <video> element selected this MP4 source. Preserve the signed URL and page origin.
         @JavascriptInterface public void html5(String url, String type, String page) {
-            if (!safeRemoteMediaUrl(url)) return;
+            if (!safeBridgeUrl(url)) return;
             String clean = url.toLowerCase(java.util.Locale.ROOT);
             boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
@@ -1108,16 +1115,16 @@ public class WebActivity extends Activity {
                     if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 } catch (Exception ignored) { }
             }
-            sniffer.manifest(url, false, h);
+            validateMediaUrlAsync(url, () -> sniffer.manifest(url, false, h));
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
-            if (!safeRemoteMediaUrl(url)) return;
+            if (!safeBridgeUrl(url)) return;
             Map<String, String> h = new HashMap<>();
             if (safeBridgeUrl(referer)) h.put("Referer", referer);
             if (safeBridgeUrl(origin)) h.put("Origin", origin);
-            sniffer.manifest(url, dash, h);
+            validateMediaUrlAsync(url, () -> sniffer.manifest(url, dash, h));
         }
 
         // The page's own frame has finished looking for servers
