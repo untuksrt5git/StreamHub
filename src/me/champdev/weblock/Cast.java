@@ -198,7 +198,9 @@ final class Cast {
     // ---- TV: the receiver ----
 
     static void start(Context c) {
-        new Thread(Cast::serve, "cast").start();
+        // LAN receiver deliberately disabled: StreamHub does not open a TCP port or advertise itself.
+        return;
+        /*new Thread(Cast::serve, "cast").start();
         for (String type : new String[]{TYPE, LEGACY_TYPE, OLD_TYPE}) {
             NsdServiceInfo info = new NsdServiceInfo();
             // Some TVs refuse a second service with a name already announced (Google's remote uses the TV's name), so ours is prefixed
@@ -215,7 +217,7 @@ final class Cast {
             } catch (Exception e) { Log.w(TAG, e); }
         }
         // A foreground service keeps the process (and so the server) alive after AnantPlay is left; some TVs refuse it, the server runs anyway
-        try { c.startForegroundService(new Intent(c, Keep.class)); } catch (Exception e) { Log.w(TAG, "no foreground service: " + e); }
+        try { c.startForegroundService(new Intent(c, Keep.class)); } catch (Exception e) { Log.w(TAG, "no foreground service: " + e); }*/
     }
 
     static String tvName(Context c) {
@@ -440,7 +442,11 @@ final class Cast {
 
     /** Looks for AnantPlay TVs and Cast devices on the Wi-Fi, from app start (the phone), so the player's Cast button is ready. */
     static void discover(Context c, Runnable onChange) {
+        // LAN discovery (mDNS/SSDP) deliberately disabled.
         changed = onChange;
+        if (onChange != null) onChange.run();
+        return;
+        /*
         if (!finding.isEmpty()) return;
         searchDlna();
         NsdManager nsd = c.getSystemService(NsdManager.class);
@@ -458,7 +464,7 @@ final class Cast {
                 @Override public void onStopDiscoveryFailed(String t, int e) { }
             };
             try { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, l); finding.add(l); } catch (Exception e) { Log.w(TAG, e); }
-        }
+        } */
     }
 
     // ponytail: one resolve at a time is all older Android allows, so a busy resolver retries; the newer callback API needs API 34
@@ -482,15 +488,19 @@ final class Cast {
 
     /** Re-scan: forget what was found and look again. */
     static void rescan(Context c) {
-        NsdManager nsd = c.getSystemService(NsdManager.class);
+        // No LAN devices are discovered in LAN-closed mode.
+        synchronized (tvs) { tvs.clear(); chromecasts.clear(); renderers.clear(); }
+        changed.run();
+        return;
+        /*NsdManager nsd = c.getSystemService(NsdManager.class);
         for (NsdManager.DiscoveryListener l : finding) try { nsd.stopServiceDiscovery(l); } catch (Exception ignored) { }
         finding.clear();
         synchronized (tvs) { tvs.clear(); chromecasts.clear(); renderers.clear(); }
         changed.run();
-        discover(c, changed);
+        discover(c, changed);*/
     }
 
-    static boolean any() { synchronized (tvs) { return !tvs.isEmpty() || !chromecasts.isEmpty() || !renderers.isEmpty(); } }
+    static boolean any() { return false; }
 
     /** DLNA renderers answer an SSDP search, not mDNS: one search now (and on each Re-scan). */
     static void searchDlna() { App.io.execute(() -> Dlna.search(renderers, tvs, changed)); }
@@ -500,13 +510,15 @@ final class Cast {
      * then Cast devices ("Name - Chromecast"). Each entry: label, kind ("app" or "cast"), name, host:port.
      */
     static List<String[]> targets() {
-        List<String[]> out = new ArrayList<>();
+        // Casting requires LAN discovery and a local HTTP relay; keep it unavailable.
+        return new ArrayList<>();
+        /*List<String[]> out = new ArrayList<>();
         synchronized (tvs) {
             for (Map.Entry<String, String> t : tvs.entrySet()) out.add(new String[]{App.t(R.string.cast_label_app, t.getKey()), "app", t.getKey(), t.getValue()});
             for (Map.Entry<String, String> c : chromecasts.entrySet()) out.add(new String[]{App.t(R.string.cast_label_chromecast, c.getKey()), "cast", c.getKey(), c.getValue()});
             for (Map.Entry<String, String> d : renderers.entrySet()) out.add(new String[]{App.t(R.string.cast_label_dlna, d.getKey()), "dlna", d.getKey(), d.getValue()});
         }
-        return out;
+        return out;*/
     }
 
     /** A TV being cast to, as the remote screen drives it. */
