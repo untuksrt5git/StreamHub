@@ -39,6 +39,12 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.HashSet;
+import java.util.Set;
+import java.security.SecureRandom;
+import java.security.MessageDigest;
+import java.util.Base64;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -58,6 +64,52 @@ final class Cast {
     static final String OLD_TYPE = "_fmhyplay._tcp";
     static final int PORT = 8765;
     static final String PREFIX = "StreamHub on ";
+    private static final String PAIR_CODE = String.format(java.util.Locale.ROOT, "%08d", new SecureRandom().nextInt(100000000));
+    private static final AtomicInteger PAIR_ATTEMPTS = new AtomicInteger();
+    private static final int MAX_PAIRED_DEVICES = 8;
+
+    private static Set<String> pairedTokens() {
+        return new HashSet<>(App.app.getSharedPreferences("cast_security", Context.MODE_PRIVATE)
+            .getStringSet("paired_tokens", new HashSet<>()));
+    }
+
+    private static boolean authorized(String supplied) {
+        if (supplied == null || supplied.isEmpty()) return false;
+        byte[] candidate = supplied.getBytes(StandardCharsets.UTF_8);
+        for (String token : pairedTokens()) {
+            if (MessageDigest.isEqual(candidate, token.getBytes(StandardCharsets.UTF_8))) return true;
+        }
+        return false;
+    }
+
+    private static JSONObject pair(String code) throws Exception {
+        if (PAIR_ATTEMPTS.incrementAndGet() > 12 || code == null
+                || !MessageDigest.isEqual(PAIR_CODE.getBytes(StandardCharsets.US_ASCII), code.getBytes(StandardCharsets.US_ASCII)))
+            return new JSONObject().put("ok", false).put("why", "pairing rejected");
+        Set<String> tokens = pairedTokens();
+        if (tokens.size() >= MAX_PAIRED_DEVICES) return new JSONObject().put("ok", false).put("why", "pairing limit reached");
+        byte[] random = new byte[32];
+        new SecureRandom().nextBytes(random);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        tokens.add(token);
+        App.app.getSharedPreferences("cast_security", Context.MODE_PRIVATE).edit().putStringSet("paired_tokens", tokens).apply();
+        return new JSONObject().put("ok", true).put("token", token);
+    }
+
+    static String pairedToken(String hostPort) {
+        return App.app.getSharedPreferences("cast_security_phone", Context.MODE_PRIVATE)
+            .getString("tv_" + Integer.toHexString(hostPort.hashCode()), "");
+    }
+
+    static String pair(String hostPort, String code) throws Exception {
+        JSONObject result = call(hostPort, "POST", "/pair", new JSONObject().put("code", code), null);
+        if (!result.optBoolean("ok")) throw new IOException(result.optString("why", "TV pairing failed"));
+        String token = result.optString("token", "");
+        if (token.length() < 40) throw new IOException("invalid pairing response");
+        App.app.getSharedPreferences("cast_security_phone", Context.MODE_PRIVATE).edit()
+            .putString("tv_" + Integer.toHexString(hostPort.hashCode()), token).apply();
+        return token;
+    }
 
     static String shown(String service) { return service.replaceFirst("^(StreamHub|AnantPlay|FMHYPlay) on ", ""); }
 
@@ -106,17 +158,29 @@ final class Cast {
             sock.setSoTimeout(10000);
             InputStream in = sock.getInputStream();
             String[] req = line(in).split(" ");
-            int len = 0;
-            for (String h; !(h = line(in)).isEmpty(); ) if (h.toLowerCase().startsWith("content-length:")) len = Integer.parseInt(h.substring(15).trim());
-            if (req.length < 2 || len > 256 * 1024) return;
+            if (req.length != 3 || !("GET".equals(req[0]) || "POST".equals(req[0]))) return;
+            int len = 0, headerCount = 0;
+            String authorization = "";
+            for (String h; !(h = line(in)).isEmpty(); ) {
+                if (++headerCount > 40) return;
+                String lower = h.toLowerCase(java.util.Locale.ROOT);
+                if (lower.startsWith("content-length:")) len = Integer.parseInt(h.substring(15).trim());
+                else if (lower.startsWith("authorization:")) authorization = h.substring(14).trim();
+            }
+            if (len < 0 || len > 256 * 1024) return;
             byte[] body = new byte[len];
-            for (int n = 0; n < len; ) { int r = in.read(body, n, len - n); if (r < 0) break; n += r; }
+            for (int n = 0; n < len; ) { int r = in.read(body, n, len - n); if (r < 0) return; n += r; }
             Uri u = Uri.parse("http://tv" + req[1]);
+            String path = u.getPath() == null ? "" : u.getPath();
             JSONObject out;
-            switch (u.getPath() == null ? "" : u.getPath()) {
-                case "/play": out = play(new JSONObject(new String(body, StandardCharsets.UTF_8))); break;
-                case "/status": out = onMain(Cast::status); break;
-                case "/do": out = onMain(() -> act(u.getQueryParameter("a"), u.getQueryParameter("to"))); break;
+            if ("/pair".equals(path) && "POST".equals(req[0])) {
+                out = pair(new JSONObject(new String(body, StandardCharsets.UTF_8)).optString("code"));
+            } else if (!authorization.startsWith("Bearer ") || !authorized(authorization.substring(7))) {
+                out = new JSONObject().put("ok", false).put("why", "unauthorized");
+            } else switch (path) {
+                case "/play": if (!"POST".equals(req[0])) return; out = play(new JSONObject(new String(body, StandardCharsets.UTF_8))); break;
+                case "/status": if (!"GET".equals(req[0])) return; out = onMain(Cast::status); break;
+                case "/do": if (!"POST".equals(req[0])) return; out = onMain(() -> act(u.getQueryParameter("a"), u.getQueryParameter("to"))); break;
                 default: out = new JSONObject().put("ok", false);
             }
             OutputStream o = sock.getOutputStream();
@@ -211,7 +275,7 @@ final class Cast {
         @Override public void onCreate() {
             super.onCreate();
             getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("cast", App.t(R.string.cast_channel), NotificationManager.IMPORTANCE_MIN));
-            Notification n = new Notification.Builder(this, "cast").setSmallIcon(R.drawable.ic_p_cast).setContentTitle(App.t(App.tv ? R.string.cast_ready : R.string.cast_sending_video)).build();
+            Notification n = new Notification.Builder(this, "cast").setSmallIcon(R.drawable.ic_p_cast).setContentTitle(App.t(App.tv ? R.string.cast_ready : R.string.cast_sending_video)).setContentText("Pairing code: " + PAIR_CODE + " (enter on your phone)").build();
             try {
                 // The version with a service type only exists from Android 10; before that (Android 8 and 9, many TV boxes and Fire OS 7) it is the plain one
                 if (android.os.Build.VERSION.SDK_INT >= 29) startForeground(1, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
@@ -323,18 +387,19 @@ final class Cast {
     /** AnantPlay on the TV: the stream goes over as is (headers, cookie, WARP and subtitles there). */
     static final class App2Tv implements Tv {
         final String tv;
+        final String token;
 
-        App2Tv(String hostPort) { tv = hostPort; }
+        App2Tv(String hostPort) { tv = hostPort; token = pairedToken(hostPort); }
 
         @Override public String start(JSONObject video) throws Exception {
-            JSONObject r = call(tv, "POST", "/play", video);
+            JSONObject r = call(tv, "POST", "/play", video, token);
             if (r.optBoolean("ok")) return null;
             return App.t("blocked".equals(r.optString("why")) ? R.string.cast_blocked : R.string.cast_tv_cant_open);
         }
 
-        @Override public JSONObject status() throws Exception { return call(tv, "GET", "/status", null); }
+        @Override public JSONObject status() throws Exception { return call(tv, "GET", "/status", null, token); }
 
-        @Override public void send(String a, long to) throws Exception { call(tv, "POST", "/do?a=" + Uri.encode(a) + "&to=" + to, null); }
+        @Override public void send(String a, long to) throws Exception { call(tv, "POST", "/do?a=" + Uri.encode(a) + "&to=" + to, null, token); }
 
         @Override public void close() { }
     }
@@ -354,21 +419,30 @@ final class Cast {
         return m;
     }
 
-    static JSONObject call(String tv, String method, String path, JSONObject body) throws IOException, org.json.JSONException {
+    static JSONObject call(String tv, String method, String path, JSONObject body, String token) throws IOException, org.json.JSONException {
         HttpURLConnection c = (HttpURLConnection) new URL("http://" + tv + path).openConnection(java.net.Proxy.NO_PROXY);
         c.setConnectTimeout(4000);
         c.setReadTimeout(8000);
         c.setRequestMethod(method);
+        if (token != null && !token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
         if (body != null) {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json");
-            c.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8));
+            try (OutputStream out = c.getOutputStream()) { out.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
         }
-        try (InputStream in = c.getInputStream()) {
-            ByteArrayOutputStream b = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
-            return new JSONObject(b.toString("UTF-8"));
+        try {
+            int code = c.getResponseCode();
+            InputStream stream = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
+            if (stream == null) throw new IOException("TV returned HTTP " + code);
+            try (InputStream in = stream) {
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                for (int n; (n = in.read(buf)) > 0; ) {
+                    if (b.size() + n > 256 * 1024) throw new IOException("TV response too large");
+                    b.write(buf, 0, n);
+                }
+                return new JSONObject(b.toString("UTF-8"));
+            }
         } finally { c.disconnect(); }
     }
 
