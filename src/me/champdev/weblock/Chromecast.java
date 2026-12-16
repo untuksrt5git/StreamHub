@@ -291,10 +291,7 @@ final class Chromecast implements Cast.Tv {
         final Map<String, String> headers;
 
         Relay(InetAddress local, Map<String, String> headers) throws IOException {
-            server = new ServerSocket(0, 50, local);
-            base = "http://" + local.getHostAddress() + ":" + server.getLocalPort() + "/";
-            this.headers = headers;
-            new Thread(this::accept, "relay").start();
+            throw new IOException("LAN media relay is disabled in StreamHub; Jellyfin uses direct Wi-Fi requests in Jelly Lokal.");
         }
 
         static final int B64 = Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING;
