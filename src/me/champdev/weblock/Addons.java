@@ -382,29 +382,62 @@ final class Addons {
         return readJson(address);
     }
 
-    /** Try the normal route first; if the network blocks the add-on, retry through StreamHub's WARP route. */
+    /** Try direct first, then WARP. Every hop is checked before connecting; redirects are never automatic. */
     private static JSONObject readJson(String address) throws Exception {
         Exception directError;
         try {
-            return readJsonConnection((HttpURLConnection) new URL(address).openConnection());
+            return readJsonConnection(openAddonConnection(address, java.net.Proxy.NO_PROXY));
         } catch (Exception e) {
             directError = e;
         }
-        HttpURLConnection viaWarp = null;
         try {
-            viaWarp = Warp.open(address);
-            return readJsonConnection(viaWarp);
+            return readJsonConnection(openAddonConnection(address, Warp.providerProxyFor(new URL(address).getHost())));
         } catch (Exception e) {
             e.addSuppressed(directError);
             throw e;
         }
     }
 
+    private static HttpURLConnection openAddonConnection(String address, java.net.Proxy proxy) throws Exception {
+        URL current = new URL(address);
+        for (int hop = 0; hop <= 5; hop++) {
+            // Add-on manifests are public endpoints; private, loopback, link-local,
+            // reserved and special-use destinations are never valid here.
+            NuvioNetworkGuard.validate(current);
+            HttpURLConnection connection = Warp.connect(current.toString(), proxy, 10000, 12000);
+            connection.setInstanceFollowRedirects(false);
+            final int status;
+            try {
+                status = connection.getResponseCode();
+            } catch (Exception failure) {
+                connection.disconnect();
+                throw failure;
+            }
+            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.trim().isEmpty() || hop == 5)
+                    throw new java.io.IOException("Redirect add-on tidak valid atau terlalu banyak.");
+                URL next = new URL(current, location);
+                if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
+                    throw new SecurityException("Redirect add-on menurunkan HTTPS ke HTTP.");
+                current = next;
+                continue;
+            }
+            if (status < 200 || status >= 300) {
+                connection.disconnect();
+                throw new java.io.IOException("HTTP " + status + " saat mengakses add-on.");
+            }
+            return connection;
+        }
+        throw new java.io.IOException("Terlalu banyak redirect add-on.");
+    }
+
     private static JSONObject readJsonConnection(HttpURLConnection connection) throws Exception {
         try {
             connection.setConnectTimeout(10000);
             connection.setReadTimeout(12000);
-            connection.setInstanceFollowRedirects(true);
+            connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("User-Agent", "StreamHub/1.0 Stremio");
             int status = connection.getResponseCode();
