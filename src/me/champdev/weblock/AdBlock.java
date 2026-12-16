@@ -48,7 +48,7 @@ final class AdBlock {
     static void refresh(File f) {
         Set<String> fresh = new HashSet<>();
         try {
-            for (String url : SOURCES) read(Warp.open(url).getInputStream(), fresh);
+            for (String url : SOURCES) read(Warp.openPublic(url, 15000, 30000), fresh);
         } catch (IOException e) {
             return;
         }
