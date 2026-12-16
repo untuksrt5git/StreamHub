@@ -3692,8 +3692,33 @@ public class PlayerActivity extends Activity {
         });
     }
 
-    /** t = {label, "cast" or "app", name, host:port}: Google Cast through the phone, or AnantPlay on the TV. */
+    /** t = {label, "cast" or "app", name, host:port}: Google Cast through the phone, or StreamHub on the TV. */
     void castTo(String[] t) {
+        if ("app".equals(t[1]) && Cast.pairedToken(t[3]).isEmpty()) {
+            android.widget.EditText code = new android.widget.EditText(this);
+            code.setSingleLine(true);
+            code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            code.setHint("8-digit code shown in the TV notification");
+            new AlertDialog.Builder(this).setTitle("Pair with " + t[2]).setMessage("Enter the pairing code displayed in the StreamHub notification on the TV.")
+                .setView(code).setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Pair", (d, w) -> {
+                    String entered = code.getText().toString().trim();
+                    if (!entered.matches("[0-9]{8}")) { say("Invalid pairing code."); return; }
+                    App.io.execute(() -> {
+                        try {
+                            Cast.pair(t[3], entered);
+                            App.main.post(() -> { if (!isFinishing()) castTo(t); });
+                        } catch (Exception e) {
+                            App.main.post(() -> Toast.makeText(this, "TV pairing failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                        }
+                    });
+                }).show();
+            return;
+        }
+        castToConnected(t);
+    }
+
+    void castToConnected(String[] t) {
         String name = t[2];
         say(App.t(R.string.cast_sending, name));
         final org.json.JSONObject m;
