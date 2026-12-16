@@ -366,7 +366,9 @@ public final class JellyfinActivity extends Activity {
         final String base = server;
         if (base == null || base.isEmpty()) throw new Exception("Jellyfin server address is not configured");
         String requestUrl = base + path + (extraQuery == null || extraQuery.isEmpty() ? "" : "?" + extraQuery);
-        HttpURLConnection c = (HttpURLConnection) new URL(requestUrl).openConnection();
+        URL endpoint = new URL(requestUrl);
+        JellyfinNetworkPolicy.validate(this, endpoint);
+        HttpURLConnection c = (HttpURLConnection) endpoint.openConnection();
         try {
             c.setRequestMethod(method);
             c.setConnectTimeout(9000);
@@ -422,13 +424,17 @@ public final class JellyfinActivity extends Activity {
      */
     android.graphics.Bitmap loadPrimaryImage(String itemId, int maxWidth) throws Exception {
         URL origin = new URL(server);
+        JellyfinNetworkPolicy.validate(this, origin);
         URL current = new URL(server + "/Items/" + android.net.Uri.encode(itemId)
             + "/Images/Primary?maxWidth=" + maxWidth);
         for (int hop = 0; hop <= 4; hop++) {
+            JellyfinNetworkPolicy.validate(this, current);
             String protocol = current.getProtocol();
             if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol))
                 throw new SecurityException("Unsupported Jellyfin image URL scheme");
             if (current.getUserInfo() != null) throw new SecurityException("Jellyfin image URL credentials are not allowed");
+            if (!origin.getHost().equalsIgnoreCase(current.getHost()))
+                throw new SecurityException("Jellyfin image redirects must stay on the configured server");
             boolean sameOrigin = sameOrigin(origin, current);
             if ("https".equalsIgnoreCase(origin.getProtocol()) && !"https".equalsIgnoreCase(protocol))
                 throw new SecurityException("Jellyfin image redirect downgraded HTTPS");
