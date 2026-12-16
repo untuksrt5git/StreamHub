@@ -52,6 +52,7 @@ final class JellyfinHttpDataSource implements DataSource {
 
     @Override public long open(DataSpec spec) throws IOException {
         closeQuietly();
+        if (token.isEmpty()) throw new IOException("Missing Jellyfin playback credential");
         URL target = new URL(spec.uri.toString());
         for (int redirects = 0; ; redirects++) {
             try {
