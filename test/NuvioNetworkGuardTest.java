@@ -25,6 +25,26 @@ public final class NuvioNetworkGuardTest {
         }
     }
 
+    private static void blockedPlayback(String name, String value, boolean grant, boolean lanOrigin) throws Exception {
+        try {
+            MediaPlaybackNetworkPolicy.validate(new URL(value), grant, lanOrigin);
+            failures++;
+            System.out.println("FAIL " + name + ": destination was allowed");
+        } catch (SecurityException expected) {
+            System.out.println("ok " + name);
+        }
+    }
+
+    private static void allowedPlayback(String name, String value, boolean grant, boolean lanOrigin) throws Exception {
+        try {
+            MediaPlaybackNetworkPolicy.validate(new URL(value), grant, lanOrigin);
+            System.out.println("ok " + name);
+        } catch (Exception error) {
+            failures++;
+            System.out.println("FAIL " + name + ": " + error.getMessage());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         blocked("IPv4 loopback", "http://127.0.0.1/");
         blocked("IPv4 shortened loopback notation", "http://127.1/");
@@ -77,6 +97,28 @@ public final class NuvioNetworkGuardTest {
         blocked("oversized URL", oversizedUrl.toString());
         allowed("public IPv4 literal", "https://8.8.8.8/");
         allowed("public IPv6 literal", "https://[2001:4860:4860::8888]/");
+
+        // A saved user playlist is the only source identity allowed to issue an IPTV playback grant.
+        java.util.List<String> savedPlaylists = java.util.Arrays.asList("https://my-playlist.example/list.m3u");
+        if (!MediaPlaybackNetworkPolicy.isTrustedPlaylist("https://my-playlist.example/list.m3u", savedPlaylists)) {
+            failures++; System.out.println("FAIL saved user playlist was not trusted");
+        } else System.out.println("ok saved user playlist is trusted");
+        if (MediaPlaybackNetworkPolicy.isTrustedPlaylist("https://builtin.example/list.m3u", savedPlaylists)) {
+            failures++; System.out.println("FAIL built-in playlist was trusted");
+        } else System.out.println("ok built-in playlist is not trusted");
+        if (MediaPlaybackNetworkPolicy.isTrustedPlaylist("", savedPlaylists)) {
+            failures++; System.out.println("FAIL empty playlist identity was trusted");
+        } else System.out.println("ok empty playlist identity is not trusted");
+
+        allowedPlayback("public IPTV stream remains public", "https://8.8.8.8/live.m3u8", true, false);
+        blockedPlayback("generic player cannot play LAN", "http://192.168.1.20/live.m3u8", false, false);
+        blockedPlayback("Nuvio scraper remains blocked from LAN", "http://192.168.1.20/manifest.json", false, false);
+        blockedPlayback("public source redirect to LAN is blocked", "http://192.168.1.20/redirected.m3u8", true, false);
+        allowedPlayback("saved user playlist LAN stream is allowed", "http://192.168.1.20/live.m3u8", true, true);
+        allowedPlayback("saved playlist LAN redirect stays in LAN policy", "http://10.0.0.8/next.m3u8", true, true);
+        allowedPlayback("Stalker temporary LAN stream from saved user playlist", "http://172.16.0.8/stalker.php", true, true);
+        blockedPlayback("Stalker temporary URL without saved-playlist grant is blocked", "http://172.16.0.8/stalker.php", false, false);
+
         if (failures != 0) throw new AssertionError(failures + " network guard tests failed");
         System.out.println("all network guard tests pass");
     }
