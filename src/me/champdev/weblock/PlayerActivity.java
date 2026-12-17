@@ -89,6 +89,7 @@ public class PlayerActivity extends Activity {
     boolean centerScrubbing;
     long centerScrubStart, centerScrubTarget;
     String base;
+    boolean iptvLanGrant, iptvLanOrigin;
     ProxySelector previousProxy;
     boolean dragging;
     long pending = -1; // where the last seek key press is heading; the real seek happens once the key rests
@@ -157,6 +158,15 @@ public class PlayerActivity extends Activity {
         return intent;
     }
 
+    /** Only Iptv.play may request a one-shot, URL-bound grant for a saved user playlist. */
+    static android.content.Intent openIptv(android.content.Context c, String url, String contentMime,
+            Map<String, String> headers, List<String> subs, String title, String playlist) {
+        android.content.Intent intent = open(c, url, contentMime, headers, subs, title);
+        String token = MediaPlaybackNetworkPolicy.issueIptvToken(playlist, url);
+        if (token != null) intent.putExtra("internalIptvLanGrant", token);
+        return intent;
+    }
+
     /** The IPTV channel's own address for its records; a Stalker channel plays from a link made for this one play. */
     String channel() {
         String c = getIntent().getStringExtra("channel");
@@ -169,8 +179,13 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
-        try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
-        catch (Exception blocked) {
+        iptvLanGrant = MediaPlaybackNetworkPolicy.consumeIptvToken(
+            getIntent().getStringExtra("internalIptvLanGrant"), url);
+        try {
+            URL initial = new URL(url);
+            iptvLanOrigin = iptvLanGrant && MediaPlaybackNetworkPolicy.isApprovedLanTarget(initial);
+            MediaPlaybackNetworkPolicy.validate(initial, iptvLanGrant, iptvLanOrigin);
+        } catch (Exception blocked) {
             android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
             finish();
             return;
@@ -1341,7 +1356,7 @@ public class PlayerActivity extends Activity {
             if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
         }
         // StreamHub's public media transport validates each redirect before handing bytes to Media3.
-        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers);
+        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers, iptvLanGrant, iptvLanOrigin);
         // Validate the effective response URI after every redirect, before bytes reach the decoder.
         DataSource.Factory guardedWeb = () -> new DataSource() {
             final DataSource upstream = web.createDataSource();
@@ -1350,7 +1365,7 @@ public class PlayerActivity extends Activity {
                 android.net.Uri effective = upstream.getUri();
                 try {
                     if (effective == null) throw new SecurityException("Missing effective media URL");
-                    NuvioNetworkGuard.validate(new URL(effective.toString()));
+                    MediaPlaybackNetworkPolicy.validate(new URL(effective.toString()), iptvLanGrant, iptvLanOrigin);
                     return length;
                 } catch (Exception blocked) {
                     try { upstream.close(); } catch (Exception ignored) { }
