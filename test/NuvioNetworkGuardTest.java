@@ -110,6 +110,27 @@ public final class NuvioNetworkGuardTest {
             failures++; System.out.println("FAIL empty playlist identity was trusted");
         } else System.out.println("ok empty playlist identity is not trusted");
 
+        String userGrant = MediaPlaybackNetworkPolicy.issueIptvToken(
+            "https://my-playlist.example/list.m3u", "http://192.168.1.20/live.m3u8", savedPlaylists);
+        if (userGrant == null || !MediaPlaybackNetworkPolicy.consumeIptvToken(
+                userGrant, "http://192.168.1.20/live.m3u8", savedPlaylists)) {
+            failures++; System.out.println("FAIL saved-playlist one-shot grant did not validate");
+        } else System.out.println("ok saved-playlist one-shot grant validates");
+        if (MediaPlaybackNetworkPolicy.consumeIptvToken(
+                userGrant, "http://192.168.1.20/live.m3u8", savedPlaylists)) {
+            failures++; System.out.println("FAIL one-shot grant was reusable");
+        } else System.out.println("ok one-shot grant cannot be reused");
+        if (MediaPlaybackNetworkPolicy.issueIptvToken(
+                "https://builtin.example/list.m3u", "http://192.168.1.20/live.m3u8", savedPlaylists) != null) {
+            failures++; System.out.println("FAIL built-in playlist obtained a LAN grant");
+        } else System.out.println("ok built-in playlist cannot obtain a LAN grant");
+        String changedUrlGrant = MediaPlaybackNetworkPolicy.issueIptvToken(
+            "https://my-playlist.example/list.m3u", "http://192.168.1.20/live.m3u8", savedPlaylists);
+        if (MediaPlaybackNetworkPolicy.consumeIptvToken(
+                changedUrlGrant, "http://192.168.1.21/other.m3u8", savedPlaylists)) {
+            failures++; System.out.println("FAIL grant accepted a different playback URL");
+        } else System.out.println("ok grant is bound to its original playback URL");
+
         allowedPlayback("public IPTV stream remains public", "https://8.8.8.8/live.m3u8", true, false);
         blockedPlayback("generic player cannot play LAN", "http://192.168.1.20/live.m3u8", false, false);
         blockedPlayback("Nuvio scraper remains blocked from LAN", "http://192.168.1.20/manifest.json", false, false);
