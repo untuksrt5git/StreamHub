@@ -26,28 +26,43 @@ final class PublicMediaDataSource implements DataSource {
     private final Context context;
     private final String userAgent;
     private final Map<String, String> defaultHeaders;
+    private final boolean iptvLanGrant;
+    private final boolean lanOrigin;
     private HttpURLConnection connection;
     private InputStream input;
     private Uri openedUri;
     private long bytesRemaining = C.LENGTH_UNSET;
 
     PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers) {
+        this(context, userAgent, headers, false, false);
+    }
+
+    PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers, boolean iptvLanGrant, boolean lanOrigin) {
         this.context = context.getApplicationContext();
         this.userAgent = userAgent == null ? "StreamHub/1.0" : userAgent;
         this.defaultHeaders = headers == null ? Collections.emptyMap() : new java.util.HashMap<>(headers);
+        this.iptvLanGrant = iptvLanGrant;
+        this.lanOrigin = lanOrigin;
     }
 
     static final class Factory implements DataSource.Factory {
         private final Context context;
         private final String userAgent;
         private final Map<String, String> headers;
+        private final boolean iptvLanGrant;
+        private final boolean lanOrigin;
         Factory(Context context, String userAgent, Map<String, String> headers) {
+            this(context, userAgent, headers, false, false);
+        }
+        Factory(Context context, String userAgent, Map<String, String> headers, boolean iptvLanGrant, boolean lanOrigin) {
             this.context = context.getApplicationContext();
             this.userAgent = userAgent;
             this.headers = headers == null ? Collections.emptyMap() : new java.util.HashMap<>(headers);
+            this.iptvLanGrant = iptvLanGrant;
+            this.lanOrigin = lanOrigin;
         }
         @Override public DataSource createDataSource() {
-            return new PublicMediaDataSource(context, userAgent, headers);
+            return new PublicMediaDataSource(context, userAgent, headers, iptvLanGrant, lanOrigin);
         }
     }
 
@@ -61,7 +76,7 @@ final class PublicMediaDataSource implements DataSource {
         byte[] body = spec.httpBody;
         for (int hop = 0; ; hop++) {
             try {
-                NuvioNetworkGuard.validate(target);
+                MediaPlaybackNetworkPolicy.validate(target, iptvLanGrant, lanOrigin);
                 connection = Warp.connect(target.toExternalForm(), Warp.proxyFor(target.getHost()), 15000, 30000);
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(15000);
