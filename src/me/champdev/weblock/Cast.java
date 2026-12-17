@@ -92,35 +92,73 @@ final class Cast {
     static boolean canOpen(Context c) { return android.provider.Settings.canDrawOverlays(c); }
 
     static void serve() {
+        java.util.concurrent.ThreadPoolExecutor clients = new java.util.concurrent.ThreadPoolExecutor(
+            4, 4, 0L, TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(16));
         try (ServerSocket server = new ServerSocket(PORT)) {
             while (true) {
                 Socket s = server.accept();
-                new Thread(() -> answer(s), "cast-req").start();
+                try { clients.execute(() -> answer(s)); }
+                catch (java.util.concurrent.RejectedExecutionException busy) {
+                    try { s.close(); } catch (IOException ignored) { }
+                }
             }
-        } catch (IOException e) { Log.w(TAG, "server stopped", e); }
+        } catch (IOException e) {
+            clients.shutdownNow();
+            Log.w(TAG, "server stopped", e);
+        }
     }
 
     static void answer(Socket s) {
         try (Socket sock = s) {
             sock.setSoTimeout(10000);
             InputStream in = sock.getInputStream();
-            String[] req = line(in).split(" ");
-            int len = 0;
-            for (String h; !(h = line(in)).isEmpty(); ) if (h.toLowerCase().startsWith("content-length:")) len = Integer.parseInt(h.substring(15).trim());
-            if (req.length < 2 || len > 256 * 1024) return;
+            String requestLine = line(in);
+            String[] req = requestLine.trim().split(" +");
+            if (req.length != 3 || !("GET".equals(req[0]) || "POST".equals(req[0]))
+                    || !req[2].startsWith("HTTP/1.") || !req[1].startsWith("/")
+                    || req[1].startsWith("//") || req[1].length() > 8192) return;
+            int len = 0, headerBytes = requestLine.length();
+            boolean ended = false;
+            for (int count = 0; count < 64; count++) {
+                String h = line(in);
+                headerBytes += h.length();
+                if (headerBytes > 32768) return;
+                if (h.isEmpty()) { ended = true; break; }
+                if (h.regionMatches(true, 0, "content-length:", 0, 15)) {
+                    try { len = Integer.parseInt(h.substring(15).trim()); }
+                    catch (NumberFormatException badLength) { return; }
+                } else if (h.regionMatches(true, 0, "transfer-encoding:", 0, 18)) {
+                    return;
+                }
+            }
+            if (!ended || len < 0 || len > 256 * 1024 || ("GET".equals(req[0]) && len != 0)) return;
             byte[] body = new byte[len];
-            for (int n = 0; n < len; ) { int r = in.read(body, n, len - n); if (r < 0) break; n += r; }
+            for (int n = 0; n < len; ) {
+                int r = in.read(body, n, len - n);
+                if (r < 0) return;
+                n += r;
+            }
             Uri u = Uri.parse("http://tv" + req[1]);
+            String path = u.getPath() == null ? "" : u.getPath();
             JSONObject out;
-            switch (u.getPath() == null ? "" : u.getPath()) {
-                case "/play": out = play(new JSONObject(new String(body, StandardCharsets.UTF_8))); break;
-                case "/status": out = onMain(Cast::status); break;
-                case "/do": out = onMain(() -> act(u.getQueryParameter("a"), u.getQueryParameter("to"))); break;
+            switch (path) {
+                case "/play":
+                    if (!"POST".equals(req[0])) return;
+                    out = play(new JSONObject(new String(body, StandardCharsets.UTF_8)));
+                    break;
+                case "/status":
+                    if (!"GET".equals(req[0])) return;
+                    out = onMain(Cast::status);
+                    break;
+                case "/do":
+                    if (!"GET".equals(req[0])) return;
+                    out = onMain(() -> act(u.getQueryParameter("a"), u.getQueryParameter("to")));
+                    break;
                 default: out = new JSONObject().put("ok", false);
             }
             OutputStream o = sock.getOutputStream();
             byte[] b = out.toString().getBytes(StandardCharsets.UTF_8);
-            o.write(("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + b.length + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            o.write(("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             o.write(b);
         } catch (Exception e) { Log.w(TAG, "request failed", e); }
     }
