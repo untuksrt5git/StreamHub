@@ -922,12 +922,13 @@ public class WebActivity extends Activity {
                 safe = safe.replaceAll("[\\p{Cntrl}]", "_").trim();
                 if (safe.isEmpty() || safe.equals(".") || safe.equals("..")) safe = "download";
                 if (safe.length() > 128) safe = safe.substring(0, 128);
+                final String savedName = safe;
                 byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
                 if (bytes.length > 12 * 1024 * 1024) throw new IOException("Downloaded file exceeds the 12 MB limit");
-                try (OutputStream out = openDownload(safe, mime)) {
+                try (OutputStream out = openDownload(savedName, mime)) {
                     out.write(bytes);
                 }
-                runOnUiThread(() -> toast(App.t(R.string.web_saved, safe)));
+                runOnUiThread(() -> toast(App.t(R.string.web_saved, savedName)));
             } catch (Exception e) {
                 runOnUiThread(() -> toast(App.t(R.string.web_download_failed, e.getMessage())));
             }
