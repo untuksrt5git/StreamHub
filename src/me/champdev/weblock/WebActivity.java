@@ -825,6 +825,17 @@ public class WebActivity extends Activity {
         private static final int MAX_BRIDGE_JSON = 64 * 1024;
         private static final int MAX_DATA_URL_CHARS = 16 * 1024 * 1024;
 
+        // JavaScript interfaces are visible to every frame in Android WebView.
+        // This gate rejects calls after the top-level page leaves the selected site.
+        // It is defense-in-depth only: WebView does not expose the calling frame origin
+        // to @JavascriptInterface, so iframe-origin isolation needs a message-listener migration.
+        private boolean bridgePageAllowed() {
+            try {
+                String current = web == null ? null : web.getUrl();
+                return current != null && siteUrl != null && sameSite(current, siteUrl);
+            } catch (Exception ignored) { return false; }
+        }
+
         private boolean safeHttpUrl(String value) {
             if (value == null || value.length() > 8192) return false;
             try {
@@ -837,6 +848,7 @@ public class WebActivity extends Activity {
 
         // A frame found server buttons: keep them for the native player's Servers list
         @JavascriptInterface public void servers(String json, int gen) {
+            if (!bridgePageAllowed()) return;
             if (json == null || json.length() > MAX_BRIDGE_JSON) return;
             try {
                 JSONArray a = new JSONArray(json);
@@ -858,6 +870,7 @@ public class WebActivity extends Activity {
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
+            if (!bridgePageAllowed()) return;
             if (!safeHttpUrl(url) || referer == null || origin == null
                     || referer.length() > 4096 || origin.length() > 4096) return;
             Map<String, String> h = new HashMap<>();
@@ -868,6 +881,7 @@ public class WebActivity extends Activity {
 
         // The page's own frame has finished looking for servers
         @JavascriptInterface public void episodeFound() {
+            if (!bridgePageAllowed()) return;
             episodeFound = true;
             runOnUiThread(() -> {
                 step(App.t(R.string.web_step_play), sorry());
@@ -878,6 +892,7 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public void scanDone() {
+            if (!bridgePageAllowed()) return;
             App.main.postDelayed(() -> {
                 scanDone = true;
                 if (tryPreferredAudio()) return;   // the page restarts in your language: the hand-off follows with that stream
@@ -886,15 +901,18 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public void openNative() {
+            if (!bridgePageAllowed()) return;
             runOnUiThread(WebActivity.this::playNative);
         }
 
         @JavascriptInterface public void searched() {
+            if (!bridgePageAllowed()) return;
             pendingQuery = null;
         }
 
         // The title was pressed among the results: its page is next (a single-page site shows it without a new load)
         @JavascriptInterface public void picked() {
+            if (!bridgePageAllowed()) return;
             pendingPick = null;
             runOnUiThread(() -> {
                 int[] ep = episodeAfterLoad;
@@ -907,6 +925,7 @@ public class WebActivity extends Activity {
 
         // ponytail: whole file goes through a base64 string, very large blobs (100MB+) may OOM
         @JavascriptInterface public void save(String dataUrl, String name) {
+            if (!bridgePageAllowed()) return;
             try {
                 // JavaScript bridge input is untrusted and Base64 decoding allocates a second full copy.
                 if (dataUrl == null || dataUrl.length() > MAX_DATA_URL_CHARS
@@ -935,6 +954,7 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public void poster(String src) {
+            if (!bridgePageAllowed()) return;
             if (!safeHttpUrl(src)) return;
             lastPoster = src;
             lastPosterAt = SystemClock.uptimeMillis();
@@ -943,20 +963,24 @@ public class WebActivity extends Activity {
         // Clean video mode: hide page layers over a playing video (a big stutter fix for 4K on weak TV chips)
         /** Called every second while a big video plays on the page (any frame). */
         @JavascriptInterface public void videoPlaying() {
+            if (!bridgePageAllowed()) return;
             Pointer.videoAt = SystemClock.uptimeMillis();
         }
 
         @JavascriptInterface public boolean cleanVideo() {
+            if (!bridgePageAllowed()) return false;
             return App.prefs.getBoolean("cleanvideo", true);
         }
 
         // Pointer mode: the page's remote-control highlight stays off
         @JavascriptInterface public boolean pointer() {
+            if (!bridgePageAllowed()) return false;
             return pointer != null && pointer.on;
         }
 
         // Remote-control clicks aren't touches, so the page tells us which link was clicked
         @JavascriptInterface public void clicked(String href) {
+            if (!bridgePageAllowed()) return;
             if (!safeHttpUrl(href)) return;
             lastClicked = href;
             lastClickedAt = SystemClock.uptimeMillis();
