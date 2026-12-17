@@ -162,7 +162,7 @@ public class PlayerActivity extends Activity {
     static android.content.Intent openIptv(android.content.Context c, String url, String contentMime,
             Map<String, String> headers, List<String> subs, String title, String playlist) {
         android.content.Intent intent = open(c, url, contentMime, headers, subs, title);
-        String token = MediaPlaybackNetworkPolicy.issueIptvToken(playlist, url);
+        String token = MediaPlaybackNetworkPolicy.issueIptvToken(playlist, url, Iptv.mine());
         if (token != null) intent.putExtra("internalIptvLanGrant", token);
         return intent;
     }
@@ -180,7 +180,7 @@ public class PlayerActivity extends Activity {
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
         iptvLanGrant = MediaPlaybackNetworkPolicy.consumeIptvToken(
-            getIntent().getStringExtra("internalIptvLanGrant"), url);
+            getIntent().getStringExtra("internalIptvLanGrant"), url, Iptv.mine());
         try {
             URL initial = new URL(url);
             iptvLanOrigin = false;
