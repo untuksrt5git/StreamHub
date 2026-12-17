@@ -51,7 +51,14 @@ final class MediaPlaybackNetworkPolicy {
     }
 
     static URL validate(URL url, boolean iptvGrant, boolean lanOrigin) throws Exception {
-        if (iptvGrant && lanOrigin && isApprovedLanTarget(url)) return url;
+        if (iptvGrant && lanOrigin) {
+            try {
+                if (isApprovedLanTarget(url)) return url;
+            } catch (SecurityException notAnApprovedLanTarget) {
+                // Public destinations still pass the strict public-only policy below;
+                // loopback, link-local and reserved destinations fail that policy.
+            }
+        }
         return NuvioNetworkGuard.validate(url);
     }
 
