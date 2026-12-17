@@ -183,7 +183,11 @@ public class PlayerActivity extends Activity {
             getIntent().getStringExtra("internalIptvLanGrant"), url);
         try {
             URL initial = new URL(url);
-            iptvLanOrigin = iptvLanGrant && MediaPlaybackNetworkPolicy.isApprovedLanTarget(initial);
+            iptvLanOrigin = false;
+            if (iptvLanGrant) {
+                try { iptvLanOrigin = MediaPlaybackNetworkPolicy.isApprovedLanTarget(initial); }
+                catch (SecurityException notAnApprovedLanOrigin) { iptvLanOrigin = false; }
+            }
             MediaPlaybackNetworkPolicy.validate(initial, iptvLanGrant, iptvLanOrigin);
         } catch (Exception blocked) {
             android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
