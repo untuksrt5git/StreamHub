@@ -706,6 +706,7 @@ final class Iptv {
 
     static List<Channel> history() {
         List<Channel> out = new ArrayList<>();
+        List<Channel> currentPlaylists = all();
         try {
             org.json.JSONArray a = new org.json.JSONArray(App.prefs.getString("iptvhist", "[]"));
             for (int i = 0; i < a.length(); i++) {
@@ -721,7 +722,7 @@ final class Iptv {
                 c.cats = o.optString("cats", "Other").split(";");
                 // Restore the saved-playlist identity only from the current live playlist index.
                 // Old history entries therefore lose LAN permission when their playlist is removed.
-                for (Channel source : all()) if (source.url.equals(c.url)) {
+                for (Channel source : currentPlaylists) if (source.url.equals(c.url)) {
                     c.playlist = source.playlist;
                     break;
                 }
