@@ -1433,26 +1433,71 @@ final class Downloads {
 
     // ---- Requests ----
 
-    /** A request the way the player makes it: its headers, the WebView's cookie for that host, through WARP unless the host is local. Follows redirects across http and https. */
+    private static boolean sameOrigin(URL a, URL b) {
+        int ap = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int bp = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+            && a.getHost().equalsIgnoreCase(b.getHost()) && ap == bp;
+    }
+
+    private static URL checkedDownloadUrl(String value) throws IOException {
+        URL u = new URL(value);
+        String scheme = u.getProtocol();
+        if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                || u.getHost() == null || u.getHost().isEmpty() || u.getUserInfo() != null
+                || value.length() > 8192)
+            throw new IOException("unsafe download URL");
+        return u;
+    }
+
+    /** Follow redirects manually; provider credentials and WebView cookies never cross origins. */
     private static HttpURLConnection connect(Item it, String url, long from, long to) throws IOException {
-        String cur = url;
-        for (int hop = 0; hop < 6; hop++) {
-            HttpURLConnection c = Warp.connect(cur, Warp.proxyFor(String.valueOf(Uri.parse(cur).getHost())), 15000, 30000);
+        URL original = checkedDownloadUrl(url);
+        URL current = original;
+        // Validate the source URL recorded with the download as well; malformed metadata fails closed.
+        checkedDownloadUrl(it.url);
+        for (int hop = 0; hop <= 5; hop++) {
+            String cur = current.toExternalForm();
+            boolean sameAsOriginal = sameOrigin(original, current);
+            HttpURLConnection c = Warp.connect(cur, Warp.proxyFor(current.getHost()), 15000, 30000);
             c.setInstanceFollowRedirects(false);
             try {
-                JSONObject h = new JSONObject(it.headers);
-                for (Iterator<String> k = h.keys(); k.hasNext(); ) { String key = k.next(); c.setRequestProperty(key, h.getString(key)); }
-            } catch (JSONException ignored) { }
-            try {
-                String cookie = CookieManager.getInstance().getCookie(cur);
-                if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
-            } catch (RuntimeException ignored) { }
-            c.setRequestProperty("Accept-Encoding", "identity");
-            if (from >= 0) c.setRequestProperty("Range", "bytes=" + from + "-" + (to >= 0 ? to : ""));
-            int code = c.getResponseCode();
-            String where = c.getHeaderField("Location");
-            if (code >= 300 && code < 400 && where != null) { cur = new URL(new URL(cur), where).toString(); c.disconnect(); continue; }
-            return c;
+                try {
+                    JSONObject h = new JSONObject(it.headers);
+                    for (Iterator<String> k = h.keys(); k.hasNext(); ) {
+                        String key = k.next();
+                        String value = h.optString(key, null);
+                        if (DownloadHeaderPolicy.allow(key, value, sameAsOriginal))
+                            c.setRequestProperty(key, value);
+                    }
+                } catch (JSONException ignored) { }
+                if (sameAsOriginal) {
+                    try {
+                        String cookie = CookieManager.getInstance().getCookie(cur);
+                        if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+                    } catch (RuntimeException ignored) { }
+                }
+                c.setRequestProperty("Accept-Encoding", "identity");
+                if (from >= 0) c.setRequestProperty("Range", "bytes=" + from + "-" + (to >= 0 ? to : ""));
+                int code;
+                try { code = c.getResponseCode(); }
+                catch (IOException error) { c.disconnect(); throw error; }
+                String where = c.getHeaderField("Location");
+                if (code >= 300 && code < 400) {
+                    c.disconnect();
+                    if (where == null || where.trim().isEmpty() || hop == 5)
+                        throw new IOException("invalid or excessive download redirect");
+                    URL next = checkedDownloadUrl(new URL(current, where).toExternalForm());
+                    if ("https".equalsIgnoreCase(current.getProtocol()) && "http".equalsIgnoreCase(next.getProtocol()))
+                        throw new IOException("blocked HTTPS to HTTP download redirect");
+                    current = next;
+                    continue;
+                }
+                return c;
+            } catch (IOException error) {
+                c.disconnect();
+                throw error;
+            }
         }
         throw new IOException("too many redirects");
     }
