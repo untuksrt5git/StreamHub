@@ -259,45 +259,28 @@ final class Warp {
         return openPublic(url, connectMs, readMs, "");
     }
 
-    /** Fetches hotlink-protected site artwork with the page URL and that WebView's cookies. */
+    /** Fetches hotlink-protected public site artwork with the page URL and that WebView's cookies. */
     static InputStream openPublic(String url, int connectMs, int readMs, String referer) throws IOException {
-        // Jellyfin is the only permitted local-network exception. Never send its
-        // authenticated image URL (api_key query parameter) to the WARP proxy,
-        // even as a fallback after a direct connection failure.
-        boolean jellyfinLocalOrigin = isConfiguredJellyfinLocal(url);
         IOException directError;
         try {
             return openPublicWithProxy(url, connectMs, readMs, referer, Proxy.NO_PROXY);
         } catch (IOException direct) {
             directError = direct;
         }
-        if (jellyfinLocalOrigin || state != State.ON || port <= 0
-                || !isPublicProxyHost(new URL(url).getHost())) throw directError;
+        final URL target;
+        try {
+            target = new URL(url);
+            NuvioNetworkGuard.validate(target);
+        } catch (Exception blockedOrInvalid) {
+            throw directError;
+        }
+        if (state != State.ON || port <= 0 || !isPublicProxyHost(target.getHost())) throw directError;
         try {
             return openPublicWithProxy(url, connectMs, readMs, referer,
                 new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)));
         } catch (IOException viaWarp) {
             viaWarp.addSuppressed(directError);
             throw viaWarp;
-        }
-    }
-
-    /** True only for the exact configured Jellyfin origin on the currently connected Wi-Fi. */
-    private static boolean isConfiguredJellyfinLocal(String address) throws IOException {
-        final URL candidate;
-        try {
-            candidate = new URL(address);
-            NuvioNetworkGuard.validate(candidate);
-            return false;
-        } catch (SecurityException nonPublicDestination) {
-            try {
-                JellyfinNetworkPolicy.validateConfiguredMedia(App.app, new URL(address));
-                return true;
-            } catch (Exception blocked) {
-                throw new IOException("Blocked private or unsafe public resource URL", blocked);
-            }
-        } catch (Exception invalid) {
-            throw new IOException("Invalid public resource URL", invalid);
         }
     }
 
@@ -308,35 +291,15 @@ final class Warp {
             String initialReferer, Proxy proxy) throws IOException {
         URL current = new URL(address);
         String referer = initialReferer;
-        // Public artwork must stay on public destinations. The only local-network
-        // exception is the exact Jellyfin origin already configured by the user,
-        // and Jellyfin itself must still be on the active Wi-Fi subnet.
-        boolean jellyfinLocalOrigin = false;
-        try {
-            NuvioNetworkGuard.validate(current);
-        } catch (Exception nonPublicDestination) {
-            try {
-                JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
-                jellyfinLocalOrigin = true;
-            } catch (Exception blocked) {
-                throw new IOException("Blocked private or unsafe public resource URL", blocked);
-            }
-        }
+        // Only public destinations are allowed; private and LAN addresses are always blocked.
         URL initialOrigin = current;
         for (int hop = 0; hop <= 5; hop++) {
             if (!("http".equalsIgnoreCase(current.getProtocol()) || "https".equalsIgnoreCase(current.getProtocol()))
                     || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null
                     || current.toExternalForm().length() > 8192)
                 throw new IOException("unsafe public resource URL");
-            try {
-                if (jellyfinLocalOrigin) {
-                    if (!sameHttpOrigin(initialOrigin, current))
-                        throw new SecurityException("Jellyfin image redirect left the configured server origin");
-                    JellyfinNetworkPolicy.validateConfiguredMedia(App.app, current);
-                } else {
-                    NuvioNetworkGuard.validate(current);
-                }
-            } catch (Exception blocked) {
+            try { NuvioNetworkGuard.validate(current); }
+            catch (Exception blocked) {
                 throw new IOException("Blocked public resource destination", blocked);
             }
             HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);
@@ -358,12 +321,6 @@ final class Warp {
                     throw new IOException("invalid or excessive public resource redirect");
                 }
                 URL next = new URL(current, location);
-                // Never let a local Jellyfin URL (which may contain api_key) redirect
-                // to another host. Public redirects are validated on the next loop hop.
-                if (jellyfinLocalOrigin && !sameHttpOrigin(initialOrigin, next)) {
-                    c.disconnect();
-                    throw new IOException("blocked cross-origin Jellyfin image redirect");
-                }
                 if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol())) {
                     c.disconnect();
                     throw new IOException("blocked HTTPS to HTTP resource redirect");
