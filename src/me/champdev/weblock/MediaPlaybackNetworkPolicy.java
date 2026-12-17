@@ -34,20 +34,20 @@ final class MediaPlaybackNetworkPolicy {
     }
 
     /** One-shot, URL-bound grant. It is issued only by Iptv.play after checking Iptv.mine(). */
-    static synchronized String issueIptvToken(String playlist, String url) {
-        if (!isTrustedPlaylist(playlist, Iptv.mine()) || url == null || url.trim().isEmpty()) return null;
+    static synchronized String issueIptvToken(String playlist, String url, List<String> savedPlaylists) {
+        if (!isTrustedPlaylist(playlist, savedPlaylists) || url == null || url.trim().isEmpty()) return null;
         String token = UUID.randomUUID().toString();
         grants.put(token, new Grant(playlist, url));
         return token;
     }
 
     /** Consume once; a copied/forged extra, changed URL, removed playlist or stale token gets no exception. */
-    static synchronized boolean consumeIptvToken(String token, String url) {
+    static synchronized boolean consumeIptvToken(String token, String url, List<String> savedPlaylists) {
         if (token == null || url == null) return false;
         Grant grant = grants.remove(token);
         return grant != null && grant.url.equals(url)
             && System.currentTimeMillis() - grant.issuedAt <= TOKEN_LIFETIME_MS
-            && isTrustedPlaylist(grant.playlist, Iptv.mine());
+            && isTrustedPlaylist(grant.playlist, savedPlaylists);
     }
 
     static URL validate(URL url, boolean iptvGrant, boolean lanOrigin) throws Exception {
