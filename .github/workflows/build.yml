@@ -35,6 +35,12 @@ jobs:
       - name: Build the WARP helper
         run: warp/build.sh
 
+      - name: Test download header policy
+        run: |
+          mkdir -p build/download-header-test
+          javac -d build/download-header-test src/me/champdev/weblock/DownloadHeaderPolicy.java test/DownloadHeaderPolicyTest.java
+          java -cp build/download-header-test me.champdev.weblock.DownloadHeaderPolicyTest
+
       # With the key stored as secrets the APKs are signed with the project key; without them (forks, pull requests)
       # build.sh makes a throw-away key, fine for checking that it builds
       - name: Signing key
