@@ -9,7 +9,7 @@ public final class DownloadHeaderPolicyTest {
         no(DownloadHeaderPolicy.allow("Cookie", "session=abc", true));
         no(DownloadHeaderPolicy.allow("Host", "evil.example", true));
         no(DownloadHeaderPolicy.allow("Content-Length", "0", true));
-        no(DownloadHeaderPolicy.allow("X-Test", "ok\\r\\nHost: evil.example", true));
+        no(DownloadHeaderPolicy.allow("X-Test", "ok\r\nHost: evil.example", true));
         no(DownloadHeaderPolicy.allow("X-Test", repeat('a', 8193), true));
         System.out.println("all download header policy tests pass");
     }
