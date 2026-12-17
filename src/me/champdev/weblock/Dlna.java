@@ -154,7 +154,7 @@ final class Dlna implements Cast.Tv {
     }
 
     @Override public String start(JSONObject v) throws Exception {
-        throw new IOException("DLNA/LAN playback is disabled in StreamHub; Jellyfin uses Jelly Lokal.");
+        throw new IOException("DLNA/LAN playback is disabled in StreamHub.");
     }
 
     String state() throws IOException {
