@@ -16,6 +16,9 @@ final class NuvioNetworkGuard {
         if (url.getUserInfo() != null) throw new SecurityException("URL credentials are not allowed");
         String host = url.getHost();
         if (host == null || host.trim().isEmpty()) throw new SecurityException("URL host is missing");
+        // IPv6 zone identifiers are meaningful only on the local machine and can
+        // make a globally-looking literal refer to a scoped interface destination.
+        if (host.indexOf('%') >= 0) throw new SecurityException("Scoped IP destinations are blocked");
         String name = host.toLowerCase(java.util.Locale.ROOT);
         // DNS treats a terminal dot as the absolute form of the same name.
         while (name.endsWith(".")) name = name.substring(0, name.length() - 1);
