@@ -135,25 +135,12 @@ public class PlayerActivity extends Activity {
     private float shownFps;
 
     long startedAt;   // where this video was resumed (0: from the start)
-    volatile boolean jellyfinStarted, jellyfinStartPending, jellyfinStopped;
-    long jellyfinLastStartAttemptMs;
-    boolean jellyfinResumePending;
-    long jellyfinResumeTargetMs;
-    int jellyfinAudioStreamIndex = -1, jellyfinSubtitleStreamIndex = -1;
-    org.json.JSONArray jellyfinStreams = new org.json.JSONArray();
-    boolean jellyfinAudioDefaultApplied, jellyfinSubtitleDefaultApplied;
-    boolean jellyfinAudioManuallySelected, jellyfinSubtitleManuallySelected;
-    final java.util.concurrent.ExecutorService jellyfinReportQueue = java.util.concurrent.Executors.newSingleThreadExecutor();
     int saveTicks;
     final Runnable tick = new Runnable() {
         @Override public void run() {
             update();
             checkSkip();
             if (++saveTicks >= 10) { saveTicks = 0; if (player != null && player.isPlaying()) savePosition(); }   // every 5 s: persist progress while playing
-            // Retry session registration after transient network/server errors; do not spam the server.
-            if (player != null && player.getPlaybackState() == Player.STATE_READY && player.isPlaying()
-                && getIntent().hasExtra("jellyfinItemId") && !jellyfinStarted && !jellyfinStartPending
-                && SystemClock.elapsedRealtime() - jellyfinLastStartAttemptMs >= 10000L) reportJellyfin("Playing");
             if (Math.round(measuredFps) != Math.round(shownFps)) { shownFps = measuredFps; refreshChips(); }
             App.main.postDelayed(this, 500);
         }
@@ -182,22 +169,11 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
-        if (getIntent().hasExtra("jellyfinItemId")) {
-            try {
-                String jellyfinServer = getIntent().getStringExtra("jellyfinServer");
-                JellyfinNetworkPolicy.validateMedia(this, jellyfinServer, url);
-            } catch (Exception blocked) {
-                android.widget.Toast.makeText(this, "Jellyfin requires the same local Wi-Fi network: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
-                finish();
-                return;
-            }
-        } else {
-            try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
-            catch (Exception blocked) {
-                android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
-                finish();
-                return;
-            }
+        try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
+        catch (Exception blocked) {
+            android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            finish();
+            return;
         }
         base = Sniffer.path(url);
         Subs.delayMs = 0;   // timing belongs to one video
@@ -236,12 +212,8 @@ public class PlayerActivity extends Activity {
             i -> new String[]{list.get(i).name, list.get(i).logo}, i -> { if (list.get(i) != me) playChannel(list.get(i)); }, at - from);
     }
 
-    /** More to Watch is isolated by playback origin: Jellyfin sessions only query their own server. */
+    /** Show recommendations from the StreamHub catalog. */
     void moreShelf() {
-        if (getIntent().hasExtra("jellyfinItemId")) {
-            jellyfinMoreShelf();
-            return;
-        }
         String region = App.region();
         List<Catalog.Title> hit = Catalog.languages(region).length > 0 ? Catalog.cached("movie", "local=" + region) : null;
         if (hit == null || hit.isEmpty()) hit = Catalog.cached("movie", "genre=" + Catalog.NEW);
@@ -255,158 +227,6 @@ public class PlayerActivity extends Activity {
             return;
         }
         moreShelf(hit);
-    }
-
-    /** Fetch recommendations from the connected Jellyfin server only; never consult StreamHub Catalog here. */
-    void jellyfinMoreShelf() {
-        final String host = getIntent().getStringExtra("jellyfinServer");
-        final String auth = getIntent().getStringExtra("jellyfinToken");
-        final String user = getIntent().getStringExtra("jellyfinUserId");
-        final String currentId = getIntent().getStringExtra("jellyfinItemId");
-        if (host == null || auth == null || user == null || host.isEmpty() || auth.isEmpty() || user.isEmpty()) {
-            say("Jellyfin session information is unavailable");
-            return;
-        }
-        say("Loading Jellyfin recommendations…");
-        App.io.execute(() -> {
-            HttpURLConnection connection = null;
-            try {
-                String query = "Recursive=true&IncludeItemTypes=Movie"
-                    + "&SortBy=Random&Limit=60"
-                    + "&Fields=Overview%2CProductionYear%2CRunTimeTicks%2CUserData";
-                URL endpoint = new URL(host + "/Users/" + Uri.encode(user) + "/Items?" + query);
-                JellyfinNetworkPolicy.validate(this, endpoint);
-                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, endpoint);
-                // Jellyfin credentials must never be replayed to a redirect target.
-                connection.setInstanceFollowRedirects(false);
-                connection.setConnectTimeout(9000);
-                connection.setReadTimeout(15000);
-                connection.setRequestProperty("Accept", "application/json");
-                connection.setRequestProperty("X-Emby-Token", auth);
-                connection.setRequestProperty("Authorization", "MediaBrowser Token=" + auth);
-                int code = connection.getResponseCode();
-                java.io.InputStream input = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
-                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-                if (input != null) {
-                    byte[] buffer = new byte[8192]; int count;
-                    while ((count = input.read(buffer)) != -1) {
-                        if (output.size() + count > 2 * 1024 * 1024)
-                            throw new IOException("Jellyfin recommendations response is too large");
-                        output.write(buffer, 0, count);
-                    }
-                    input.close();
-                }
-                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
-                JSONObject response = new JSONObject(new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
-                org.json.JSONArray source = response.optJSONArray("Items");
-                List<JSONObject> picks = new ArrayList<>();
-                java.util.HashSet<String> seen = new java.util.HashSet<>();
-                if (source != null) for (int i = 0; i < source.length() && picks.size() < 40; i++) {
-                    JSONObject item = source.optJSONObject(i);
-                    if (item == null) continue;
-                    String id = item.optString("Id");
-                    if (id.isEmpty() || id.equals(currentId) || !seen.add(id)) continue;
-                    picks.add(item);
-                }
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (picks.isEmpty()) { say("No more Jellyfin videos to recommend"); return; }
-                    shelf("MORE TO WATCH · JELLYFIN", picks.size(), 1,
-                        i -> {
-                            JSONObject item = picks.get(i);
-                            String id = item.optString("Id");
-                            String name = item.optString("Name");
-                            String image = host + "/Items/" + Uri.encode(id) + "/Images/Primary?maxWidth=240&api_key=" + Uri.encode(auth);
-                            return new String[]{name, image};
-                        },
-                        i -> playJellyfinItem(host, auth, user, picks.get(i)),
-                        -1);
-                });
-            } catch (Exception error) {
-                runOnUiThread(() -> { if (!isFinishing()) say("Jellyfin recommendations failed: " + error.getMessage()); });
-            } finally {
-                if (connection != null) connection.disconnect();
-            }
-        });
-    }
-
-    /** Start a selected recommendation as a new Jellyfin playback session, preserving the server-only boundary. */
-    void playJellyfinItem(String host, String auth, String user, JSONObject selected) {
-        final String itemId = selected.optString("Id");
-        final String itemTitle = selected.optString("Name", "Jellyfin");
-        say("Preparing " + itemTitle + "…");
-        App.io.execute(() -> {
-            HttpURLConnection connection = null;
-            try {
-                URL endpoint = new URL(host + "/Items/" + Uri.encode(itemId) + "/PlaybackInfo?UserId=" + Uri.encode(user));
-                JellyfinNetworkPolicy.validate(this, endpoint);
-                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, endpoint);
-                // PlaybackInfo is authenticated; reject redirects rather than forwarding its token.
-                connection.setInstanceFollowRedirects(false);
-                connection.setRequestMethod("POST");
-                connection.setConnectTimeout(9000);
-                connection.setReadTimeout(15000);
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Accept", "application/json");
-                connection.setRequestProperty("Content-Type", "application/json");
-                connection.setRequestProperty("X-Emby-Token", auth);
-                connection.setRequestProperty("Authorization", "MediaBrowser Token=" + auth);
-                long resumeTicks = selected.optJSONObject("UserData") == null ? 0
-                    : selected.optJSONObject("UserData").optLong("PlaybackPositionTicks", 0);
-                long runtimeTicks = selected.optLong("RunTimeTicks", 0);
-                if (selected.optJSONObject("UserData") != null && selected.optJSONObject("UserData").optBoolean("Played", false)) resumeTicks = 0;
-                if (runtimeTicks > 0 && resumeTicks >= runtimeTicks - 300000000L) resumeTicks = 0;
-                JSONObject body = new JSONObject().put("UserId", user).put("StartTimeTicks", Math.max(0, resumeTicks));
-                try (java.io.OutputStream output = connection.getOutputStream()) {
-                    output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                }
-                int code = connection.getResponseCode();
-                java.io.InputStream input = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
-                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-                if (input != null) {
-                    byte[] buffer = new byte[8192]; int count;
-                    while ((count = input.read(buffer)) != -1) {
-                        if (output.size() + count > 2 * 1024 * 1024)
-                            throw new IOException("Jellyfin playback response is too large");
-                        output.write(buffer, 0, count);
-                    }
-                    input.close();
-                }
-                if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
-                JSONObject playback = new JSONObject(new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
-                org.json.JSONArray sources = playback.optJSONArray("MediaSources");
-                if (sources == null || sources.length() == 0) throw new IOException("Jellyfin returned no media source");
-                JSONObject source = JellyfinPlayback.selectSource(sources);
-                String sourceId = source.optString("Id", "");
-                String streamUrl = JellyfinPlayback.streamUrl(host, itemId, auth, source);
-                String playMethod = JellyfinPlayback.playMethod(source);
-                org.json.JSONArray streams = source.optJSONArray("MediaStreams");
-                if (streams == null) streams = new org.json.JSONArray();
-                final String readyUrl = streamUrl;
-                final String readySourceId = sourceId;
-                final String readyPlayMethod = playMethod;
-                final String streamJson = streams.toString();
-                final long readyResumeMs = Math.max(0, resumeTicks / 10000L);
-                runOnUiThread(() -> {
-                    Intent next = PlayerActivity.open(this, readyUrl, "", Collections.singletonMap("X-Emby-Token", auth), new ArrayList<>(), itemTitle);
-                    next.putExtra("jellyfinServer", host);
-                    next.putExtra("jellyfinToken", auth);
-                    next.putExtra("jellyfinUserId", user);
-                    next.putExtra("jellyfinItemId", itemId);
-                    next.putExtra("jellyfinMediaSourceId", readySourceId);
-                    next.putExtra("jellyfinPlaySessionId", playback.optString("PlaySessionId"));
-                    next.putExtra("jellyfinPlayMethod", readyPlayMethod);
-                    next.putExtra("jellyfinMediaStreams", streamJson);
-                    next.putExtra("jellyfinResumeMs", readyResumeMs);
-                    startActivity(next);
-                    finish();
-                });
-            } catch (Exception error) {
-                runOnUiThread(() -> { if (!isFinishing()) say("Jellyfin playback failed: " + error.getMessage()); });
-            } finally {
-                if (connection != null) connection.disconnect();
-            }
-        });
     }
 
     void moreShelf(List<Catalog.Title> l) {
@@ -1438,21 +1258,9 @@ public class PlayerActivity extends Activity {
     // The stream's own requests go through WARP like the page's did (and straight out for LAN or a site on the bypass list)
     void routeThroughWarp() {
         previousProxy = ProxySelector.getDefault();
-        final String jellyfinHost;
-        if (getIntent().hasExtra("jellyfinItemId")) {
-            String configured = getIntent().getStringExtra("jellyfinServer");
-            String host = "";
-            try { host = new URL(configured).getHost(); } catch (Exception ignored) { }
-            jellyfinHost = host.toLowerCase(Locale.ROOT);
-        } else jellyfinHost = "";
         ProxySelector.setDefault(new ProxySelector() {
             @Override public List<Proxy> select(URI uri) {
                 String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-                // Jellyfin credentials are added to media URLs as api_key. Never send
-                // requests for the configured local server through the WARP proxy,
-                // including IPv6 or private DNS hostnames that proxyFor cannot classify.
-                if (!jellyfinHost.isEmpty() && host.equals(jellyfinHost))
-                    return Collections.singletonList(Proxy.NO_PROXY);
                 // LuluStream's tnmr.org CDN rejects the WARP egress with HTTP 403 in some cases,
                 // although its embed is playable in WebView. Request these media hosts directly.
                 if (host.equals("tnmr.org") || host.endsWith(".tnmr.org"))
@@ -1514,13 +1322,8 @@ public class PlayerActivity extends Activity {
     }
 
     void startPlayer(String url) {
-        if (getIntent().hasExtra("jellyfinItemId")) {
-            try { JellyfinNetworkPolicy.validateMedia(this, getIntent().getStringExtra("jellyfinServer"), url); }
-            catch (Exception blocked) { say("Jellyfin playback blocked: " + blocked.getMessage()); finish(); return; }
-        }
-        // Media URLs and request headers may contain Jellyfin api_key values, cookies or
-        // provider credentials. Never write either to logcat, even in debug builds.
-        Log.i(TAG, "Starting playback; jellyfin=" + getIntent().hasExtra("jellyfinItemId"));
+        // Never write media URLs or request credentials to logcat.
+        Log.i(TAG, "Starting playback");
         Map<String, String> headers = new HashMap<>();
         String ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
         try {
@@ -1537,29 +1340,9 @@ public class PlayerActivity extends Activity {
         for (String key : new ArrayList<>(headers.keySet())) {
             if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
         }
-        final boolean jellyfinPlayback = getIntent().hasExtra("jellyfinItemId");
-        final String guardedJellyfinServer = getIntent().getStringExtra("jellyfinServer");
-        final String guardedJellyfinToken = getIntent().getStringExtra("jellyfinToken");
-        // Do not put Jellyfin credentials in a reusable HTTP header: Media3's internal
-        // redirect handling can reuse custom headers on a different host. Add the token
-        // as a query parameter only after the resolver has verified the configured host.
-        if (jellyfinPlayback) {
-            for (String key : new ArrayList<>(headers.keySet())) {
-                if (key.equalsIgnoreCase("X-Emby-Token")
-                        || key.equalsIgnoreCase("Authorization")
-                        || key.equalsIgnoreCase("Cookie")) headers.remove(key);
-            }
-        }
-        // Both Jellyfin and ordinary public streams use transports that validate
-        // each redirect before opening the next socket. Jellyfin is stricter:
-        // same configured origin + active Wi-Fi only, with its token kept in a header.
-        DataSource.Factory web = jellyfinPlayback
-            ? new JellyfinHttpDataSource.Factory(PlayerActivity.this, guardedJellyfinServer, guardedJellyfinToken)
-            : new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers);
-        // Media3 may follow HTTP redirects inside DefaultHttpDataSource. Validate the
-        // effective response URI after open as well, before any bytes are handed to the decoder.
-        // Combined with the pre-request resolver above, this blocks redirect escapes for
-        // Jellyfin and prevents ordinary streams from reaching private/LAN destinations.
+        // StreamHub's public media transport validates each redirect before handing bytes to Media3.
+        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers);
+        // Validate the effective response URI after every redirect, before bytes reach the decoder.
         DataSource.Factory guardedWeb = () -> new DataSource() {
             final DataSource upstream = web.createDataSource();
             @Override public long open(androidx.media3.datasource.DataSpec spec) throws IOException {
@@ -1567,9 +1350,7 @@ public class PlayerActivity extends Activity {
                 android.net.Uri effective = upstream.getUri();
                 try {
                     if (effective == null) throw new SecurityException("Missing effective media URL");
-                    if (jellyfinPlayback) JellyfinNetworkPolicy.validateMedia(PlayerActivity.this,
-                        guardedJellyfinServer, effective.toString());
-                    else NuvioNetworkGuard.validate(new URL(effective.toString()));
+                    NuvioNetworkGuard.validate(new URL(effective.toString()));
                     return length;
                 } catch (Exception blocked) {
                     try { upstream.close(); } catch (Exception ignored) { }
@@ -1609,54 +1390,6 @@ public class PlayerActivity extends Activity {
         MediaItem.Builder item = mediaItem = new MediaItem.Builder().setUri(url);
         if (!mime.isEmpty()) item.setMimeType(mime);
         List<MediaItem.SubtitleConfiguration> subs = subList = new ArrayList<>();
-        try { jellyfinStreams = new org.json.JSONArray(getIntent().getStringExtra("jellyfinMediaStreams")); }
-        catch (Exception ignored) { jellyfinStreams = new org.json.JSONArray(); }
-        // Register every Jellyfin external subtitle before prepare(). DeliveryUrl can be absent
-        // on some server responses; in that case use Jellyfin's documented subtitle stream route.
-        String jellyfinServer = getIntent().getStringExtra("jellyfinServer");
-        String jellyfinItemId = getIntent().getStringExtra("jellyfinItemId");
-        String jellyfinMediaSourceId = getIntent().getStringExtra("jellyfinMediaSourceId");
-        for (int si = 0; si < jellyfinStreams.length(); si++) {
-            org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
-            if (stream == null || !"Subtitle".equalsIgnoreCase(stream.optString("Type")) || !stream.optBoolean("IsExternal", false)) continue;
-            int streamIndex = stream.optInt("Index", -1);
-            if (streamIndex < 0) continue;
-            String delivery = stream.optString("DeliveryUrl", "").trim();
-            String codec = stream.optString("Codec", "").toLowerCase(Locale.ROOT);
-            String format = codec.contains("ass") ? "ass" : codec.contains("ssa") ? "ssa"
-                : codec.contains("vtt") ? "vtt" : codec.contains("subrip") ? "subrip" : "srt";
-            if (delivery.isEmpty() && jellyfinServer != null && jellyfinItemId != null && jellyfinMediaSourceId != null) {
-                delivery = "/Videos/" + Uri.encode(jellyfinItemId) + "/" + Uri.encode(jellyfinMediaSourceId)
-                    + "/Subtitles/" + streamIndex + "/0/Stream." + format;
-            }
-            if (delivery.isEmpty()) continue;
-            String subtitleUrl;
-            if (delivery.matches("(?i)^https?://.*")) subtitleUrl = delivery;
-            else {
-                try {
-                    java.net.URI base = new java.net.URI(jellyfinServer.endsWith("/") ? jellyfinServer : jellyfinServer + "/");
-                    subtitleUrl = base.resolve(delivery).toString();
-                } catch (Exception invalidUrl) {
-                    subtitleUrl = jellyfinServer + (delivery.startsWith("/") ? "" : "/") + delivery;
-                }
-            }
-            if (getIntent().hasExtra("jellyfinItemId")) {
-                try { JellyfinNetworkPolicy.validateMedia(this, jellyfinServer, subtitleUrl); }
-                catch (Exception blockedSubtitle) { Log.w(TAG, "Blocked Jellyfin subtitle URL", blockedSubtitle); continue; }
-            }
-            String path = delivery.toLowerCase(Locale.ROOT);
-            String subMime = codec.contains("ass") || codec.contains("ssa") || path.contains(".ass") || path.contains(".ssa") ? MimeTypes.TEXT_SSA
-                : codec.contains("vtt") || path.contains(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP;
-            String lang = stream.optString("Language", "").trim();
-            if (lang.isEmpty() || "null".equalsIgnoreCase(lang)) lang = "und";
-            String label = jellyfinSubtitleMetadataLabel(stream, streamIndex, true);
-            int flags = (stream.optBoolean("IsDefault", false) ? C.SELECTION_FLAG_DEFAULT : 0)
-                | (stream.optBoolean("IsForced", false) ? C.SELECTION_FLAG_FORCED : 0);
-            MediaItem.SubtitleConfiguration.Builder config = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitleUrl))
-                .setId("jellyfin-" + streamIndex).setMimeType(subMime).setLabel(label).setSelectionFlags(flags);
-            if (!lang.equals("und")) config.setLanguage(lang);
-            subs.add(config.build());
-        }
         List<String> found = getIntent().getStringArrayListExtra("subs");
         JSONObject pageSubLabels, pageSubFormats, pageSubLanguages;
         try { pageSubLabels = new JSONObject(String.valueOf(getIntent().getStringExtra("subLabels"))); }
@@ -1727,13 +1460,6 @@ public class PlayerActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
-                if (s == Player.STATE_READY && getIntent().hasExtra("jellyfinItemId")) { applyJellyfinDefaultTracks(); syncJellyfinTrackIndexes(); }
-                if (s == Player.STATE_READY && jellyfinResumePending && player != null) {
-                    player.seekTo(jellyfinResumeTargetMs);
-                    jellyfinResumePending = false;
-                    say(App.t(R.string.player_resumed_at, clock(jellyfinResumeTargetMs)));
-                }
-                if (s == Player.STATE_READY && getIntent().hasExtra("jellyfinItemId") && !jellyfinStarted) reportJellyfin("Playing");
                 spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (s == Player.STATE_READY && getIntent().hasExtra("mime")) Iptv.played(channel());
                 if (s == Player.STATE_READY && !scrobbled && player.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
@@ -1750,8 +1476,6 @@ public class PlayerActivity extends Activity {
             // Play and pause by the user (not buffering) go to Simkl; leaving the player sends the stop
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
                 if (scrobbled && !isFinishing()) scrobble(play ? "start" : "pause");
-                if (getIntent().hasExtra("jellyfinItemId") && jellyfinStarted && !isFinishing())
-                    reportJellyfin("Progress");
             }
 
             @Override public void onIsPlayingChanged(boolean playing) {
@@ -1776,18 +1500,6 @@ public class PlayerActivity extends Activity {
 
             @Override public void onTracksChanged(Tracks t) {
                 refreshChips();
-                if (getIntent().hasExtra("jellyfinItemId")) {
-                    applyJellyfinDefaultTracks();
-                    syncJellyfinTrackIndexes();
-                    if (jellyfinStarted && !isFinishing()) reportJellyfin("Progress");
-                }
-            }
-
-            // A seek can happen while paused, when the periodic playing-only progress tick is idle.
-            // Report the new position immediately so Jellyfin Resume is not left at the pre-seek time.
-            @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
-                if (getIntent().hasExtra("jellyfinItemId") && jellyfinStarted && !isFinishing())
-                    reportJellyfin("Progress");
             }
 
             @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) { refreshChips(); }
@@ -2005,7 +1717,6 @@ public class PlayerActivity extends Activity {
         // Where to start: a server switch from the Servers button, else where this title was last left on any site or server
         // (Continue watching), else where this very stream was left
         Long at = null;
-        if (getIntent().hasExtra("jellyfinResumeMs")) at = Math.max(0, getIntent().getLongExtra("jellyfinResumeMs", 0));
         if (at == null && !getIntent().hasExtra("mime")) {
             long saved = History.position(getIntent().getStringExtra("site"), getIntent().getStringExtra("pageTitle"), getIntent().getStringExtra("pageUrl"));
             if (saved > 0) at = saved;
@@ -2016,11 +1727,7 @@ public class PlayerActivity extends Activity {
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
-        if (getIntent().hasExtra("jellyfinItemId") && at != null && at > 0) {
-            jellyfinResumePending = true;
-            jellyfinResumeTargetMs = at;
-            player.setMediaItem(item.build());
-        } else if (at != null && at > 10000) player.setMediaItem(item.build(), at);
+        if (at != null && at > 10000) player.setMediaItem(item.build(), at);
         else player.setMediaItem(item.build());
         player.prepare();
         player.play();
@@ -2460,200 +2167,6 @@ public class PlayerActivity extends Activity {
         });
     }
 
-    void applyJellyfinDefaultTracks() {
-        if (player == null || jellyfinStreams == null) return;
-        applyJellyfinDefaultTrack(C.TRACK_TYPE_AUDIO, "Audio");
-        applyJellyfinDefaultTrack(C.TRACK_TYPE_TEXT, "Subtitle");
-    }
-
-    /**
-     * Wait for the corresponding Media3 track group before considering the server default.
-     * A failed/ambiguous mapping is retried on onTracksChanged; a manual user choice always wins.
-     */
-    void applyJellyfinDefaultTrack(int mediaType, String wanted) {
-        boolean audio = mediaType == C.TRACK_TYPE_AUDIO;
-        if (audio ? jellyfinAudioDefaultApplied || jellyfinAudioManuallySelected
-                  : jellyfinSubtitleDefaultApplied || jellyfinSubtitleManuallySelected) return;
-
-        org.json.JSONObject defaultStream = null;
-        for (int si = 0; si < jellyfinStreams.length(); si++) {
-            org.json.JSONObject stream = jellyfinStreams.optJSONObject(si);
-            if (stream != null && wanted.equalsIgnoreCase(stream.optString("Type"))
-                && stream.optBoolean("IsDefault", false)) {
-                defaultStream = stream;
-                break;
-            }
-        }
-        // No server-designated default: Media3's own selection is authoritative.
-        if (defaultStream == null) {
-            if (audio) jellyfinAudioDefaultApplied = true; else jellyfinSubtitleDefaultApplied = true;
-            return;
-        }
-
-        Tracks tracks = player.getCurrentTracks();
-        boolean groupAvailable = false;
-        boolean supportedTrackAvailable = false;
-        TrackSelectionOverride match = null;
-        int jellyfinIndex = defaultStream.optInt("Index", -1);
-        if (jellyfinIndex < 0) return;
-        for (Tracks.Group group : tracks.getGroups()) {
-            if (group.getType() != mediaType) continue;
-            groupAvailable = true;
-            for (int ti = 0; ti < group.length; ti++) {
-                if (!group.isTrackSupported(ti)) continue;
-                supportedTrackAvailable = true;
-                if (jellyfinIndexForFormat(mediaType, group.getTrackFormat(ti)) == jellyfinIndex) {
-                    match = new TrackSelectionOverride(group.getMediaTrackGroup(), ti);
-                    break;
-                }
-            }
-            if (match != null) break;
-        }
-        // Do not lock the default as "applied" while tracks are still arriving or mapping is ambiguous.
-        if (!groupAvailable || !supportedTrackAvailable || match == null) return;
-
-        androidx.media3.common.TrackSelectionParameters.Builder params = player.getTrackSelectionParameters().buildUpon()
-            .clearOverridesOfType(mediaType).setTrackTypeDisabled(mediaType, false).addOverride(match);
-        player.setTrackSelectionParameters(params.build());
-        if (audio) jellyfinAudioDefaultApplied = true; else jellyfinSubtitleDefaultApplied = true;
-    }
-
-    void syncJellyfinTrackIndexes() {
-        if (player == null || jellyfinStreams == null) return;
-        int audio = -1, subtitle = -1;
-        boolean audioSelected = false, subtitleSelected = false;
-        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
-            int type = group.getType();
-            if (type != C.TRACK_TYPE_AUDIO && type != C.TRACK_TYPE_TEXT) continue;
-            for (int i = 0; i < group.length; i++) {
-                if (!group.isTrackSelected(i)) continue;
-                int index = jellyfinIndexForFormat(type, group.getTrackFormat(i));
-                if (type == C.TRACK_TYPE_AUDIO && !audioSelected) {
-                    audioSelected = true;
-                    audio = index >= 0 ? index : -2; // -2 = selected locally, Jellyfin index not safely mapped
-                }
-                if (type == C.TRACK_TYPE_TEXT && !subtitleSelected) {
-                    subtitleSelected = true;
-                    subtitle = index >= 0 ? index : -2;
-                }
-            }
-        }
-        // -1 means explicitly/no track selected (send JSON null); -2 means unknown (omit the field).
-        if (!jellyfinAudioManuallySelected) jellyfinAudioStreamIndex = audioSelected ? audio : -1;
-        if (!jellyfinSubtitleManuallySelected) jellyfinSubtitleStreamIndex = subtitleSelected ? subtitle : -1;
-    }
-
-    String jellyfinSubtitleMetadataLabel(org.json.JSONObject stream, int index, boolean external) {
-        String[] keys = {"DisplayTitle", "Title", "Language", "Codec", "Format"};
-        for (String key : keys) {
-            String value = stream.optString(key, "").trim();
-            if (!value.isEmpty() && !"null".equalsIgnoreCase(value) && !"und".equalsIgnoreCase(value)) return value;
-        }
-        return "Subtitle #" + index + (external ? " · Eksternal" : " · Internal");
-    }
-
-    String jellyfinSubtitleLabel(androidx.media3.common.Format format, int number) {
-        int index = jellyfinIndexForFormat(C.TRACK_TYPE_TEXT, format);
-        if (index >= 0) {
-            for (int i = 0; i < jellyfinStreams.length(); i++) {
-                org.json.JSONObject stream = jellyfinStreams.optJSONObject(i);
-                if (stream != null && "Subtitle".equalsIgnoreCase(stream.optString("Type"))
-                    && stream.optInt("Index", -1) == index) {
-                    String metadata = jellyfinSubtitleMetadataLabel(stream, index, stream.optBoolean("IsExternal", false));
-                    if (metadata != null && !metadata.isEmpty()) return metadata;
-                }
-            }
-        }
-        String label = labelOf(format, R.string.player_subs_n, number);
-        return label == null || label.trim().isEmpty() ? "Subtitle #" + number : label;
-    }
-
-    String jellyfinTrackText(String value) {
-        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT)
-            .replaceAll("[^a-z0-9]+", " ").trim();
-    }
-
-    boolean jellyfinCodecCompatible(String media3Mime, String jellyfinCodec) {
-        String mime = jellyfinTrackText(media3Mime);
-        String codec = jellyfinTrackText(jellyfinCodec);
-        if (mime.isEmpty() || codec.isEmpty()) return false;
-        if (mime.equals(codec) || mime.endsWith(" " + codec) || codec.endsWith(" " + mime)) return true;
-        if (mime.contains("eac3") && (codec.contains("eac3") || codec.contains("e ac 3"))) return true;
-        if (mime.contains("ac3") && codec.contains("ac3")) return true;
-        if (mime.contains("aac") && codec.contains("aac")) return true;
-        if (mime.contains("opus") && codec.contains("opus")) return true;
-        if (mime.contains("vorbis") && codec.contains("vorbis")) return true;
-        if (mime.contains("flac") && codec.contains("flac")) return true;
-        if (mime.contains("mp4a") && codec.contains("aac")) return true;
-        if (mime.contains("subrip") && (codec.contains("srt") || codec.contains("subrip"))) return true;
-        if (mime.contains("vtt") && codec.contains("vtt")) return true;
-        if (mime.contains("ssa") && (codec.contains("ssa") || codec.contains("ass"))) return true;
-        return false;
-    }
-
-    int jellyfinIndexForFormat(int trackType, androidx.media3.common.Format format) {
-        String wantedType = trackType == C.TRACK_TYPE_AUDIO ? "Audio" : "Subtitle";
-        String lang = format.language == null ? "" : androidx.media3.common.util.Util.normalizeLanguageCode(format.language);
-        String formatId = format.id == null ? "" : format.id.trim();
-        List<org.json.JSONObject> candidates = new ArrayList<>();
-        for (int i = 0; i < jellyfinStreams.length(); i++) {
-            org.json.JSONObject stream = jellyfinStreams.optJSONObject(i);
-            if (stream == null || !wantedType.equalsIgnoreCase(stream.optString("Type"))) continue;
-            int index = stream.optInt("Index", -1);
-            if (index < 0) continue;
-            String id = stream.optString("Id", "");
-            // Explicit stream identifiers are authoritative, including IDs assigned to external subtitles.
-            if (!formatId.isEmpty() && (formatId.equals(String.valueOf(index))
-                || formatId.equals("jellyfin-" + index) || formatId.equals(id))) return index;
-            String streamLang = stream.optString("Language", "");
-            if (lang.isEmpty() || ( !streamLang.isEmpty()
-                && androidx.media3.common.util.Util.normalizeLanguageCode(streamLang).equals(lang))) {
-                candidates.add(stream);
-            }
-        }
-        if (candidates.size() == 1) return candidates.get(0).optInt("Index", -1);
-        if (candidates.isEmpty()) return -1;
-
-        // When languages are duplicated, use metadata only to disambiguate; never select an arbitrary track.
-        String label = jellyfinTrackText(format.label);
-        if (!label.isEmpty()) {
-            List<org.json.JSONObject> byLabel = new ArrayList<>();
-            for (org.json.JSONObject stream : candidates) {
-                String display = jellyfinTrackText(stream.optString("DisplayTitle", ""));
-                String title = jellyfinTrackText(stream.optString("Title", ""));
-                if (label.equals(display) || label.equals(title) || display.equals(label) || title.equals(label)) byLabel.add(stream);
-            }
-            if (byLabel.size() == 1) return byLabel.get(0).optInt("Index", -1);
-            if (!byLabel.isEmpty()) candidates = byLabel;
-        }
-        if (trackType == C.TRACK_TYPE_AUDIO && format.channelCount > 0) {
-            List<org.json.JSONObject> byChannels = new ArrayList<>();
-            for (org.json.JSONObject stream : candidates) {
-                if (stream.optInt("Channels", -1) == format.channelCount) byChannels.add(stream);
-            }
-            if (byChannels.size() == 1) return byChannels.get(0).optInt("Index", -1);
-            if (!byChannels.isEmpty()) candidates = byChannels;
-        }
-        if (trackType == C.TRACK_TYPE_AUDIO && format.bitrate > 0) {
-            List<org.json.JSONObject> byBitrate = new ArrayList<>();
-            for (org.json.JSONObject stream : candidates) {
-                int bitrate = stream.optInt("BitRate", -1);
-                if (bitrate > 0 && Math.abs((long) bitrate - format.bitrate) <= Math.max(16000L, format.bitrate / 10L))
-                    byBitrate.add(stream);
-            }
-            if (byBitrate.size() == 1) return byBitrate.get(0).optInt("Index", -1);
-            if (!byBitrate.isEmpty()) candidates = byBitrate;
-        }
-        if (format.sampleMimeType != null && !format.sampleMimeType.isEmpty()) {
-            List<org.json.JSONObject> byCodec = new ArrayList<>();
-            for (org.json.JSONObject stream : candidates) {
-                if (jellyfinCodecCompatible(format.sampleMimeType, stream.optString("Codec", ""))) byCodec.add(stream);
-            }
-            if (byCodec.size() == 1) return byCodec.get(0).optInt("Index", -1);
-        }
-        return -1;
-    }
-
     void pickTrack(Tracks tracks, int type, String name, boolean canOff) {
         List<String> labels = new ArrayList<>(), plain = new ArrayList<>(), langs = new ArrayList<>();   // plain, langs: the same rows without the check mark, for remembering the pick
         List<Integer> nums = new ArrayList<>();
@@ -2667,9 +2180,7 @@ public class PlayerActivity extends Activity {
                 if (!g.isTrackSupported(t)) continue;
                 androidx.media3.common.Format f = g.getTrackFormat(t);
                 ++n;
-                String label = type == C.TRACK_TYPE_TEXT && getIntent().hasExtra("jellyfinItemId")
-                    ? jellyfinSubtitleLabel(f, n)
-                    : labelOf(f, type == C.TRACK_TYPE_TEXT ? R.string.player_subs_n : R.string.player_audio_n, n);
+                String label = labelOf(f, type == C.TRACK_TYPE_TEXT ? R.string.player_subs_n : R.string.player_audio_n, n);
                 labels.add(label + (g.isTrackSelected(t) ? "  ✓" : ""));
                 picks.add(new TrackSelectionOverride(tg, t));
                 plain.add(label);
@@ -2699,21 +2210,6 @@ public class PlayerActivity extends Activity {
             androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(type);
             if (picks.get(i) == null) b.setTrackTypeDisabled(type, true); else b.setTrackTypeDisabled(type, false).addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
-            if (getIntent().hasExtra("jellyfinItemId")) {
-                if (type == C.TRACK_TYPE_AUDIO) {
-                    jellyfinAudioManuallySelected = true;
-                    jellyfinAudioDefaultApplied = true;
-                    int mapped = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
-                    jellyfinAudioStreamIndex = picks.get(i) == null ? -1 : mapped >= 0 ? mapped : -2;
-                }
-                if (type == C.TRACK_TYPE_TEXT) {
-                    jellyfinSubtitleManuallySelected = true;
-                    jellyfinSubtitleDefaultApplied = true;
-                    int mapped = picks.get(i) == null ? -1 : jellyfinIndexForFormat(type, picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)));
-                    jellyfinSubtitleStreamIndex = picks.get(i) == null ? -1 : mapped >= 0 ? mapped : -2;
-                }
-                reportJellyfin("Progress");
-            }
             // A language picked for the audio becomes the one every next video starts in, when it has it
             if (type == C.TRACK_TYPE_AUDIO && picks.get(i) != null) {
                 String lang = picks.get(i).mediaTrackGroup.getFormat(picks.get(i).trackIndices.get(0)).language;
@@ -3725,7 +3221,6 @@ public class PlayerActivity extends Activity {
         long dur = player.getDuration(), pos = player.getCurrentPosition();
         if (pos < 10000 && startedAt > 10000) return;
         if (dur != C.TIME_UNSET && !player.isCurrentMediaItemLive() && pos < dur - 30000) resume.put(base, pos); else resume.remove(base);
-        if (getIntent().hasExtra("jellyfinItemId") && dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) reportJellyfin("Progress");
         if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) {
             Intent in = getIntent();
             // Indexed website videos can carry a MIME extra too; that does not make them live TV.
@@ -3737,96 +3232,6 @@ public class PlayerActivity extends Activity {
                 History.savePosition(site, pageTitle, pageUrl, pos, dur);
             }
         }
-    }
-
-    /** Sends native-player playback events to Jellyfin so Resume/Played history stays server-side. */
-    void reportJellyfin(String event) {
-        Intent in = getIntent();
-        String host = in.getStringExtra("jellyfinServer");
-        String itemId = in.getStringExtra("jellyfinItemId");
-        String authToken = in.getStringExtra("jellyfinToken");
-        if (host == null || itemId == null || authToken == null || jellyfinStopped) return;
-        if (event.equals("Playing")) {
-            if (jellyfinStarted || jellyfinStartPending) return;
-            long now = SystemClock.elapsedRealtime();
-            if (jellyfinLastStartAttemptMs > 0 && now - jellyfinLastStartAttemptMs < 10000L) return;
-            jellyfinLastStartAttemptMs = now;
-            jellyfinStartPending = true;
-        }
-        // If Playing is still in flight, queue Progress behind it rather than dropping the final position.
-        if (event.equals("Progress") && !jellyfinStarted && !jellyfinStartPending) return;
-        if (event.equals("Stopped")) jellyfinStopped = true;
-        final String endpoint = event.equals("Playing") ? "/Sessions/Playing"
-            : event.equals("Stopped") ? "/Sessions/Playing/Stopped" : "/Sessions/Playing/Progress";
-        final long positionTicks = player == null ? 0 : Math.max(0, player.getCurrentPosition()) * 10000L;
-        final long durationTicks = player == null || player.getDuration() == C.TIME_UNSET ? 0 : Math.max(0, player.getDuration()) * 10000L;
-        final String mediaSourceId = in.getStringExtra("jellyfinMediaSourceId");
-        final String playSessionId = in.getStringExtra("jellyfinPlaySessionId");
-        final String userId = in.getStringExtra("jellyfinUserId");
-        final boolean paused = player == null || !player.getPlayWhenReady();
-        jellyfinReportQueue.execute(() -> {
-            HttpURLConnection connection = null;
-            try {
-                // The single-thread queue guarantees Playing completes before queued Progress/Stopped.
-                // Do not send session events if the initial Playing request failed.
-                if (!event.equals("Playing") && !jellyfinStarted) return;
-                String playMethod = in.getStringExtra("jellyfinPlayMethod");
-                if (playMethod == null || playMethod.isEmpty()) playMethod = "DirectPlay";
-                JSONObject body = new JSONObject().put("ItemId", itemId)
-                    .put("PositionTicks", positionTicks).put("PlayMethod", playMethod)
-                    .put("IsPaused", paused).put("IsMuted", false).put("CanSeek", true);
-                // Explicit Off is JSON null; an unresolved local track is omitted, never misreported as Off.
-                if (jellyfinAudioStreamIndex >= 0) body.put("AudioStreamIndex", jellyfinAudioStreamIndex);
-                else if (jellyfinAudioStreamIndex == -1) body.put("AudioStreamIndex", org.json.JSONObject.NULL);
-                if (jellyfinSubtitleStreamIndex >= 0) body.put("SubtitleStreamIndex", jellyfinSubtitleStreamIndex);
-                else if (jellyfinSubtitleStreamIndex == -1) body.put("SubtitleStreamIndex", org.json.JSONObject.NULL);
-                if (event.equals("Playing")) body.put("RepeatMode", "RepeatNone").put("PlaybackOrder", "Default");
-                if (event.equals("Stopped")) body.put("Failed", false);
-                if (mediaSourceId != null && !mediaSourceId.isEmpty()) body.put("MediaSourceId", mediaSourceId);
-                if (playSessionId != null && !playSessionId.isEmpty()) body.put("PlaySessionId", playSessionId);
-                if (durationTicks > 0) body.put("RunTimeTicks", durationTicks);
-                java.net.URL reportUrl = new java.net.URL(host + endpoint);
-                JellyfinNetworkPolicy.validate(this, reportUrl);
-                connection = (HttpURLConnection) JellyfinNetworkPolicy.openConnection(this, reportUrl);
-                // Session reports carry the account token; never replay it across redirects.
-                connection.setInstanceFollowRedirects(false);
-                connection.setRequestMethod("POST");
-                connection.setConnectTimeout(7000);
-                connection.setReadTimeout(7000);
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", "application/json");
-                connection.setRequestProperty("Accept", "application/json");
-                connection.setRequestProperty("X-Emby-Token", authToken);
-                connection.setRequestProperty("X-Emby-Authorization", "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"StreamHub-Jellyfin-Android\", Version=\"1.0\", Token=\"" + authToken + "\"");
-                connection.setRequestProperty("Authorization", "MediaBrowser Client=\"StreamHub\", Device=\"Android\", DeviceId=\"StreamHub-Jellyfin-Android\", Version=\"1.0\", Token=\"" + authToken + "\"");
-                try (java.io.OutputStream output = connection.getOutputStream()) {
-                    output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                }
-                int response = connection.getResponseCode();
-                if (response >= 200 && response < 300 && event.equals("Playing")) {
-                    jellyfinStarted = true;
-                    jellyfinStartPending = false;
-                }
-                if (response < 200 || response >= 300) {
-                    String detail = "";
-                    java.io.InputStream errorStream = connection.getErrorStream();
-                    if (errorStream != null) {
-                        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-                        byte[] chunk = new byte[512]; int count, total = 0;
-                        while ((count = errorStream.read(chunk)) != -1 && total < 1024) { int keep = Math.min(count, 1024 - total); buffer.write(chunk, 0, keep); total += keep; }
-                        detail = new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8); errorStream.close();
-                    }
-                    Log.w(TAG, "Jellyfin " + event + " HTTP " + response);
-                    if (event.equals("Playing")) jellyfinStartPending = false;
-                }
-            } catch (Exception error) {
-                if (event.equals("Playing")) jellyfinStartPending = false;
-                Log.w(TAG, "Jellyfin " + event + " report failed (" + error.getClass().getSimpleName() + ")");
-            } finally {
-                if (connection != null) connection.disconnect();
-                if (event.equals("Stopped")) jellyfinReportQueue.shutdown();
-            }
-        });
     }
 
     // ---- Simkl, PunchPlay, Trakt, AniList, MyAnimeList ----
@@ -4016,7 +3421,6 @@ public class PlayerActivity extends Activity {
         try { unregisterReceiver(pipToggle); } catch (IllegalArgumentException ignored) { }
         if (current == this) current = null;
         scrobble("stop");
-        if (getIntent().hasExtra("jellyfinItemId")) reportJellyfin("Stopped");
         if (getIntent().hasExtra("mime")) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
         App.main.removeCallbacks(debugTick);
