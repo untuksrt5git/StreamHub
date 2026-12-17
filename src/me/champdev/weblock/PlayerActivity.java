@@ -1103,7 +1103,7 @@ public class PlayerActivity extends Activity {
     }
 
     void startPlayer(String url) {
-        Log.i(TAG, "stream " + url + " headers " + getIntent().getStringExtra("headers"));
+        Log.i(TAG, "Starting media playback");
         Map<String, String> headers = new HashMap<>();
         String ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
         try {
