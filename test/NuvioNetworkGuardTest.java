@@ -48,6 +48,8 @@ public final class NuvioNetworkGuardTest {
         blocked("reserved IPv4", "http://240.0.0.1/");
         blocked("IPv6 loopback", "http://[::1]/");
         blocked("IPv6 unique local", "http://[fc00::1]/");
+        blocked("IPv6 scoped link-local", "http://[fe80::1%25lo]/");
+        blocked("IPv6 scoped global literal", "http://[2001:4860:4860::8888%25lo]/");
         blocked("IPv6 documentation", "http://[2001:db8::1]/");
         blocked("IPv6 documentation allocation", "http://[3fff::1]/");
         blocked("IPv6 Teredo", "http://[2001::1]/");
