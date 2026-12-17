@@ -490,7 +490,7 @@ final class Cast {
     }
 
     static JSONObject call(String tv, String method, String path, JSONObject body, String token) throws IOException, org.json.JSONException {
-        throw new IOException("Cast/LAN control is disabled in StreamHub; Jellyfin is handled by Jelly Lokal.");
+        throw new IOException("Cast/LAN control is disabled in StreamHub.");
     }
 
     /** The phone as a remote for what the TV is playing. Stop casting hands the spot back to the phone's player. */

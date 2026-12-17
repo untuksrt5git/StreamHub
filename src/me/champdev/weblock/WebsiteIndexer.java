@@ -150,8 +150,7 @@ final class WebsiteIndexer {
 
     /**
      * Open a bounded public-site request with redirects checked hop by hop.
-     * LAN/private destinations are blocked at every hop; Jellyfin is handled
-     * only by the separate Jelly Lokal application.
+     * LAN/private destinations are blocked at every hop.
      */
     static HttpURLConnection openSafe(String address, int connectMs, int readMs) throws Exception {
         if (address == null || address.length() > 8192) throw new java.io.IOException("Site URL is missing or too long");

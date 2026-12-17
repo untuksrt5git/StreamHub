@@ -71,9 +71,8 @@ final class Chromecast implements Cast.Tv {
     }
 
     @Override public String start(JSONObject v) throws Exception {
-        // Fail before opening a socket: StreamHub is LAN-closed. Jellyfin's
-        // same-Wi-Fi exception is implemented separately in Jelly Lokal.
-        throw new IOException("Chromecast/LAN playback is disabled in StreamHub; use Jelly Lokal for Jellyfin.");
+        // Fail before opening a socket: StreamHub is LAN-closed.
+        throw new IOException("Chromecast/LAN playback is disabled in StreamHub.");
     }
 
     static String type(JSONObject v, String url) {
@@ -258,7 +257,7 @@ final class Chromecast implements Cast.Tv {
         final Map<String, String> headers;
 
         Relay(InetAddress local, Map<String, String> headers) throws IOException {
-            throw new IOException("LAN media relay is disabled in StreamHub; Jellyfin uses direct Wi-Fi requests in Jelly Lokal.");
+            throw new IOException("LAN media relay is disabled in StreamHub.");
         }
 
         static final int B64 = Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING;

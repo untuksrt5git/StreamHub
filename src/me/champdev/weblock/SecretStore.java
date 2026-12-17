@@ -13,9 +13,10 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Small Android-Keystore-backed store for account tokens. */
+/** Android-Keystore-backed store for locally saved secrets such as Cast pairings. */
 final class SecretStore {
     private static final String PREFS = "secure_secrets";
+    // Keep this existing alias so previously encrypted Cast pairing secrets remain readable.
     private static final String ALIAS = "StreamHub.Jellyfin.Token.v1";
     private static final int TAG_BITS = 128;
 
