@@ -822,10 +822,25 @@ public class WebActivity extends Activity {
     }
 
     public class Bridge {
+        private static final int MAX_BRIDGE_JSON = 64 * 1024;
+        private static final int MAX_DATA_URL_CHARS = 16 * 1024 * 1024;
+
+        private boolean safeHttpUrl(String value) {
+            if (value == null || value.length() > 8192) return false;
+            try {
+                java.net.URL u = new java.net.URL(value);
+                String scheme = u.getProtocol();
+                return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && u.getHost() != null && !u.getHost().isEmpty() && u.getUserInfo() == null;
+            } catch (Exception ignored) { return false; }
+        }
+
         // A frame found server buttons: keep them for the native player's Servers list
         @JavascriptInterface public void servers(String json, int gen) {
+            if (json == null || json.length() > MAX_BRIDGE_JSON) return;
             try {
                 JSONArray a = new JSONArray(json);
+                if (a.length() > 128) return;
                 App.main.post(() -> {
                     try {
                         if (gen < listsGen) return;   // an answer to an older scan
@@ -843,9 +858,11 @@ public class WebActivity extends Activity {
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
+            if (!safeHttpUrl(url) || referer == null || origin == null
+                    || referer.length() > 4096 || origin.length() > 4096) return;
             Map<String, String> h = new HashMap<>();
-            if (!referer.isEmpty()) h.put("Referer", referer);
-            if (!origin.isEmpty()) h.put("Origin", origin);
+            if (!referer.isEmpty() && safeHttpUrl(referer)) h.put("Referer", referer);
+            if (!origin.isEmpty() && safeHttpUrl(origin)) h.put("Origin", origin);
             sniffer.manifest(url, dash, h);
         }
 
@@ -890,11 +907,24 @@ public class WebActivity extends Activity {
 
         // ponytail: whole file goes through a base64 string, very large blobs (100MB+) may OOM
         @JavascriptInterface public void save(String dataUrl, String name) {
-            String safe = new File(name).getName();
             try {
-                String mime = dataUrl.substring(5, dataUrl.indexOf(';'));
-                byte[] bytes = Base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1), Base64.DEFAULT);
-                try (OutputStream out = openDownload(safe, mime.isEmpty() ? "application/octet-stream" : mime)) {
+                // JavaScript bridge input is untrusted and Base64 decoding allocates a second full copy.
+                if (dataUrl == null || dataUrl.length() > MAX_DATA_URL_CHARS
+                        || !dataUrl.startsWith("data:") || dataUrl.indexOf(',') < 0)
+                    throw new IOException("Downloaded data is invalid or exceeds the 12 MB limit");
+                int comma = dataUrl.indexOf(',');
+                String metadata = dataUrl.substring(5, comma);
+                if (!metadata.endsWith(";base64")) throw new IOException("Only Base64 data URLs are supported");
+                String mime = metadata.substring(0, metadata.length() - 7).toLowerCase(java.util.Locale.ROOT);
+                if (!mime.matches("[a-z0-9][a-z0-9.+-]{0,63}/[a-z0-9][a-z0-9.+-]{0,63}"))
+                    mime = "application/octet-stream";
+                String safe = name == null ? "download" : new File(name).getName();
+                safe = safe.replaceAll("[\\p{Cntrl}]", "_").trim();
+                if (safe.isEmpty() || safe.equals(".") || safe.equals("..")) safe = "download";
+                if (safe.length() > 128) safe = safe.substring(0, 128);
+                byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+                if (bytes.length > 12 * 1024 * 1024) throw new IOException("Downloaded file exceeds the 12 MB limit");
+                try (OutputStream out = openDownload(safe, mime)) {
                     out.write(bytes);
                 }
                 runOnUiThread(() -> toast(App.t(R.string.web_saved, safe)));
@@ -904,6 +934,7 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public void poster(String src) {
+            if (!safeHttpUrl(src)) return;
             lastPoster = src;
             lastPosterAt = SystemClock.uptimeMillis();
         }
@@ -925,17 +956,25 @@ public class WebActivity extends Activity {
 
         // Remote-control clicks aren't touches, so the page tells us which link was clicked
         @JavascriptInterface public void clicked(String href) {
+            if (!safeHttpUrl(href)) return;
             lastClicked = href;
             lastClickedAt = SystemClock.uptimeMillis();
         }
     }
 
     OutputStream openDownload(String name, String mime) throws IOException {
+        if (name == null || name.isEmpty() || name.length() > 128
+                || mime == null || !mime.matches("[A-Za-z0-9.+-]{1,64}/[A-Za-z0-9.+-]{1,64}"))
+            throw new IOException("Invalid download metadata");
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues cv = new ContentValues();
             cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-            return getContentResolver().openOutputStream(getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv));
+            Uri inserted = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (inserted == null) throw new IOException("Could not create download entry");
+            OutputStream stream = getContentResolver().openOutputStream(inserted);
+            if (stream == null) throw new IOException("Could not open download entry");
+            return stream;
         }
         return new FileOutputStream(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name));
     }
