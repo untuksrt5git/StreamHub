@@ -54,6 +54,13 @@ public class App extends Application {
         super.onCreate();
         app = this;
         prefs = getSharedPreferences("fmhyplay", MODE_PRIVATE);   // the name from before the rename: changing it would wipe everyone's settings
+        // Remove credentials left by the retired server-library integration. Keep the
+        // existing Keystore alias: Cast pairing secrets share it and must remain readable.
+        if (!prefs.getBoolean("retiredJellyfinDataCleared", false)) {
+            getSharedPreferences("jellyfin", MODE_PRIVATE).edit().clear().apply();
+            SecretStore.remove(this, "jellyfin_token");
+            prefs.edit().putBoolean("retiredJellyfinDataCleared", true).apply();
+        }
         Update.schedule(this, false);   // the hourly check, with the app closed too
         // A new version may read things the kept brand file (6 hours) does not have yet: after an update it is fetched again
         try {
