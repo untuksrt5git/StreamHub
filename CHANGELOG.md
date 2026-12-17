@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+- Removed the optional self-hosted media-library integration; StreamHub continues to use its public catalog, website sources and provider addons.
+- Cleared retired server credentials on first launch while preserving existing Cast pairing secrets.
+
 Only the current version is kept here: each `vX.Y.Z` tag publishes the TV and Android APKs, and this section becomes the release notes.
 
 ## 2.27.2-streamhub.1
