@@ -719,6 +719,12 @@ final class Iptv {
                 c.country = o.optString("country");
                 c.adult = o.optBoolean("adult");
                 c.cats = o.optString("cats", "Other").split(";");
+                // Restore the saved-playlist identity only from the current live playlist index.
+                // Old history entries therefore lose LAN permission when their playlist is removed.
+                for (Channel source : all()) if (source.url.equals(c.url)) {
+                    c.playlist = source.playlist;
+                    break;
+                }
                 if (c.adult && !adultOn()) continue;
                 out.add(c);
             }
