@@ -34,6 +34,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.ServerSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -91,25 +93,72 @@ final class Cast {
     /** True when a cast can open the player while AnantPlay is closed (Android blocks it otherwise). */
     static boolean canOpen(Context c) { return android.provider.Settings.canDrawOverlays(c); }
 
+    /** Bind the receiver only to the active Wi-Fi address; never expose it on cellular, VPN or all interfaces. */
+    static InetAddress wifiAddress() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 23)
+            throw new IOException("Casting receiver requires Android 6 or newer Wi-Fi network binding");
+        android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+            App.app.getSystemService(Context.CONNECTIVITY_SERVICE);
+        android.net.Network active = cm == null ? null : cm.getActiveNetwork();
+        android.net.NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
+        if (caps == null || !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI))
+            throw new IOException("Casting receiver is available only on Wi-Fi");
+        android.net.LinkProperties links = cm.getLinkProperties(active);
+        if (links == null) throw new IOException("Wi-Fi interface is unavailable");
+        for (android.net.LinkAddress link : links.getLinkAddresses()) {
+            InetAddress address = link.getAddress();
+            if (address != null && address instanceof java.net.Inet4Address
+                    && !address.isAnyLocalAddress() && !address.isLoopbackAddress()
+                    && !address.isLinkLocalAddress() && address.isSiteLocalAddress())
+                return address;
+        }
+        throw new IOException("No private IPv4 Wi-Fi address is available for casting");
+    }
+
+    static boolean isWifiPeer(InetAddress peer) {
+        try {
+            if (peer == null || android.os.Build.VERSION.SDK_INT < 23) return false;
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                App.app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.Network active = cm == null ? null : cm.getActiveNetwork();
+            android.net.NetworkCapabilities caps = active == null ? null : cm.getNetworkCapabilities(active);
+            if (caps == null || !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return false;
+            android.net.LinkProperties links = cm.getLinkProperties(active);
+            if (links == null) return false;
+            for (android.net.RouteInfo route : links.getRoutes()) {
+                if (route != null && !route.isDefaultRoute() && route.getDestination() != null
+                        && route.getDestination().contains(peer)) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
     static void serve() {
         java.util.concurrent.ThreadPoolExecutor clients = new java.util.concurrent.ThreadPoolExecutor(
             4, 4, 0L, TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(16));
-        try (ServerSocket server = new ServerSocket(PORT)) {
-            while (true) {
-                Socket s = server.accept();
-                try { clients.execute(() -> answer(s)); }
-                catch (java.util.concurrent.RejectedExecutionException busy) {
-                    try { s.close(); } catch (IOException ignored) { }
+        try {
+            ServerSocket server = new ServerSocket();
+            server.setReuseAddress(true);
+            server.bind(new InetSocketAddress(wifiAddress(), PORT), 16);
+            try (ServerSocket bound = server) {
+                while (true) {
+                    Socket s = bound.accept();
+                    if (!isWifiPeer(s.getInetAddress())) { try { s.close(); } catch (IOException ignored) { } continue; }
+                    try { clients.execute(() -> answer(s)); }
+                    catch (java.util.concurrent.RejectedExecutionException busy) {
+                        try { s.close(); } catch (IOException ignored) { }
+                    }
                 }
             }
-        } catch (IOException e) {
+        } catch (Exception e) {
             clients.shutdownNow();
-            Log.w(TAG, "server stopped", e);
+            Log.w(TAG, "Wi-Fi cast receiver unavailable", e);
         }
     }
 
     static void answer(Socket s) {
         try (Socket sock = s) {
+            if (!isWifiPeer(sock.getInetAddress())) return;
             sock.setSoTimeout(10000);
             InputStream in = sock.getInputStream();
             String requestLine = line(in);
