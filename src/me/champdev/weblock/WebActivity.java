@@ -579,6 +579,7 @@ public class WebActivity extends Activity {
                 if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
                 if (!java.util.Objects.equals(bridgeUrl, url)) {
                     navigationGeneration++;
+                    sniffer.invalidateCallbacks();
                     bridgeUrl = url;
                     rotateBridgeToken(v, url);
                 }
@@ -863,6 +864,7 @@ public class WebActivity extends Activity {
         final WebView expectedWeb = web;
         final int expectedRequest = ++episodeRequestGeneration;
         rotateBridgeToken(expectedWeb, expectedWeb.getUrl());
+        sniffer.switching();
         playAfterLoad = false;
         episodeAfterLoad = null;
         getIntent().putExtra("season", season).putExtra("episode", episode);
@@ -893,7 +895,6 @@ public class WebActivity extends Activity {
             runOnUiThread(() -> {
                 if (episodeRequestGeneration != expectedRequest || !resumed
                         || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(here, expectedWeb.getUrl())) return;
-                sniffer.switching();
                 if (go != null) {
                     pendingQuery = pendingPick = null;   // the episode's own page: no search for the name on it
                     playAfterLoad = true;
@@ -1666,6 +1667,7 @@ public class WebActivity extends Activity {
         resumed = false;
         episodeRequestGeneration++;
         bridgeToken = "";
+        sniffer.invalidateCallbacks();
         App.main.removeCallbacks(capture);
         capture.run();
         super.onPause();
@@ -1730,6 +1732,7 @@ public class WebActivity extends Activity {
         resumed = false;
         episodeRequestGeneration++;
         navigationGeneration++;
+        sniffer.invalidateCallbacks();
         bridgeToken = "";
         bridgeUrl = "";
         if (active == this) active = null;
