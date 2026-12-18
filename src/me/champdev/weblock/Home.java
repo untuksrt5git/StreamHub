@@ -4050,6 +4050,7 @@ public class Home extends Activity {
 
     /** Website posters may be protected against hotlinking: fetch them with the catalog page as Referer. */
     void loadImage(ImageView into, String url, View placeholder, int min, String referer) {
+        if (!uiAlive() || into == null) return;
         String key = url + "@" + min;
         into.setTag(key);
         Bitmap hit = images.get(key);
@@ -4069,6 +4070,7 @@ public class Home extends Activity {
 
     /** Starts the pictures whose views are on screen or within half a screen of it. Runs after every layout and scroll. */
     void checkLazy() {
+        if (!uiAlive()) { lazy.clear(); return; }
         if (lazy.isEmpty()) return;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         int[] at = new int[2];
@@ -4087,7 +4089,7 @@ public class Home extends Activity {
 
     void startLoad(ImageView into, String url, View placeholder, int min, String key, String referer) {
         java.util.function.Consumer<Bitmap> done = b -> {
-            if (b == null || !key.equals(into.getTag())) return;   // failed, or the view shows something else by now
+            if (b == null || !uiAlive() || !into.isAttachedToWindow() || !key.equals(into.getTag())) return;   // failed, dead screen, detached card, or recycled view
             boolean had = into.getDrawable() != null;   // another size already shows: swapped in place, no fade from nothing
             show(into, b, placeholder);
             if (had) return;
@@ -4115,6 +4117,7 @@ public class Home extends Activity {
     }
 
     void show(ImageView into, Bitmap b, View placeholder) {
+        if (!uiAlive() || into == null || b == null) return;
         into.setImageBitmap(b);
         if (placeholder != null) placeholder.setVisibility(View.GONE);
     }
