@@ -906,6 +906,7 @@ public class Home extends Activity {
         try {
             startActivityForResult(i, REQ_VOICE);
         } catch (android.content.ActivityNotFoundException e) {
+            voiceDone = null;
             toast(App.t(R.string.home_no_voice));
         }
     }
@@ -932,9 +933,12 @@ public class Home extends Activity {
             });
             return;
         }
-        if (req != REQ_VOICE || res != RESULT_OK || data == null || voiceDone == null) return;
+        if (req != REQ_VOICE) return;
+        java.util.function.Consumer<String> done = voiceDone;
+        voiceDone = null;   // one result (or cancellation) consumes the callback
+        if (res != RESULT_OK || data == null || done == null) return;
         java.util.ArrayList<String> said = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
-        if (said != null && !said.isEmpty()) voiceDone.accept(said.get(0));
+        if (said != null && !said.isEmpty()) done.accept(said.get(0));
     }
 
     /** A mic-only chip next to Search. */
@@ -1525,9 +1529,12 @@ public class Home extends Activity {
         col.addView(h);
         if (all.isEmpty() && Iptv.mine().isEmpty()) sourcesNote(Sources.PLAYLIST);
         if (all.isEmpty()) {
+            final int requestBuild = built;
             if (!Iptv.loading) Warp.whenSettled(() -> App.io.execute(() -> {
                 boolean ok = Iptv.refresh();
-                runOnUiThread(() -> { if (ok && !isFinishing() && tab == 6) build(); });
+                runOnUiThread(() -> {
+                    if (ok && uiAlive() && tab == 6 && built == requestBuild) build();
+                });
             }));
             return;
         }
@@ -1740,18 +1747,20 @@ public class Home extends Activity {
             sub = (TextView) info.getChildAt(1);
         }
         box.setBackground(rounded(CARD_HI, dp(14)));   // logos sit on one quiet tone, not a colour per channel
-        letter.setText(c.name.substring(0, 1).toUpperCase(java.util.Locale.ROOT));
+        String channelName = c.name == null ? "" : c.name.trim();
+        letter.setText(channelName.isEmpty() ? "?" : channelName.substring(0, 1).toUpperCase(java.util.Locale.ROOT));
         letter.setVisibility(View.VISIBLE);
         logo.setImageDrawable(null);
         logo.setTag(null);
         if (c.logo.startsWith("http")) loadImage(logo, c.logo, letter, 200);
-        name.setText((Iptv.isFavorite(c) ? "\u2665 " : "") + c.name);
+        name.setText((Iptv.isFavorite(c) ? "\u2665 " : "") + channelName);
         List<String> cats = new ArrayList<>();
-        for (String k : c.cats) cats.add(groupName(k));
+        if (c.cats != null) for (String k : c.cats) if (k != null && !k.isEmpty()) cats.add(groupName(k));
         StringBuilder s = new StringBuilder(TextUtils.join(", ", cats));
-        if (c.adult && !c.source.isEmpty()) s = new StringBuilder(c.source);   // adult channels: which list they came from
-        else if (c.cats[0].equals(Iptv.MINE) && !c.group.isEmpty()) s = new StringBuilder(groupName(c.group));   // your own playlists: their own group names
-        else if (!c.country.isEmpty()) s.append("  \u00B7  ").append(c.country);
+        if (c.adult && c.source != null && !c.source.isEmpty()) s = new StringBuilder(c.source);   // adult channels: which list they came from
+        else if (c.cats != null && c.cats.length > 0 && Iptv.MINE.equals(c.cats[0]) && c.group != null && !c.group.isEmpty())
+            s = new StringBuilder(groupName(c.group));   // your own playlists: their own group names
+        else if (c.country != null && !c.country.isEmpty()) s.append("  \u00B7  ").append(c.country);
         sub.setText(s);
         return t;
     }
@@ -4096,7 +4105,12 @@ public class Home extends Activity {
         }
     }
 
+    boolean uiAlive() {
+        return !isFinishing() && !isDestroyed();
+    }
+
     void toast(String s) {
+        if (!uiAlive()) return;
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }
