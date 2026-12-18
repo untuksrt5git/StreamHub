@@ -76,6 +76,24 @@ jobs:
           javac -d build/network-guard-test src/me/champdev/weblock/NuvioNetworkGuard.java test/NuvioNetworkGuardTest.java
           java -cp build/network-guard-test me.champdev.weblock.NuvioNetworkGuardTest
 
+      - name: Test source index compatibility and diagnostics
+        run: |
+          set -e
+          mkdir -p build/index-test
+          JSON_JAR=build/index-test/json-20240303.jar
+          JSON_URL=https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "$JSON_URL" -o "$JSON_JAR"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "$JSON_URL.sha1" -o "$JSON_JAR.sha1"
+          EXPECTED_SHA1="$(tr -d '[:space:]' < "$JSON_JAR.sha1")"
+          printf '%s  %s\n' "$EXPECTED_SHA1" "$JSON_JAR" | sha1sum -c -
+          javac -cp "$JSON_JAR" -d build/index-test \
+            src/me/champdev/weblock/IndexManifest.java \
+            src/me/champdev/weblock/IndexFetchError.java \
+            test/IndexManifestTest.java \
+            test/IndexFetchErrorTest.java
+          java -cp "build/index-test:$JSON_JAR" me.champdev.weblock.IndexManifestTest
+          java -cp "build/index-test:$JSON_JAR" me.champdev.weblock.IndexFetchErrorTest
+
       - name: Test download header policy
         run: |
           mkdir -p build/download-header-test
