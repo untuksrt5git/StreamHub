@@ -331,6 +331,10 @@ public class WebActivity extends Activity {
         siteUrl = getIntent().getStringExtra("siteUrl");
         pendingQuery = getIntent().getStringExtra("q");
         pendingPick = pendingQuery;
+        int pendingSeason = getIntent().getIntExtra("streamhub_pending_season", 0);
+        int pendingEpisodeNumber = getIntent().getIntExtra("streamhub_pending_episode", 0);
+        if (pendingSeason > 0 && pendingEpisodeNumber > 0)
+            pendingEpisode = new int[]{pendingSeason, pendingEpisodeNumber};
         playAfterLoad = getIntent().getBooleanExtra("play", false);   // the title's own page, opened from the catalog
         String imdb = getIntent().getStringExtra("imdb");
         if (imdb != null && !imdb.isEmpty()) {
@@ -901,6 +905,14 @@ public class WebActivity extends Activity {
         String[] v = audios.containsKey(key) ? audios.get(key) : servers.containsKey(key) ? servers.get(key) : qualities.get(key);
         String kind = audios.containsKey(key) ? "a" : qualities.containsKey(key) ? "q" : "s";
         return "postMessage({fp:'click',k:" + JSONObject.quote(key) + ",kind:'" + kind + "',label:" + JSONObject.quote(v == null ? "" : v[0]) + "},'*')";
+    }
+
+    /** Keep the handoff across WebActivity recreation while PlayerActivity is on top. */
+    boolean queueEpisode(int season, int episode) {
+        if (season < 1 || episode < 1 || destroying || isFinishing() || isDestroyed()) return false;
+        pendingEpisode = new int[]{season, episode};
+        getIntent().putExtra("streamhub_pending_season", season).putExtra("streamhub_pending_episode", episode);
+        return true;
     }
 
     /** From the native player's Servers list: leave the player, press that button on the page, and go native again when its stream starts. */
@@ -1616,6 +1628,8 @@ public class WebActivity extends Activity {
         if (pendingEpisode != null) {
             int[] ep = pendingEpisode;
             pendingEpisode = null;
+            getIntent().removeExtra("streamhub_pending_season");
+            getIntent().removeExtra("streamhub_pending_episode");
             openEpisode(ep[0], ep[1], null);
         }
         if (pendingServer != null) {
