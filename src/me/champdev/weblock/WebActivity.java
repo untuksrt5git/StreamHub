@@ -612,6 +612,8 @@ public class WebActivity extends Activity {
                 if (!webCallbackActive(v)) return;
                 navigationGeneration++;
                 sniffer.navigate(url);
+                cancelFileChooser();
+                cancelPageDialogs();
                 episodeFound = false;
                 bridgeUrl = url;
                 rotateBridgeToken(v, url);
@@ -736,10 +738,20 @@ public class WebActivity extends Activity {
     }
 
     // Sites fill in the poster (og:image) a few seconds after the title, so look twice
-    void scheduleCapture() {
-        App.main.removeCallbacks(capture);
-        App.main.postDelayed(capture, 2500);
-        App.main.postDelayed(capture, 9000);
+    void scheduleCapture() { scheduleCapture(web); }
+
+    void scheduleCapture(WebView expected) {
+        if (!webCallbackActive(expected) || !resumed) return;
+        final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+        final String expectedUrl = expected.getUrl();
+        Runnable delayed = new Runnable() {
+            @Override public void run() {
+                if (!pageContextActive(expected, expectedNavigation, expectedEpisode, expectedUrl)) return;
+                capture.run();
+            }
+        };
+        App.main.postDelayed(delayed, 2500);
+        App.main.postDelayed(delayed, 9000);
     }
 
     // A stream started on the page: hand it to the native player unless the user turned that off
@@ -1090,20 +1102,25 @@ public class WebActivity extends Activity {
     }
 
     void httpAuth(HttpAuthHandler h, String host, String realm) {
+        WebView expectedWeb = web;
+        String expectedUrl = expectedWeb == null ? null : expectedWeb.getUrl();
+        if (!webCallbackActive(expectedWeb) || !resumed || expectedUrl == null) { h.cancel(); return; }
         WebViewDatabase db = WebViewDatabase.getInstance(this);
         String[] saved = db.getHttpAuthUsernamePassword(host, realm);
         if (saved != null && h.useHttpAuthUsernamePassword()) { h.proceed(saved[0], saved[1]); return; }
         EditText user = field(this, App.t(R.string.web_username), InputType.TYPE_CLASS_TEXT);
         EditText pass = field(this, App.t(R.string.web_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle(App.t(R.string.web_sign_in_to, host)).setView(box(this, user, pass))
-            .setPositiveButton(App.t(R.string.web_sign_in), (d, w) -> {
-                String u = user.getText().toString(), p = pass.getText().toString();
-                db.setHttpAuthUsernamePassword(host, realm, u, p);
-                h.proceed(u, p);
-            })
-            .setNegativeButton(android.R.string.cancel, (d, w) -> h.cancel())
-            .setOnCancelListener(d -> h.cancel())
-            .show();
+        PendingPageDialog pending = newPageDialog(expectedWeb, expectedUrl, h::cancel,
+            new AlertDialog.Builder(this).setTitle(App.t(R.string.web_sign_in_to, host)).setView(box(this, user, pass)).create());
+        if (pending == null) return;
+        pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(R.string.web_sign_in), (d, w) -> {
+            if (!pending.resolve()) return;
+            String u = user.getText().toString(), p = pass.getText().toString();
+            db.setHttpAuthUsernamePassword(host, realm, u, p);
+            h.proceed(u, p);
+        });
+        pending.dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), (d, w) -> pending.cancel());
+        pending.show();
     }
 
     void download(String url, String ua, String disposition, String mime, long length) {
@@ -1412,12 +1429,44 @@ public class WebActivity extends Activity {
     }
 
     void openChooser() {
-        try { startActivityForResult(Intent.createChooser(fileParams.createIntent(), null), REQ_FILE); } catch (ActivityNotFoundException e) { finishFile(null); }
+        if (fileCb == null || !fileContextActive()) { cancelFileChooser(); return; }
+        try {
+            Intent intent = fileParams.createIntent();
+            startActivityForResult(Intent.createChooser(intent, null), REQ_FILE);
+        } catch (Exception e) {
+            finishFile(null);
+        }
+    }
+
+    boolean fileContextActive() {
+        return fileCb != null && fileWeb != null && webCallbackActive(fileWeb)
+            && fileNavigationGeneration == navigationGeneration
+            && fileEpisodeGeneration == episodeRequestGeneration
+            && java.util.Objects.equals(fileUrl, fileWeb.getUrl());
+    }
+
+    void cancelFileChooser() {
+        ValueCallback<Uri[]> callback = fileCb;
+        fileCb = null;
+        fileParams = null;
+        fileWeb = null;
+        fileUrl = null;
+        fileRequestGeneration++;
+        if (callback != null) {
+            try { callback.onReceiveValue(null); } catch (Exception ignored) { }
+        }
     }
 
     void finishFile(Uri[] out) {
-        fileCb.onReceiveValue(out);
+        ValueCallback<Uri[]> callback = fileCb;
+        boolean valid = fileContextActive();
         fileCb = null;
+        fileParams = null;
+        fileWeb = null;
+        fileUrl = null;
+        if (callback != null) {
+            try { callback.onReceiveValue(valid ? out : null); } catch (Exception ignored) { }
+        }
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -1447,6 +1496,7 @@ public class WebActivity extends Activity {
             return;
         }
         if (req != REQ_FILE || fileCb == null) return;
+        if (!fileContextActive()) { finishFile(null); return; }
         Uri[] out = null;
         if (res == RESULT_OK) {
             ClipData clip = data == null ? null : data.getClipData();
@@ -1726,6 +1776,7 @@ public class WebActivity extends Activity {
     @Override protected void onPause() {
         resumed = false;
         episodeRequestGeneration++;
+        cancelPageDialogs();
         bridgeToken = "";
         sniffer.invalidateCallbacks();
         App.main.removeCallbacks(capture);
@@ -1804,7 +1855,8 @@ public class WebActivity extends Activity {
         Warp.route(true);
         App.main.removeCallbacks(capture);
         App.main.removeCallbacks(openingGiveUp);
-        if (fileCb != null) { fileCb.onReceiveValue(null); fileCb = null; }
+        cancelFileChooser();
+        cancelPageDialogs();
         if (fullscreen != null) chrome.onHideCustomView();
         if (pointer != null) pointer.release();
         web.stopLoading();
