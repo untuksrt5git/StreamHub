@@ -96,6 +96,15 @@ public class SnifferTest {
         Handler.drain();
         check("proxy: the other one behind the same proxy is offered", px.found, 2);
 
+        // HTML5 confirmation suppresses a queued MP4 size probe while retaining the exact signed URL.
+        Sniffer html5 = new Sniffer(() -> { }, () -> { });
+        String signedMp4 = "https://bcdnt.example/resource/movie.mp4?sign=abc123&t=1797577579";
+        html5.request(signedMp4, null);
+        html5.html5(signedMp4, null);
+        check("HTML5 MP4 is registered without changing its signed URL", html5.lastSeen().url, signedMp4);
+        check("HTML5-confirmed MP4 is not eligible for another probe", html5.isHtml5Confirmed(signedMp4), true);
+        check("different signed URL remains distinct", html5.isHtml5Confirmed(signedMp4 + "&fresh=1"), false);
+
         Rig promo = new Rig().play(SITE1, "https://cdn.e/promo/site-4k/v2/master.m3u8");
         check("a site's promo clip is not a stream", promo.found, 0);
 
