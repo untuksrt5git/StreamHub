@@ -212,7 +212,7 @@ final class Warp {
     private static boolean isPublicProxyHost(String host) {
         if (host == null || host.trim().isEmpty()) return false;
         try {
-            NuvioNetworkGuard.validate(new URL("https://" + host + "/"));
+            NuvioNetworkGuard.validateForWarp(new URL("https://" + host + "/"));
             return true;
         } catch (Exception blocked) {
             return false;
