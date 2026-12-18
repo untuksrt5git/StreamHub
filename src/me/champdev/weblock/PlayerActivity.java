@@ -169,17 +169,41 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
-        try {
-            validateMediaDestination(new URL(url));
-        } catch (Exception blocked) {
-            networkFailure("INITIAL_URL", url, blocked);
-            String reason = blocked.getMessage();
-            if (reason == null || reason.trim().isEmpty()) reason = blocked.getClass().getSimpleName();
-            Toast.makeText(this, "StreamHub rejected media URL (INITIAL_URL): " + reason,
-                Toast.LENGTH_LONG).show();
-            finish();
-            return;
-        }
+        validateInitialMediaUrlAsync(url);
+    }
+
+    /**
+     * URL policy performs DNS checks. Run it off the UI thread: Android 14
+     * throws NetworkOnMainThreadException when InetAddress is called from
+     * Activity.onCreate(), even when WARP's own tunnel DNS is healthy.
+     */
+    private void validateInitialMediaUrlAsync(String url) {
+        new Thread(() -> {
+            Exception failure = null;
+            try {
+                validateMediaDestination(new URL(url));
+            } catch (Exception error) {
+                failure = error;
+            }
+            final Exception validationError = failure;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (validationError != null) {
+                    networkFailure("INITIAL_URL", url, validationError);
+                    String reason = validationError.getMessage();
+                    if (reason == null || reason.trim().isEmpty())
+                        reason = validationError.getClass().getSimpleName();
+                    Toast.makeText(this, "StreamHub rejected media URL (INITIAL_URL): " + reason,
+                        Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
+                }
+                initializePlayerAfterUrlValidation(url);
+            });
+        }, "StreamHub-URL-validation").start();
+    }
+
+    private void initializePlayerAfterUrlValidation(String url) {
         base = Sniffer.path(url);
         Subs.delayMs = 0;   // timing belongs to one video
         // The manifest says fullUser: a phone opens the player the way it is held (no landscape flash), a TV is landscape anyway.
