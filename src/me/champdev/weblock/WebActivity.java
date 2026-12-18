@@ -149,6 +149,7 @@ public class WebActivity extends Activity {
     int fileNavigationGeneration;
     final List<PendingPageDialog> pageDialogs = new ArrayList<>();
     final List<WebView> popupProbes = new ArrayList<>();
+    final List<Runnable> popupCallbacks = new ArrayList<>();
     View fullscreen;
     WebChromeClient.CustomViewCallback fullscreenCb;
     String spatnav;
@@ -331,7 +332,7 @@ public class WebActivity extends Activity {
                     state[0] = true;
                     App.main.post(dispose);
                     // Wait a moment: if the same click also moves this page, the pop-up was the ad
-                    App.main.postDelayed(() -> {
+                    postPopupCallback(() -> {
                         if (!currentPopup.getAsBoolean()) { dispose.run(); return; }
                         boolean ad = popupIsAd(url, asked, link);
                         android.util.Log.i("web", "pop-up " + (ad ? "dropped " : "opened here ") + url);
@@ -351,7 +352,7 @@ public class WebActivity extends Activity {
                 @Override public void onPageStarted(WebView w, String url, Bitmap f) { decide(url); w.stopLoading(); }
             });
             // A window that never gets a real address (about:blank only) is dropped
-            App.main.postDelayed(() -> {
+            postPopupCallback(() -> {
                 if (!currentPopup.getAsBoolean()) { dispose.run(); return; }
                 if (!state[0]) { state[0] = true; toast(App.t(R.string.web_popup_blocked)); }
                 dispose.run();
@@ -1780,18 +1781,27 @@ public class WebActivity extends Activity {
     // An open pop-up on the page gets closed first (the page script knows); otherwise Back leaves as usual.
     // The answer comes back asynchronously, so a stuck page can't make Back dead: after 400 ms we go back anyway.
     void closePopupOrGoBack() {
+        if (!webCallbackActive(web) || !resumed) return;
         if (spatnav == null) { goBackOrFinish(); return; }
         final boolean[] answered = {false};
-        web.evaluateJavascript("window.__fpBack ? __fpBack() : false", v -> {
+        final WebView expectedWeb = web;
+        final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+        final String expectedUrl = expectedWeb.getUrl();
+        Runnable finishBack = () -> {
             if (answered[0]) return;
+            answered[0] = true;
+            if (pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)) goBackOrFinish();
+        };
+        expectedWeb.evaluateJavascript("window.__fpBack ? __fpBack() : false", v -> {
+            if (answered[0]) return;
+            if (!pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)) {
+                answered[0] = true;
+                return;
+            }
             answered[0] = true;
             if (!"true".equals(v)) goBackOrFinish();
         });
-        App.main.postDelayed(() -> {
-            if (answered[0]) return;
-            answered[0] = true;
-            goBackOrFinish();
-        }, 400);
+        App.main.postDelayed(finishBack, 400);
     }
 
     void goBackOrFinish() {
@@ -1917,7 +1927,19 @@ public class WebActivity extends Activity {
         pageDialogs.clear();
     }
 
+    private void postPopupCallback(Runnable action, long delay) {
+        final Runnable[] self = new Runnable[1];
+        self[0] = () -> {
+            popupCallbacks.remove(self[0]);
+            if (!destroying) action.run();
+        };
+        popupCallbacks.add(self[0]);
+        App.main.postDelayed(self[0], Math.max(0L, delay));
+    }
+
     private void disposePopupProbes() {
+        for (Runnable callback : new ArrayList<>(popupCallbacks)) App.main.removeCallbacks(callback);
+        popupCallbacks.clear();
         for (WebView probe : new ArrayList<>(popupProbes)) {
             try { probe.stopLoading(); probe.setWebViewClient(null); probe.destroy(); } catch (Exception ignored) { }
         }
@@ -2042,6 +2064,7 @@ public class WebActivity extends Activity {
     }
 
     void toast(String s) {
+        if (!resumed || destroying || isFinishing() || isDestroyed()) return;
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }
