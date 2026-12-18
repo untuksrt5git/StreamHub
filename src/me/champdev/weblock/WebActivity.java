@@ -436,6 +436,8 @@ public class WebActivity extends Activity {
             episodeResolutionSeason = state.getInt("streamhub_episode_resolution_season", 0);
             episodeResolutionNumber = state.getInt("streamhub_episode_resolution_number", 0);
             episodeResolutionFallback = state.getString("streamhub_episode_resolution_fallback");
+            episodeAfterLoad = state.getIntArray("streamhub_episode_after_load");
+            holdForEpisode = state.getBoolean("streamhub_hold_for_episode", false);
             awaitingPlayerResult = state.getBoolean("streamhub_awaiting_player_result", false);
             pendingPlayerResult = state.getBoolean("streamhub_pending_player_result", false);
             pendingPlayerResume = state.getBoolean("streamhub_pending_player_resume", false);
@@ -873,6 +875,10 @@ public class WebActivity extends Activity {
         handoffWaiting = false;
         App.main.removeCallbacks(waitedHandoff);
         if (holdForEpisode) return;   // picking the episode on the page: its stream comes next
+        if (playAfterLoad) {
+            playAfterLoad = false;
+            getIntent().removeExtra("play");
+        }
         hideOpening();
         web.evaluateJavascript(CHIP, null);
     }
@@ -1945,6 +1951,8 @@ public class WebActivity extends Activity {
         outState.putInt("streamhub_episode_resolution_season", episodeResolutionSeason);
         outState.putInt("streamhub_episode_resolution_number", episodeResolutionNumber);
         outState.putString("streamhub_episode_resolution_fallback", episodeResolutionFallback);
+        if (episodeAfterLoad != null) outState.putIntArray("streamhub_episode_after_load", episodeAfterLoad);
+        outState.putBoolean("streamhub_hold_for_episode", holdForEpisode);
         outState.putBoolean("streamhub_awaiting_player_result", awaitingPlayerResult);
         outState.putBoolean("streamhub_pending_player_result", pendingPlayerResult);
         outState.putBoolean("streamhub_pending_player_resume", pendingPlayerResume);
@@ -2002,22 +2010,26 @@ public class WebActivity extends Activity {
             autosearch(expectedWeb, pendingPick, true);
         }
         if (playAfterLoad) {
-            playAfterLoad = false;
-            getIntent().removeExtra("play");
             step(App.t(R.string.web_step_play), sorry());
             for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> {
-                if (!sniffer.has() && episodeRequestGeneration == expectedEpisodeRequest
-                        && webCallbackActive(expectedWeb) && resumed && isCurrentPage(expectedWeb, url, expectedNavigation))
+                if (!sniffer.has() && playAfterLoad && episodeRequestGeneration == expectedEpisodeRequest
+                        && webCallbackActive(expectedWeb) && resumed && isCurrentPage(expectedWeb, url, expectedNavigation)) {
                     expectedWeb.evaluateJavascript("postMessage({fp:'play'},'*')", null);
+                    if (at == 6000) {
+                        playAfterLoad = false;
+                        getIntent().removeExtra("play");
+                    }
+                }
             }, at);
         }
         if (episodeAfterLoad != null && pendingPick == null) {
             int[] ep = episodeAfterLoad;
-            episodeAfterLoad = null;
             App.main.postDelayed(() -> {
                 if (episodeRequestGeneration == expectedEpisodeRequest && webCallbackActive(expectedWeb)
-                        && resumed && isCurrentPage(expectedWeb, url, expectedNavigation))
+                        && resumed && isCurrentPage(expectedWeb, url, expectedNavigation)) {
+                    if (episodeAfterLoad == ep) episodeAfterLoad = null;
                     pressEpisode(ep[0], ep[1]);
+                }
             }, 2500);
         }
         scheduleCapture(expectedWeb);
