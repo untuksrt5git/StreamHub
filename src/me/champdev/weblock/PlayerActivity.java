@@ -1853,7 +1853,7 @@ public class PlayerActivity extends Activity {
         // (Continue watching), else where this very stream was left
         Long at = null;
         if (at == null && !getIntent().hasExtra("mime")) {
-            long saved = History.position(getIntent().getStringExtra("site"), getIntent().getStringExtra("pageTitle"),
+            long saved = History.position(getIntent().getStringExtra("site"), historyRawTitle(),
                 getIntent().getStringExtra("pageUrl"), historyCatalogId());
             if (saved > 0) at = saved;
         }
@@ -1876,7 +1876,7 @@ public class PlayerActivity extends Activity {
         String historyTitle = historyIntent.getStringExtra("pageTitle");
         if (historySite != null && historySiteUrl != null && historyPageUrl != null && historyTitle != null)
             historySessionToken = History.recordCatalogPlayback(historySite, historySiteUrl, historyPageUrl,
-                historyTitle, historyIntent.getStringExtra("image"), historyCatalogId());
+                historyRawTitle(), historyIntent.getStringExtra("image"), historyCatalogId());
         episodeLine();
         loadSeries();
         showControls();
@@ -3460,6 +3460,11 @@ public class PlayerActivity extends Activity {
         return History.catalogId(in.getStringExtra("imdb"), in.getStringExtra("tmdb"), in.getStringExtra("historyCatalogId"));
     }
 
+    private String historyRawTitle() {
+        Intent in = getIntent();
+        return History.withEpisode(in.getStringExtra("pageTitle"), in.getIntExtra("season", 0), in.getIntExtra("episode", 0));
+    }
+
     void savePosition() { savePosition(false); }
 
     void savePosition(boolean durable) {
@@ -3479,7 +3484,7 @@ public class PlayerActivity extends Activity {
             String site = in.getStringExtra("site"), siteUrl = in.getStringExtra("siteUrl");
             String pageUrl = in.getStringExtra("pageUrl"), pageTitle = in.getStringExtra("pageTitle");
             if (site != null && siteUrl != null && pageUrl != null && pageTitle != null)
-                History.savePosition(site, pageTitle, pageUrl, historyCatalogId(), historySessionToken, pos, dur, durable);
+                History.savePosition(site, historyRawTitle(), pageUrl, historyCatalogId(), historySessionToken, pos, dur, durable);
         }
     }
 
@@ -3704,8 +3709,7 @@ public class PlayerActivity extends Activity {
         // Persist the current item before invalidating its generation or releasing ExoPlayer.
         savePosition(true);
         Intent historyIntent = getIntent();
-        History.endPlayback(historyIntent.getStringExtra("site"), historyIntent.getStringExtra("pageTitle"),
-            historyCatalogId(), historySessionToken);
+        History.endPlayback(historyIntent.getStringExtra("site"), historyRawTitle(), historyCatalogId(), historySessionToken);
         historySessionToken = 0;
         scrobble("stop");
         sessionEnding = true;
