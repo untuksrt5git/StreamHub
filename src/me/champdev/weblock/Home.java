@@ -1818,16 +1818,43 @@ public class Home extends Activity {
         });
     }
 
-    /** The DNS servers WARP asks first for Cloudflare's sign-up address (a network that blocks DNS: type your ISP's, from the router). */
-    void warpDnsDialog() {
-        EditText field = WebActivity.field(this, App.t(R.string.warp_dns_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setText(App.prefs.getString("warpDns", ""));
-        new AlertDialog.Builder(this).setTitle(App.t(R.string.warp_dns_title)).setMessage(App.t(R.string.warp_dns_msg))
-            .setView(WebActivity.box(this, field))
-            .setPositiveButton(App.t(R.string.warp_dns_save), (d, w) -> saveWarpDns(field.getText().toString()))
-            .setNeutralButton(App.t(R.string.warp_dns_auto), (d, w) -> saveWarpDns(""))
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+    /** A named WARP DNS profile. Built-ins are read-only; user profiles are stored locally. */
+    static final class WarpDnsProfile {
+        final String name, addresses;
+        final boolean builtin;
+        WarpDnsProfile(String name, String addresses, boolean builtin) {
+            this.name = name; this.addresses = addresses; this.builtin = builtin;
+        }
+    }
+
+    /** Built-in resolvers plus user-created profiles. The previous single-list setting is migrated in memory. */
+    List<WarpDnsProfile> warpDnsProfiles() {
+        List<WarpDnsProfile> profiles = new ArrayList<>();
+        profiles.add(new WarpDnsProfile("Automatic (WARP default)", "", true));
+        profiles.add(new WarpDnsProfile("Cloudflare DNS", "1.1.1.1,1.0.0.1", true));
+        profiles.add(new WarpDnsProfile("Google DNS", "8.8.8.8,8.8.4.4", true));
+        profiles.add(new WarpDnsProfile("Quad9 DNS", "9.9.9.9,149.112.112.112", true));
+        profiles.add(new WarpDnsProfile("AdGuard DNS", "94.140.14.14,94.140.15.15", true));
+        try {
+            org.json.JSONArray saved = new org.json.JSONArray(App.prefs.getString("warpDnsProfiles", "[]"));
+            for (int i = 0; i < saved.length(); i++) {
+                org.json.JSONObject item = saved.optJSONObject(i);
+                if (item == null) continue;
+                String name = item.optString("name", "").trim();
+                String addresses = item.optString("addresses", "").trim();
+                if (!name.isEmpty() && !addresses.isEmpty() && validDnsList(addresses) && !hasDnsProfile(profiles, name))
+                    profiles.add(new WarpDnsProfile(name, normalizeDnsList(addresses), false));
+            }
+        } catch (Exception ignored) { }
+        String legacy = App.prefs.getString("warpDns", "").trim();
+        if (!legacy.isEmpty() && !hasDnsProfile(profiles, "Custom DNS") && App.prefs.getString("warpDnsProfile", "").isEmpty())
+            profiles.add(new WarpDnsProfile("Custom DNS", normalizeDnsList(legacy), false));
+        return profiles;
+    }
+
+    static boolean hasDnsProfile(List<WarpDnsProfile> profiles, String name) {
+        for (WarpDnsProfile profile : profiles) if (profile.name.equalsIgnoreCase(name)) return true;
+        return false;
     }
 
     /** Accept literal IPv4/IPv6 resolver addresses only; never accept hostnames or malformed numeric strings. */
@@ -1847,22 +1874,117 @@ public class Home extends Activity {
         return true;
     }
 
-    /** Save validated resolver IPs and restart WARP so its tunnel resolver list is rebuilt. */
-    void saveWarpDns(String typed) {
+    static boolean validDnsList(String typed) {
+        if (typed == null || typed.trim().isEmpty()) return false;
+        for (String ip : typed.trim().split("[,;\\s]+")) if (!ip.isEmpty() && !validDnsIp(ip)) return false;
+        return true;
+    }
+
+    static String normalizeDnsList(String typed) {
         java.util.LinkedHashSet<String> addresses = new java.util.LinkedHashSet<>();
-        for (String ip : typed.trim().split("[,;\\s]+")) {
-            if (ip.isEmpty()) continue;
-            if (!validDnsIp(ip)) {
-                toast("Alamat DNS tidak valid: " + ip + ". Gunakan IPv4 atau IPv6.");
-                return;
-            }
-            addresses.add(ip);
-        }
+        for (String ip : typed.trim().split("[,;\\s]+")) if (!ip.isEmpty()) addresses.add(ip);
         StringBuilder value = new StringBuilder();
         for (String ip : addresses) value.append(value.length() > 0 ? "," : "").append(ip);
-        App.prefs.edit().putString("warpDns", value.toString()).apply();
+        return value.toString();
+    }
+
+    void warpDnsDialog() {
+        List<WarpDnsProfile> profiles = warpDnsProfiles();
+        String[] labels = new String[profiles.size()];
+        int selected = 0;
+        String selectedName = App.prefs.getString("warpDnsProfile", "Automatic (WARP default)");
+        for (int i = 0; i < profiles.size(); i++) {
+            WarpDnsProfile profile = profiles.get(i);
+            labels[i] = profile.name + (profile.addresses.isEmpty() ? "" : "  ·  " + profile.addresses);
+            if (profile.name.equals(selectedName)) selected = i;
+        }
+        new AlertDialog.Builder(this).setTitle(App.t(R.string.warp_dns_title))
+            .setMessage("Pilih DNS untuk WARP. DNS manual dapat ditambahkan dan disimpan di perangkat ini.")
+            .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                dialog.dismiss();
+                selectWarpDnsProfile(profiles.get(which));
+            })
+            .setPositiveButton("Tambah DNS manual", (dialog, which) -> editWarpDnsProfile(null))
+            .setNegativeButton("Kelola DNS manual", (dialog, which) -> manageWarpDnsProfiles())
+            .setNeutralButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    void selectWarpDnsProfile(WarpDnsProfile profile) {
+        App.prefs.edit().putString("warpDnsProfile", profile.name).putString("warpDns", profile.addresses).apply();
         if (App.prefs.getBoolean("warp", true)) { Warp.stop(); Warp.start(); }
-        build();
+        rebuild();
+    }
+
+    void manageWarpDnsProfiles() {
+        List<WarpDnsProfile> custom = new ArrayList<>();
+        for (WarpDnsProfile profile : warpDnsProfiles()) if (!profile.builtin) custom.add(profile);
+        String[] labels = new String[custom.size()];
+        for (int i = 0; i < custom.size(); i++) labels[i] = custom.get(i).name + "  ·  " + custom.get(i).addresses;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle("Kelola DNS manual");
+        if (custom.isEmpty()) builder.setMessage("Belum ada profil DNS manual. Tambahkan profil dengan nama dan alamat IPv4/IPv6.");
+        else builder.setItems(labels, (dialog, which) -> editWarpDnsProfile(custom.get(which)));
+        builder.setPositiveButton("Tambah DNS", (dialog, which) -> editWarpDnsProfile(null))
+            .setNegativeButton("Selesai", null).show();
+    }
+
+    void editWarpDnsProfile(WarpDnsProfile existing) {
+        EditText name = WebActivity.field(this, "Nama profil, misalnya Forge DNS", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        EditText addresses = WebActivity.field(this, App.t(R.string.warp_dns_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (existing != null) { name.setText(existing.name); addresses.setText(existing.addresses); }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+            .setTitle(existing == null ? "Tambah DNS manual" : "Edit " + existing.name)
+            .setMessage("Masukkan satu atau beberapa alamat DNS IPv4/IPv6, pisahkan dengan koma. Nama profil hanya label pilihan.")
+            .setView(WebActivity.box(this, name, addresses))
+            .setPositiveButton(App.t(R.string.warp_dns_save), null)
+            .setNegativeButton(android.R.string.cancel, null);
+        if (existing != null) builder.setNeutralButton("Hapus", (dialog, which) -> deleteWarpDnsProfile(existing));
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String profileName = name.getText().toString().trim();
+            String list = addresses.getText().toString().trim();
+            if (profileName.isEmpty()) { name.setError("Nama profil wajib diisi"); name.requestFocus(); return; }
+            if (!validDnsList(list)) { addresses.setError("Masukkan alamat IPv4/IPv6 yang valid"); addresses.requestFocus(); return; }
+            for (WarpDnsProfile profile : warpDnsProfiles()) {
+                if (profile.name.equalsIgnoreCase(profileName) && (existing == null || !profile.name.equalsIgnoreCase(existing.name))) {
+                    name.setError("Nama profil sudah digunakan"); name.requestFocus(); return;
+                }
+            }
+            saveCustomWarpDnsProfiles(existing, profileName, normalizeDnsList(list));
+            dialog.dismiss();
+        }));
+        dialog.show();
+    }
+
+    void saveCustomWarpDnsProfiles(WarpDnsProfile old, String name, String addresses) {
+        org.json.JSONArray saved = new org.json.JSONArray();
+        for (WarpDnsProfile profile : warpDnsProfiles()) {
+            if (profile.builtin || (old != null && profile.name.equals(old.name))) continue;
+            org.json.JSONObject item = new org.json.JSONObject();
+            try { item.put("name", profile.name); item.put("addresses", profile.addresses); saved.put(item); }
+            catch (org.json.JSONException ignored) { }
+        }
+        org.json.JSONObject added = new org.json.JSONObject();
+        try { added.put("name", name); added.put("addresses", addresses); saved.put(added); }
+        catch (org.json.JSONException ignored) { }
+        App.prefs.edit().putString("warpDnsProfiles", saved.toString()).apply();
+        selectWarpDnsProfile(new WarpDnsProfile(name, addresses, false));
+    }
+
+    void deleteWarpDnsProfile(WarpDnsProfile profile) {
+        org.json.JSONArray saved = new org.json.JSONArray();
+        for (WarpDnsProfile item : warpDnsProfiles()) {
+            if (item.builtin || item.name.equals(profile.name)) continue;
+            org.json.JSONObject json = new org.json.JSONObject();
+            try { json.put("name", item.name); json.put("addresses", item.addresses); saved.put(json); }
+            catch (org.json.JSONException ignored) { }
+        }
+        android.content.SharedPreferences.Editor edit = App.prefs.edit().putString("warpDnsProfiles", saved.toString());
+        if (App.prefs.getString("warpDnsProfile", "").equals(profile.name))
+            edit.putString("warpDnsProfile", "Automatic (WARP default)").putString("warpDns", "");
+        edit.apply();
+        if (App.prefs.getBoolean("warp", true)) { Warp.stop(); Warp.start(); }
+        rebuild();
     }
 
     /** An IPTV provider's Xtream Codes login (server, username, password): its live channels get their own row. */
@@ -1950,9 +2072,10 @@ public class Home extends Activity {
         warpValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_shield_check, "WARP", App.t(R.string.home_warp_help), warpValue, v -> toggleWarp()));
         TextView dnsValue = new TextView(this);
+        String savedDnsProfile = App.prefs.getString("warpDnsProfile", "Automatic (WARP default)");
         String savedDns = App.prefs.getString("warpDns", "");
-        secBox.addView(settingRow(R.drawable.ic_p_servers, App.t(R.string.warp_dns_title), App.t(R.string.warp_dns_help), dnsValue, v -> warpDnsDialog()));
-        dnsValue.setText(savedDns.isEmpty() ? App.t(R.string.warp_dns_auto) : savedDns);
+        secBox.addView(settingRow(R.drawable.ic_p_servers, App.t(R.string.warp_dns_title), "Pilih DNS bawaan atau buat profil manual sendiri.", dnsValue, v -> warpDnsDialog()));
+        dnsValue.setText(savedDnsProfile.isEmpty() ? (savedDns.isEmpty() ? "Automatic (WARP default)" : "Custom DNS") : savedDnsProfile);
         dnsValue.setTextColor(savedDns.isEmpty() ? MUTED : GREEN);
         adValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_block, App.t(R.string.home_ad_block), App.t(R.string.home_ad_block_help), adValue, v -> {
