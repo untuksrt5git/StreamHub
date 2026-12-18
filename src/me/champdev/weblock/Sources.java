@@ -284,6 +284,11 @@ final class Sources {
         if (parent != null && !parent.exists() && !parent.mkdirs()) throw new IOException("index cache directory unavailable");
         File temporary = new File(target.getPath() + ".tmp");
         File backup = new File(target.getPath() + ".bak");
+        // Recover a previous valid cache if the app was stopped between the backup
+        // rename and the new-file rename on an earlier refresh attempt.
+        if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
+            throw new IOException("previous index cache backup cannot be restored");
+        }
         try (FileOutputStream out = new FileOutputStream(temporary)) {
             out.write(value.getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();
