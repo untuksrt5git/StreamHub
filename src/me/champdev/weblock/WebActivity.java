@@ -864,8 +864,8 @@ public class WebActivity extends Activity {
         if (season < 1 || episode < 1 || !webCallbackActive(web) || !resumed) return;
         final WebView expectedWeb = web;
         final int expectedRequest = ++episodeRequestGeneration;
-        rotateBridgeToken(expectedWeb, expectedWeb.getUrl());
         sniffer.switching();
+        rotateBridgeToken(expectedWeb, expectedWeb.getUrl());
         playAfterLoad = false;
         episodeAfterLoad = null;
         getIntent().putExtra("season", season).putExtra("episode", episode);
@@ -1709,7 +1709,8 @@ public class WebActivity extends Activity {
     }
 
     private void rotateBridgeToken(WebView expected, String url) {
-        bridgeToken = navigationGeneration + ":" + episodeRequestGeneration + ":" + SystemClock.elapsedRealtime();
+        bridgeToken = navigationGeneration + ":" + episodeRequestGeneration + ":" + sniffer.generation()
+            + ":" + SystemClock.elapsedRealtime();
         if (expected != null && expected == web && !destroying && !isFinishing() && !isDestroyed())
             expected.evaluateJavascript("window.__streamhubNativeToken=" + JSONObject.quote(bridgeToken) + ";", null);
         bridgeUrl = url;
