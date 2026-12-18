@@ -81,6 +81,7 @@ public class PlayerActivity extends Activity {
     ExoPlayer player;
     // Invalidates delayed work when the active media item is replaced or reconfigured.
     int playbackGeneration;
+    int subtitleRequestGeneration, syncGeneration = -1, castRequest;
     SurfaceView surface;
     android.view.TextureView texture;   // Crop and Stretch draw here (see fit)
     boolean onTexture;
@@ -420,6 +421,10 @@ public class PlayerActivity extends Activity {
     private android.graphics.Typeface sinTypeface;
     private boolean sinFontAttempted, styledSinhala;
     private int subtitleRequest;   // the newest subtitle download: an older one (or a retry of it) is dropped when you pick something else
+
+    private boolean playerUiActive() {
+        return player != null && !isFinishing() && !isDestroyed() && !offScreen;
+    }
 
     private void styleSubtitle(boolean sinhala) {
         if (sinhala && !sinFontAttempted) {
@@ -2318,11 +2323,11 @@ public class PlayerActivity extends Activity {
         int positionAt = type == C.TRACK_TYPE_TEXT ? labels.size() : -1;
         if (positionAt >= 0) labels.add(App.t(R.string.home_tab_settings));   // size, position, color, background, timing
         sheet(name, labels.toArray(new String[0]), (d, i) -> {
-            if (i == uploadAt) { subtitleRequest++; chooseSubtitleFile(); return; }
+            if (i == uploadAt) { subtitleRequest++; subtitleRequestGeneration = playbackGeneration; chooseSubtitleFile(); return; }
             if (i == searchAt) { searchSubs(); return; }
             if (i == positionAt) { subtitleStyle(); return; }
             // Off keeps a file or track picked before from coming back; a track of the stream replaces a file; either way the next resume does the same
-            if (type == C.TRACK_TYPE_TEXT) subtitleRequest++;
+            if (type == C.TRACK_TYPE_TEXT) { subtitleRequest++; subtitleRequestGeneration = playbackGeneration; }
             if (type == C.TRACK_TYPE_TEXT) for (String k : subKeys(false)) {
                 Subs.remember(k, null);
                 Subs.rememberTrack(k, picks.get(i) == null ? null : langs.get(i), plain.get(i), nums.get(i));
@@ -2827,11 +2832,12 @@ public class PlayerActivity extends Activity {
         int[] pe = pageEpisode();
         final int s = pe == null ? 0 : Math.max(1, pe[0]), e = pe == null ? 0 : pe[1];
         final boolean needsEpisode = in.getBooleanExtra("series", false) && pe == null;
+        final int expectedGeneration = playbackGeneration;
         App.io.execute(() -> {
             String id = needsEpisode ? "" : imdb == null || !imdb.startsWith("tt") ? Subs.imdbFor(title, s > 0) : imdb;
             List<Subs.Sub> found = id.isEmpty() ? null : Subs.search(id, s, e, lang);
             runOnUiThread(() -> {
-                if (isFinishing() || player == null) return;
+                if (!playerUiActive() || playbackGeneration != expectedGeneration) return;
                 if (found == null) { if (loud) say(App.t(needsEpisode ? R.string.player_open_episode : R.string.player_not_on_opensubs)); }
                 else if (found.isEmpty()) { if (loud) say(App.t(R.string.player_no_subs_lang, Subs.language(lang))); }
                 else then.accept(found);
@@ -2897,6 +2903,7 @@ public class PlayerActivity extends Activity {
         // configuration that may fail on CDN cookies, Referer requirements or wrong MIME types.
         ArrayList<String> inlineSubs = getIntent().getStringArrayListExtra("subs");
         if (inlineSubs != null && !inlineSubs.isEmpty()) {
+            subtitleRequestGeneration = playbackGeneration;
             fetchAddonSubtitleTracks(++subtitleRequest);
             return;
         }
@@ -3170,6 +3177,7 @@ public class PlayerActivity extends Activity {
     // Side-load the file and restart the stream at the same spot with it switched on
     /** Downloads the file (unpacked, converted to UTF-8, kept for next time), then shows it as the subtitle track. */
     void addSubtitle(Subs.Sub sub) {
+        subtitleRequestGeneration = playbackGeneration;
         fetchSubtitle(sub, ++subtitleRequest, 0);
     }
 
@@ -3194,7 +3202,7 @@ public class PlayerActivity extends Activity {
     }
 
     private boolean currentSubtitleRequest(int request) {
-        return request == subtitleRequest && player != null && !isFinishing() && !isDestroyed();
+        return request == subtitleRequest && subtitleRequestGeneration == playbackGeneration && playerUiActive();
     }
 
     void showSubtitle(Subs.Sub sub, SubFetch.Fetched f) {
@@ -3206,6 +3214,7 @@ public class PlayerActivity extends Activity {
         long pos = player.getCurrentPosition();
         boolean playing = player.getPlayWhenReady();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+        playbackGeneration++;
         player.setMediaItem(mediaItem.build(), pos);
         player.prepare();
         player.setPlayWhenReady(playing);
@@ -3215,10 +3224,15 @@ public class PlayerActivity extends Activity {
         syncCues = null;
         syncTries = 0;
         syncSet = Subs.delayMs;
+        syncGeneration = playbackGeneration;
+        final int expectedSyncGeneration = syncGeneration;
         App.io.execute(() -> {
             try {
                 List<long[]> cues = SubSync.cues(f.file);
-                runOnUiThread(() -> syncCues = cues);
+                runOnUiThread(() -> {
+                    if (playerUiActive() && playbackGeneration == expectedSyncGeneration && syncGeneration == expectedSyncGeneration)
+                        syncCues = cues;
+                });
             } catch (java.io.IOException ignored) { }
         });
         App.main.removeCallbacks(syncCheck);
@@ -3247,14 +3261,17 @@ public class PlayerActivity extends Activity {
     /** Every 45 s (8 times at most) until the file is lined up with the speech, unless you set the timing yourself. */
     final Runnable syncCheck = new Runnable() {
         @Override public void run() {
-            if (player == null || isFinishing() || syncCues == null || Subs.delayMs != syncSet || syncTries++ >= 8) return;
+            if (!playerUiActive() || syncGeneration != playbackGeneration || syncCues == null
+                    || Subs.delayMs != syncSet || syncTries++ >= 8) return;
+            final int expectedGeneration = syncGeneration;
             float[] level = meter.snapshot();
             List<long[]> cues = syncCues;
             App.io.execute(() -> {
                 Long d = SubSync.offset(level, cues);
                 Log.i("SubSync", "try " + syncTries + ": " + (d == null ? "not sure yet" : d + " ms"));
                 runOnUiThread(() -> {
-                    if (player == null || isFinishing() || Subs.delayMs != syncSet) return;
+                    if (!playerUiActive() || playbackGeneration != expectedGeneration
+                            || syncGeneration != expectedGeneration || Subs.delayMs != syncSet) return;
                     if (d == null) { App.main.postDelayed(syncCheck, 45000); return; }
                     if (Math.abs(d - Subs.delayMs) < 250) return;   // already in sync
                     boolean jump = Math.abs(d - Subs.delayMs) > 5000;
@@ -3339,6 +3356,10 @@ public class PlayerActivity extends Activity {
             App.main.removeCallbacks(debugTick);
             debugTick.run();
         }
+        if (syncCues != null && syncGeneration == playbackGeneration) {
+            App.main.removeCallbacks(syncCheck);
+            App.main.postDelayed(syncCheck, 45000);
+        }
     }
 
     @Override protected void onStop() {
@@ -3346,6 +3367,7 @@ public class PlayerActivity extends Activity {
         App.main.removeCallbacks(tick);
         App.main.removeCallbacks(barLoop);
         App.main.removeCallbacks(debugTick);
+        App.main.removeCallbacks(syncCheck);
         super.onStop();
         if (player == null) return;
         player.pause();
@@ -3403,6 +3425,7 @@ public class PlayerActivity extends Activity {
     // ---- Cast (phone): send this video to an AnantPlay TV on the same Wi-Fi, then be its remote ----
 
     void pickTv() {
+        final int scanRequest = ++castRequest;
         java.util.List<String[]> list = Cast.targets();
         String[] labels = new String[list.size() + 1];
         for (int i = 0; i < list.size(); i++) labels[i] = list.get(i)[0];
@@ -3411,12 +3434,16 @@ public class PlayerActivity extends Activity {
             if (i < list.size()) { castTo(list.get(i)); return; }
             Cast.rescan(this);
             say(App.t(R.string.cast_looking));
-            App.main.postDelayed(() -> { if (!isFinishing() && casting == null) pickTv(); }, 4000);
+            App.main.postDelayed(() -> {
+                if (playerUiActive() && castRequest == scanRequest && casting == null) pickTv();
+            }, 4000);
         });
     }
 
     /** t = {label, "cast" or "app", name, host:port}: Google Cast through the phone, or StreamHub on the TV. */
     void castTo(String[] t) {
+        final int request = ++castRequest;
+        final int expectedGeneration = playbackGeneration;
         if ("app".equals(t[1]) && Cast.pairedToken(t[3]).isEmpty()) {
             android.widget.EditText code = new android.widget.EditText(this);
             code.setSingleLine(true);
@@ -3430,9 +3457,15 @@ public class PlayerActivity extends Activity {
                     App.io.execute(() -> {
                         try {
                             Cast.pair(t[3], entered);
-                            App.main.post(() -> { if (!isFinishing()) castTo(t); });
+                            App.main.post(() -> {
+                                if (playerUiActive() && castRequest == request && playbackGeneration == expectedGeneration)
+                                    castTo(t);
+                            });
                         } catch (Exception e) {
-                            App.main.post(() -> Toast.makeText(this, "TV pairing failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                            App.main.post(() -> {
+                                if (playerUiActive() && castRequest == request && playbackGeneration == expectedGeneration)
+                                    Toast.makeText(this, "TV pairing failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                            });
                         }
                     });
                 }).show();
@@ -3442,6 +3475,10 @@ public class PlayerActivity extends Activity {
     }
 
     void castToConnected(String[] t) {
+        final int request = ++castRequest;
+        final int expectedGeneration = playbackGeneration;
+        final ExoPlayer expectedPlayer = player;
+        if (!playerUiActive()) return;
         String name = t[2];
         say(App.t(R.string.cast_sending, name));
         final org.json.JSONObject m;
@@ -3454,7 +3491,11 @@ public class PlayerActivity extends Activity {
             try { why = tv.start(m); } catch (Exception e) { android.util.Log.w(TAG, "cast", e); why = App.t(R.string.cast_unreachable, name); tv.close(); }
             String err = why;
             App.main.post(() -> {
-                if (isFinishing()) { if (err == null) tv.close(); return; }
+                if (!playerUiActive() || castRequest != request || playbackGeneration != expectedGeneration
+                        || player != expectedPlayer) {
+                    tv.close();
+                    return;
+                }
                 if (err != null) { Toast.makeText(this, err, Toast.LENGTH_LONG).show(); return; }
                 if (Cast.session != null) Cast.session.close();
                 Cast.session = tv;
@@ -3467,6 +3508,7 @@ public class PlayerActivity extends Activity {
     }
 
     void openRemote() {
+        if (!playerUiActive()) return;
         if (Cast.session == null) { casting = null; refreshChips(); return; }
         startActivityForResult(new android.content.Intent(this, Cast.Remote.class).putExtra("name", casting)
             .putExtra("title", title.getText().toString()), REQ_CAST);
@@ -3483,7 +3525,9 @@ public class PlayerActivity extends Activity {
     }
 
     private void installLocalSubtitle(Uri uri) {
-        if (uri == null || player == null) return;
+        if (uri == null || !playerUiActive()) return;
+        final int expectedGeneration = playbackGeneration;
+        final ExoPlayer expectedPlayer = player;
         App.io.execute(() -> {
             java.io.File copied = null;
             String display = "subtitle";
@@ -3512,7 +3556,10 @@ public class PlayerActivity extends Activity {
                 final java.io.File ready = copied;
                 final String label = display;
                 runOnUiThread(() -> {
-                    if (player == null || isFinishing() || isDestroyed()) return;
+                    if (!playerUiActive() || player != expectedPlayer || playbackGeneration != expectedGeneration) {
+                        ready.delete();
+                        return;
+                    }
                     String mime = ext.equals("vtt") ? MimeTypes.TEXT_VTT
                         : ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
                     subList.removeIf(sc -> "local-upload".equals(sc.id) || "opensubtitles".equals(sc.id));
@@ -3535,7 +3582,9 @@ public class PlayerActivity extends Activity {
             } catch (Exception e) {
                 if (copied != null) copied.delete();
                 String message = e.getMessage() == null ? "File subtitle gagal dibaca" : e.getMessage();
-                runOnUiThread(() -> { if (player != null && !isFinishing()) say(message); });
+                runOnUiThread(() -> {
+                    if (playerUiActive() && player == expectedPlayer && playbackGeneration == expectedGeneration) say(message);
+                });
             }
         });
     }
@@ -3559,6 +3608,9 @@ public class PlayerActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        subtitleRequest++;
+        castRequest++;
+        syncGeneration = -1;
         try { unregisterReceiver(pipToggle); } catch (IllegalArgumentException ignored) { }
         if (current == this) current = null;
         scrobble("stop");
