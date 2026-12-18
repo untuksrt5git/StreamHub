@@ -169,9 +169,14 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
-        try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
-        catch (Exception blocked) {
-            android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+        try {
+            validateMediaDestination(new URL(url));
+        } catch (Exception blocked) {
+            networkFailure("INITIAL_URL", url, blocked);
+            String reason = blocked.getMessage();
+            if (reason == null || reason.trim().isEmpty()) reason = blocked.getClass().getSimpleName();
+            Toast.makeText(this, "StreamHub rejected media URL (INITIAL_URL): " + reason,
+                Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -1321,6 +1326,31 @@ public class PlayerActivity extends Activity {
         catch (Exception ignored) { return "unknown"; }
     }
 
+    /**
+     * Apply the same destination policy as PublicMediaDataSource: direct/bypass
+     * hosts must resolve publicly on-device; proxied hosts may use WARP tunnel DNS
+     * when Android DNS cannot resolve them. Literal/private/special destinations
+     * remain rejected by NuvioNetworkGuard in either path.
+     */
+    static URL validateMediaDestination(URL target) throws Exception {
+        if (target == null) throw new SecurityException("Missing media URL");
+        Proxy mediaProxy = Warp.proxyFor(target.getHost());
+        if (mediaProxy.type() == Proxy.Type.DIRECT) return NuvioNetworkGuard.validate(target);
+        return NuvioNetworkGuard.validateForWarp(target);
+    }
+
+    /** Log only stage, host and exception metadata; never the full URL or query. */
+    static void networkFailure(String stage, String address, Throwable error) {
+        String host = safeHost(address);
+        Throwable root = error;
+        for (int i = 0; i < 8 && root != null && root.getCause() != null && root.getCause() != root; i++)
+            root = root.getCause();
+        String type = root == null ? "Unknown" : root.getClass().getSimpleName();
+        String message = root == null || root.getMessage() == null ? "(no message)" : root.getMessage();
+        Log.e(TAG, "media network failure stage=" + stage + " host=" + host
+            + " exception=" + type + " message=" + message, error);
+    }
+
     void startPlayer(String url) {
         // Never write media URLs or request credentials to logcat.
         Log.i(TAG, "Starting playback");
@@ -1350,11 +1380,13 @@ public class PlayerActivity extends Activity {
                 android.net.Uri effective = upstream.getUri();
                 try {
                     if (effective == null) throw new SecurityException("Missing effective media URL");
-                    NuvioNetworkGuard.validate(new URL(effective.toString()));
+                    URL effectiveUrl = new URL(effective.toString());
+                    validateMediaDestination(effectiveUrl);
                     return length;
                 } catch (Exception blocked) {
+                    networkFailure("EFFECTIVE_URL", effective == null ? url : effective.toString(), blocked);
                     try { upstream.close(); } catch (Exception ignored) { }
-                    throw new IOException("Media redirect was blocked by StreamHub network policy", blocked);
+                    throw new IOException("Media URL rejected by StreamHub network policy", blocked);
                 }
             }
             @Override public int read(byte[] buffer, int offset, int length) throws IOException {
