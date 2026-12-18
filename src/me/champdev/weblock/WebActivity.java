@@ -722,6 +722,10 @@ public class WebActivity extends Activity {
                 if (!java.util.Objects.equals(bridgeUrl, url)) {
                     cancelCaptureCallbacks();
                     cancelPageActionCallbacks();
+                    cancelOpeningGiveUp();
+                    App.main.removeCallbacks(waitedHandoff);
+                    handoffWaiting = false;
+                    disposePopupProbes();
                     navigationGeneration++;
                     sniffer.navigate(url);
                     bridgeUrl = url;
@@ -1084,6 +1088,8 @@ public class WebActivity extends Activity {
         pageEpisodeGeneration++;
         App.main.removeCallbacks(waitedHandoff);
         handoffWaiting = false;
+        disposePopupProbes();
+        cancelOpeningGiveUp();
         final WebView expectedWeb = web;
         final int expectedRequest = ++episodeRequestGeneration;
         sniffer.switching();
