@@ -71,6 +71,7 @@ final class Warp {
                 String dns = App.prefs.getString("warpDns", "").trim();
                 String dnsProfile = App.prefs.getString("warpDnsProfile", dns.isEmpty() ? "Automatic (WARP default)" : "Custom DNS");
                 pb.environment().put("WARP_DNS_PROFILE", dnsProfile);
+                if ("uBlockDNS (Ad blocking)".equals(dnsProfile)) pb.environment().put("WARP_TUN_DNS_MODE", "ublockdns");
                 if (!dns.isEmpty()) {
                     pb.environment().put("WARP_DNS", dns);       // DNS for WARP bootstrap registration
                     pb.environment().put("WARP_TUN_DNS", dns);    // DNS advertised inside the active WARP tunnel
