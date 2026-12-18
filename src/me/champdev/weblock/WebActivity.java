@@ -842,6 +842,7 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(waitedHandoff);
         handoffWaiting = false;
         sniffer.switching();
+        rotateBridgeToken(web, url);
         web.evaluateJavascript(clickJs(wantKey), null);
         final String back = nowKey;
         App.main.postDelayed(() -> {
@@ -1175,19 +1176,21 @@ public class WebActivity extends Activity {
 
     public class Bridge {
         private final WebView expectedWeb;
-        private final int expectedNavigation, expectedEpisode;
+        private final int expectedNavigation, expectedEpisode, expectedSnifferGeneration;
         private final String expectedUrl, expectedToken;
 
         Bridge(WebView view, int nav, int episode, String url, String token) {
             expectedWeb = view;
             expectedNavigation = nav;
             expectedEpisode = episode;
+            expectedSnifferGeneration = sniffer.generation();
             expectedUrl = url;
             expectedToken = token;
         }
 
         boolean active() {
-            return bridgeContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl, expectedToken);
+            return bridgeContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl, expectedToken)
+                && sniffer.generation() == expectedSnifferGeneration;
         }
 
         // A frame found server buttons: keep them for the native player's Servers list
@@ -1273,7 +1276,8 @@ public class WebActivity extends Activity {
                 step(App.t(R.string.web_step_play), sorry());
                 if (!holdForEpisode) return;
                 holdForEpisode = false;
-                sniffer.switching();   // the first episode's stream is not the one: wait for the picked one's
+                sniffer.switching();
+                rotateBridgeToken(expectedWeb, expectedUrl);   // the first episode's stream is not the one: wait for the picked one's
             });
         }
 
@@ -1629,6 +1633,7 @@ public class WebActivity extends Activity {
             if (web == null) return;
             hideOpening();
             sniffer.fresh();
+            rotateBridgeToken(web, web.getUrl());
             web.stopLoading();
             web.reload();
         });
@@ -1695,6 +1700,7 @@ public class WebActivity extends Activity {
             dismissed = false;
             step(App.t(R.string.web_step_play), null);
             sniffer.fresh();
+            rotateBridgeToken(web, web.getUrl());
             web.evaluateJavascript(clickJs(k), null);
         }
         web.onResume();
