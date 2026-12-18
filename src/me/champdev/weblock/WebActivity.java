@@ -93,8 +93,8 @@ public class WebActivity extends Activity {
         + "b.onclick=e=>{e.stopPropagation();location.href='streamhub://open-native'};document.documentElement.appendChild(b)})()";
     private static final String WEB_BRIDGE_HOOK =
         "(function(){'use strict';" +
-        "function send(name,args){args=Array.prototype.slice.call(args||[]);var m={__streamhubBridge:1,name:name,args:args};" +
-        "if(window===top){try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(e){}}" +
+        "function send(name,args){args=Array.prototype.slice.call(args||[]);var m={__streamhubBridge:1,name:name,args:args,token:window.__streamhubNativeToken||''};" +
+        "if(window===top){try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(e){}}" +
         "else{try{parent.postMessage(m,'*');}catch(e){}}}" +
         "window.AnantPlay={" +
         "servers:function(){send('servers',arguments);},subtitle:function(){send('subtitle',arguments);}," +
@@ -106,7 +106,7 @@ public class WebActivity extends Activity {
         "if(window===top)addEventListener('message',function(e){var m=e.data;" +
         "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
         "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
-        "try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
+        "m.token=window.__streamhubNativeToken||'';try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
         "},true);" +
         "})();";
     // Remember <a download="name"> so blob downloads keep the page's filename
@@ -150,6 +150,7 @@ public class WebActivity extends Activity {
     final Sniffer sniffer = new Sniffer(this::onSeen, this::onStream);
     boolean resumed, destroying;
     int episodeRequestGeneration, navigationGeneration;
+    String bridgeToken = "", bridgeUrl = "";
     // The native player lists these (found on the page when a stream starts) and asks us to press one
     static WebActivity active;
     final java.util.Map<String, String[]> servers = new java.util.LinkedHashMap<>(), qualities = new java.util.LinkedHashMap<>(), audios = new java.util.LinkedHashMap<>();
@@ -566,6 +567,8 @@ public class WebActivity extends Activity {
                 if (!webCallbackActive(v)) return;
                 navigationGeneration++;
                 episodeFound = false;
+                bridgeUrl = url;
+                rotateBridgeToken(v, url);
                 mainNavAt = SystemClock.uptimeMillis();
                 pageError = false;
                 if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
@@ -573,6 +576,11 @@ public class WebActivity extends Activity {
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
+                if (!java.util.Objects.equals(bridgeUrl, url)) {
+                    navigationGeneration++;
+                    bridgeUrl = url;
+                    rotateBridgeToken(v, url);
+                }
                 mainNavAt = SystemClock.uptimeMillis();
                 if (!Sniffer.path(url).equals(Sniffer.path(String.valueOf(audiosAt)))) { audios.clear(); servers.clear(); qualities.clear(); }   // another episode or title
                 audiosAt = url;
@@ -638,8 +646,8 @@ public class WebActivity extends Activity {
                 (view, message, sourceOrigin, isMainFrame, replyProxy) -> {
                     // The listener must support arbitrary streaming-site origins, but a wildcard
                     // rule is not permission to accept messages from a different/stale origin.
-                    if (!isTrustedBridgeOrigin(view, sourceOrigin, isMainFrame)) return;
-                    handleWebBridgeMessage(message == null ? null : message.getData(), true);
+                    if (!webCallbackActive(view) || !isTrustedBridgeOrigin(view, sourceOrigin, isMainFrame)) return;
+                    handleWebBridgeMessage(message == null ? null : message.getData(), true, view);
                 });
         }
 
@@ -702,8 +710,8 @@ public class WebActivity extends Activity {
         web.evaluateJavascript("var b=document.getElementById('fp-native');if(b)b.remove()", null);
     }
 
-    void onSeen() {
-        if (!resumed || isFinishing()) return;
+    void onSeen(int expectedSnifferGeneration) {
+        if (!webCallbackActive(web) || !resumed || sniffer.generation() != expectedSnifferGeneration) return;
         Sniffer.Hit hit = sniffer.best();
         if (isLuluCdn(hit)) {
             keepLuluPageControlsClear();
@@ -719,8 +727,8 @@ public class WebActivity extends Activity {
     }
 
     // Hand the stream over, but let the server scan finish first (it needs the page awake; the player pauses it), at most 3 s (a Servers menu takes a second to open)
-    void onStream() {
-        if (!resumed || isFinishing()) return;
+    void onStream(int expectedSnifferGeneration) {
+        if (!webCallbackActive(web) || !resumed || sniffer.generation() != expectedSnifferGeneration) return;
         Sniffer.Hit hit = sniffer.best();
         if (isLuluCdn(hit)) {
             keepLuluPageControlsClear();
@@ -741,10 +749,11 @@ public class WebActivity extends Activity {
     // (not Handler.hasCallbacks: it needs Android 10 and the app runs on 8 and 9)
     volatile boolean handoffWaiting;
     int scanGen, listsGen;   // the newest scan asked for, and the scan the Servers / Quality lists come from
-    final Runnable waitedHandoff = () -> { handoffWaiting = false; if (resumed && !isFinishing() && !holdForEpisode && sniffer.best() != null) playNative(); };
+    final Runnable waitedHandoff = () -> { handoffWaiting = false; if (webCallbackActive(web) && resumed && !holdForEpisode && sniffer.best() != null) playNative(); };
 
     void playNative() {
         Sniffer.Hit h = sniffer.lastSeen();   // also the stream held back by a switch that did not happen
+        if (!webCallbackActive(web) || !resumed) return;
         if (h == null) { toast(App.t(R.string.web_no_video)); return; }
         if (isLuluCdn(h)) {
             // Do not place any StreamHub overlay over LuluStream's own controls.
@@ -852,6 +861,7 @@ public class WebActivity extends Activity {
         if (season < 1 || episode < 1 || !webCallbackActive(web) || !resumed) return;
         final WebView expectedWeb = web;
         final int expectedRequest = ++episodeRequestGeneration;
+        rotateBridgeToken(expectedWeb, expectedWeb.getUrl());
         playAfterLoad = false;
         episodeAfterLoad = null;
         getIntent().putExtra("season", season).putExtra("episode", episode);
@@ -1657,6 +1667,20 @@ public class WebActivity extends Activity {
         web.resumeTimers();
     }
 
+    private void rotateBridgeToken(WebView expected, String url) {
+        bridgeToken = navigationGeneration + ":" + episodeRequestGeneration + ":" + SystemClock.elapsedRealtime();
+        if (expected != null && expected == web && !destroying && !isFinishing() && !isDestroyed())
+            expected.evaluateJavascript("window.__streamhubNativeToken=" + JSONObject.quote(bridgeToken) + ";", null);
+        bridgeUrl = url;
+    }
+
+    private boolean bridgeContextActive(WebView expected, int expectedNavigation, int expectedEpisode,
+            String expectedUrl, String expectedToken) {
+        return resumed && webCallbackActive(expected) && navigationGeneration == expectedNavigation
+            && episodeRequestGeneration == expectedEpisode && java.util.Objects.equals(expectedUrl, expected.getUrl())
+            && expectedToken != null && !expectedToken.isEmpty() && expectedToken.equals(bridgeToken);
+    }
+
     private boolean webCallbackActive(WebView expected) {
         return !destroying && !isFinishing() && !isDestroyed() && expected != null
             && expected == web && expected.isAttachedToWindow();
@@ -1674,6 +1698,8 @@ public class WebActivity extends Activity {
         resumed = false;
         episodeRequestGeneration++;
         navigationGeneration++;
+        bridgeToken = "";
+        bridgeUrl = "";
         if (active == this) active = null;
         Warp.route(true);
         App.main.removeCallbacks(capture);
