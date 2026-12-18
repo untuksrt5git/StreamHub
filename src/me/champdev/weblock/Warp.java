@@ -185,7 +185,8 @@ final class Warp {
 
     static void set(State s, String d) {
         log("state " + s + (d.isEmpty() ? "" : ": " + d));
-        NuvioNetworkGuard.setWarpDnsResolver(s == State.ON ? Warp::resolveHostViaWarp : null);
+        if (s == State.ON) NuvioNetworkGuard.setWarpDnsResolver(Warp::resolveHostViaWarp);
+        else NuvioNetworkGuard.setWarpDnsResolver(null);
         state = s;
         detail = d;
         App.main.post(() -> { for (Runnable r : new ArrayList<>(listeners)) r.run(); });
@@ -291,7 +292,10 @@ final class Warp {
                 org.json.JSONObject answer = answers.optJSONObject(i);
                 if (answer == null || answer.optInt("type", -1) != type) continue;
                 String data = answer.optString("data", "").trim();
-                if (data.isEmpty() || data.indexOf('%') >= 0) continue;
+                if (type == 1 && !isCanonicalIpv4Address(data))
+                    throw new IOException("Invalid IPv4 answer from WARP DNS");
+                if (type == 28 && (!data.contains(":") || !data.matches("[0-9A-Fa-f:.]+")))
+                    throw new IOException("Invalid IPv6 answer from WARP DNS");
                 java.net.InetAddress address;
                 try { address = java.net.InetAddress.getByName(data); }
                 catch (java.net.UnknownHostException invalidRecord) { throw new IOException("Invalid WARP DNS address record", invalidRecord); }
@@ -304,6 +308,22 @@ final class Warp {
         } finally {
             connection.disconnect();
         }
+    }
+
+    private static boolean isCanonicalIpv4Address(String value) {
+        if (value == null) return false;
+        String[] parts = value.split("\\\\.", -1);
+        if (parts.length != 4) return false;
+        for (String part : parts) {
+            if (part.isEmpty() || (part.length() > 1 && part.charAt(0) == '0')) return false;
+            try {
+                int octet = Integer.parseInt(part);
+                if (octet < 0 || octet > 255) return false;
+            } catch (NumberFormatException invalid) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Plain HTTP for the app's own fetches (site list, blocklist, icons), through WARP when it's on. */
