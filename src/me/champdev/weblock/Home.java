@@ -1860,9 +1860,23 @@ public class Home extends Activity {
     /** Only globally routable unicast literal IPs may be used as custom DNS resolvers. */
     static boolean validDnsIp(String value) {
         if (value == null || value.isEmpty() || value.indexOf('%') >= 0) return false;
+        boolean ipv6 = value.indexOf(':') >= 0;
+        if (ipv6) {
+            if (!value.matches("[0-9a-fA-F:.]+") || value.indexOf(':') != value.lastIndexOf(':') && value.indexOf(':') < 0) return false;
+        } else {
+            String[] octets = value.split("\\.", -1);
+            if (octets.length != 4) return false;
+            for (String octet : octets) {
+                if (octet.isEmpty() || octet.length() > 3) return false;
+                try { int n = Integer.parseInt(octet); if (n < 0 || n > 255) return false; }
+                catch (NumberFormatException e) { return false; }
+            }
+        }
         try {
             java.net.InetAddress address = java.net.InetAddress.getByName(value);
             byte[] bytes = address.getAddress();
+            if (ipv6 && bytes.length != 16) return false;
+            if (!ipv6 && bytes.length != 4) return false;
             if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
                     || address.isSiteLocalAddress() || address.isMulticastAddress()) return false;
             if (bytes.length == 4) {
@@ -1873,8 +1887,9 @@ public class Home extends Activity {
                 return true;
             }
             if (bytes.length == 16) {
+                if (!matchesDnsPrefix(bytes, "2000::/3")) return false;
                 String[] blocked = {"fc00::/7", "2001::/23", "2001:db8::/32", "2002::/16",
-                    "3fff::/20", "5f00::/16", "2620:4f:8000::/48"};
+                    "3fff::/20", "5f00::/16", "2620:4f:8000::/48", "::ffff:0:0/96"};
                 for (String prefix : blocked) if (matchesDnsPrefix(bytes, prefix)) return false;
                 // IPv6 link-local, site-local, unique-local and multicast are never public resolvers.
                 return !(matchesDnsPrefix(bytes, "fe80::/10") || matchesDnsPrefix(bytes, "fec0::/10")
