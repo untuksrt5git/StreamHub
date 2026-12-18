@@ -187,8 +187,8 @@ final class PublicMediaDataSource implements DataSource {
     private static String requestKind(URL url) {
         String path = url == null ? "" : url.getPath().toLowerCase(java.util.Locale.ROOT);
         if (path.endsWith(".m3u8") || path.endsWith(".mpd")) return "manifest";
-        if (path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4")
-                || path.endsWith(".m4v") || path.endsWith(".aac") || path.endsWith(".mp3")) return "media-segment";
+        if (path.endsWith(".ts") || path.endsWith(".m4s")) return "media-segment";
+        if (path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".aac") || path.endsWith(".mp3")) return "media-file";
         return "media";
     }
 
