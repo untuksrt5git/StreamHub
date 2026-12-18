@@ -91,6 +91,18 @@ final class PublicMediaDataSource implements DataSource {
                 Log.d(TAG, "request kind=" + requestKind + " initialHost=" + safeHost(original)
                     + " targetHost=" + safeHost(target) + " cookieScopeEligible=" + cookieScopeEligible
                     + " cookieAvailable=" + cookieAvailable + " cookieAttached=" + cookieAttached);
+                // Record only whether browser-context headers reached the outgoing connection.
+                // Never log their values: Referer/Origin and other headers can carry session data.
+                Log.d(TAG, "requestHeaders kind=" + requestKind
+                    + " referer=" + hasRequestHeader(connection, "Referer")
+                    + " origin=" + hasRequestHeader(connection, "Origin")
+                    + " userAgent=" + hasRequestHeader(connection, "User-Agent")
+                    + " accept=" + hasRequestHeader(connection, "Accept")
+                    + " acceptLanguage=" + hasRequestHeader(connection, "Accept-Language")
+                    + " secFetchDest=" + hasRequestHeader(connection, "Sec-Fetch-Dest")
+                    + " secFetchMode=" + hasRequestHeader(connection, "Sec-Fetch-Mode")
+                    + " secFetchSite=" + hasRequestHeader(connection, "Sec-Fetch-Site")
+                    + " range=" + hasRequestHeader(connection, "Range"));
                 if (spec.position > 0 || spec.length != C.LENGTH_UNSET) {
                     String range = "bytes=" + spec.position + "-";
                     if (spec.length != C.LENGTH_UNSET) {
@@ -173,6 +185,15 @@ final class PublicMediaDataSource implements DataSource {
                 closeQuietly();
                 throw new IOException("Unable to open public media source", e);
             }
+        }
+    }
+
+    private static boolean hasRequestHeader(HttpURLConnection connection, String name) {
+        try {
+            String value = connection.getRequestProperty(name);
+            return value != null && !value.trim().isEmpty();
+        } catch (IllegalStateException ignored) {
+            return false;
         }
     }
 
