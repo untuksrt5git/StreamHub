@@ -2523,8 +2523,8 @@ public class Home extends Activity {
         App.io.execute(() -> {
             Simkl.Code c = Simkl.newCode();
             runOnUiThread(() -> {
-                if (!uiAlive() || !open[0]) return;
-                if (c == null) { steps.setText(App.t(R.string.home_simkl_offline)); return; }
+                if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                if (c == null) { stopPolling(pollHandler); steps.setText(App.t(R.string.home_simkl_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
                 waitForSimkl(c, safePollSeconds(c.interval), d, open, steps, pollHandler);
@@ -2539,11 +2539,11 @@ public class Home extends Activity {
             App.io.execute(() -> {
                 String r = Simkl.check(c);
                 runOnUiThread(() -> {
-                    if (!uiAlive() || !open[0]) return;
+                    if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
                     switch (r) {
-                        case "ok": d.dismiss(); toast(App.t(R.string.home_simkl_connected)); rebuild(); break;
-                        case "expired": steps.setText(App.t(R.string.home_simkl_expired)); break;
-                        case "error": steps.setText(App.t(R.string.home_simkl_refused)); break;
+                        case "ok": d.dismiss(); toast(App.t(R.string.home_simkl_connected)); if (uiAlive()) rebuild(); break;
+                        case "expired": stopPolling(pollHandler); steps.setText(App.t(R.string.home_simkl_expired)); break;
+                        case "error": stopPolling(pollHandler); steps.setText(App.t(R.string.home_simkl_refused)); break;
                         default: waitForSimkl(c, safePollSeconds(r.equals("slow") ? every + 5 : every), d, open, steps, pollHandler);
                     }
                 });
@@ -2564,22 +2564,22 @@ public class Home extends Activity {
         App.io.execute(() -> {
             Trakt.Code c = Trakt.newCode();
             runOnUiThread(() -> {
-                if (!uiAlive() || !open[0]) return;
-                if (c == null) { steps.setText(App.t(R.string.trakt_offline)); return; }
+                if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                if (c == null) { stopPolling(pollHandler); steps.setText(App.t(R.string.trakt_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
                 int[] every = {safePollSeconds(c.interval)};
                 Runnable[] poll = new Runnable[1];
                 poll[0] = () -> {
-                    if (!uiAlive() || !open[0]) return;
+                    if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
                     App.io.execute(() -> {
                         String r = Trakt.check(c);
                         runOnUiThread(() -> {
-                            if (!uiAlive() || !open[0]) return;
+                            if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
                             switch (r) {
-                                case "ok": d.dismiss(); toast(App.t(R.string.trakt_connected)); rebuild(); break;
-                                case "expired": steps.setText(App.t(R.string.trakt_expired)); break;
-                                case "error": steps.setText(App.t(R.string.trakt_refused)); break;
+                                case "ok": d.dismiss(); toast(App.t(R.string.trakt_connected)); if (uiAlive()) rebuild(); break;
+                                case "expired": stopPolling(pollHandler); steps.setText(App.t(R.string.trakt_expired)); break;
+                                case "error": stopPolling(pollHandler); steps.setText(App.t(R.string.trakt_refused)); break;
                                 default: if (r.equals("slow")) every[0] = safePollSeconds(every[0] + 5); pollHandler.postDelayed(poll[0], every[0] * 1000L);
                             }
                         });
@@ -2603,21 +2603,21 @@ public class Home extends Activity {
         App.io.execute(() -> {
             PunchPlay.Code c = PunchPlay.newCode();
             runOnUiThread(() -> {
-                if (!uiAlive() || !open[0]) return;
-                if (c == null) { steps.setText(App.t(R.string.punchplay_offline)); return; }
+                if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                if (c == null) { stopPolling(pollHandler); steps.setText(App.t(R.string.punchplay_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
                 Runnable[] poll = new Runnable[1];
                 poll[0] = () -> {
-                    if (!uiAlive() || !open[0]) return;
+                    if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
                     App.io.execute(() -> {
                         String r = PunchPlay.check(c);
                         runOnUiThread(() -> {
-                            if (!uiAlive() || !open[0]) return;
+                            if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
                             switch (r) {
-                                case "ok": d.dismiss(); toast(App.t(R.string.punchplay_connected)); rebuild(); break;
-                                case "expired": steps.setText(App.t(R.string.punchplay_expired)); break;
-                                case "error": steps.setText(App.t(R.string.punchplay_refused)); break;
+                                case "ok": d.dismiss(); toast(App.t(R.string.punchplay_connected)); if (uiAlive()) rebuild(); break;
+                                case "expired": stopPolling(pollHandler); steps.setText(App.t(R.string.punchplay_expired)); break;
+                                case "error": stopPolling(pollHandler); steps.setText(App.t(R.string.punchplay_refused)); break;
                                 default: pollHandler.postDelayed(poll[0], safePollSeconds(c.interval) * 1000L);
                             }
                         });
