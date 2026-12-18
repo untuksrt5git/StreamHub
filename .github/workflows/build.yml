@@ -131,8 +131,22 @@ jobs:
             "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$f" | grep -E "Signer #1 certificate (DN|SHA-256)"
           done
 
+      - name: Prepare versioned artifact name
+        shell: bash
+        run: |
+          set -euo pipefail
+          TV_APK="$(find . -maxdepth 1 -type f -name 'StreamHub-TV-v*.apk' -print -quit)"
+          if [[ -z "$TV_APK" ]]; then
+            echo "::error::Versioned StreamHub TV APK was not produced"
+            exit 1
+          fi
+          VERSIONED_NAME="$(basename "$TV_APK" .apk)"
+          ARTIFACT_NAME="${VERSIONED_NAME#StreamHub-TV-}-build${GITHUB_RUN_NUMBER}"
+          echo "APK artifact: $ARTIFACT_NAME"
+          echo "APK_ARTIFACT_NAME=$ARTIFACT_NAME" >> "$GITHUB_ENV"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: apks
+          name: ${{ env.APK_ARTIFACT_NAME }}
           path: StreamHub-*.apk
           if-no-files-found: error
