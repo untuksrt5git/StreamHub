@@ -81,6 +81,7 @@ public class PlayerActivity extends Activity {
     ExoPlayer player;
     // Invalidates delayed work when the active media item is replaced or reconfigured.
     int playbackGeneration;
+    boolean sessionEnding;
     int subtitleRequestGeneration, syncGeneration = -1, castRequest;
     int remoteCastRequest, remotePlaybackGeneration;
     SurfaceView surface;
@@ -425,7 +426,7 @@ public class PlayerActivity extends Activity {
     private int subtitleRequest;   // the newest subtitle download: an older one (or a retry of it) is dropped when you pick something else
 
     private boolean playerUiActive() {
-        return player != null && !isFinishing() && !isDestroyed() && !offScreen;
+        return player != null && !sessionEnding && !isFinishing() && !isDestroyed() && !offScreen;
     }
 
     private boolean currentPlayerUi(ExoPlayer expected) {
@@ -2696,6 +2697,8 @@ public class PlayerActivity extends Activity {
     void loadSeries() {
         WebActivity page = WebActivity.active;
         if (page == null || seriesInfo != null || !getIntent().hasExtra("pageTitle")) return;
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         Catalog.Title known = page.show;
         if (known != null && !known.series()) return;
         if (known == null && pageEpisode() == null) return;   // a movie, or a page that doesn't say it is an episode
@@ -2713,11 +2716,12 @@ public class PlayerActivity extends Activity {
             if (t.episodes.isEmpty()) Catalog.fill(t);
             Catalog.Title done = t;
             runOnUiThread(() -> {
-                if (isFinishing() || done.episodes.isEmpty()) return;
+                if (!playerUiActive() || player != expectedPlayer || playbackGeneration != expectedGeneration
+                        || WebActivity.active != page || done.episodes.isEmpty()) return;
                 seriesInfo = done;
                 if (page.show == null) page.show = done;
                 refreshChips();
-                loadSkips();
+                loadSkips(expectedPlayer, expectedGeneration);
             });
         });
     }
@@ -2736,6 +2740,7 @@ public class PlayerActivity extends Activity {
 
     /** Leave the player and let the page open that episode (WebActivity.openEpisode); its stream comes back here. */
     void playEpisode(int season, int episode) {
+        if (sessionEnding || isFinishing() || isDestroyed() || season < 1 || episode < 1) return;
         WebActivity page = WebActivity.active;
         if (page == null) { finish(); return; }
         page.pendingEpisode = new int[]{season, episode};
@@ -3428,8 +3433,10 @@ public class PlayerActivity extends Activity {
         App.main.removeCallbacks(syncCheck);
         super.onStop();
         if (player == null) return;
-        player.pause();
-        savePosition();
+        if (!sessionEnding) {
+            player.pause();
+            savePosition();
+        }
     }
 
     /**
@@ -3437,11 +3444,16 @@ public class PlayerActivity extends Activity {
      * Not a spot under 10 s of a video that was resumed (leaving right after opening must not wipe the saved place).
      */
     void savePosition() {
-        if (player == null) return;
-        long dur = player.getDuration(), pos = player.getCurrentPosition();
-        if (pos < 10000 && startedAt > 10000) return;
-        if (dur != C.TIME_UNSET && !player.isCurrentMediaItemLive() && pos < dur - 30000) resume.put(base, pos); else resume.remove(base);
-        if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) {
+        ExoPlayer expectedPlayer = player;
+        String positionKey = base;
+        if (expectedPlayer == null || positionKey == null || positionKey.isEmpty()) return;
+        long dur = expectedPlayer.getDuration(), pos = expectedPlayer.getCurrentPosition();
+        if (pos < 0 || pos < 10000 && startedAt > 10000) return;
+        // An unknown duration is not evidence that the saved VOD position is invalid.
+        // Keep the previous resume point rather than deleting it during preparation/buffering.
+        if (dur == C.TIME_UNSET || dur <= 0 || expectedPlayer.isCurrentMediaItemLive()) return;
+        if (pos < dur - 30000) resume.put(positionKey, pos); else resume.remove(positionKey);
+        if (dur > 0) {
             Intent in = getIntent();
             // Indexed website videos can carry a MIME extra too; that does not make them live TV.
             // Record only when the caller supplied the page identity, so IPTV/channel playback stays out.
@@ -3670,8 +3682,43 @@ public class PlayerActivity extends Activity {
         refreshChips();
     }
 
-    @Override protected void onDestroy() {
+    private void beginSessionTeardown() {
+        if (sessionEnding) return;
+        // Persist the current item before invalidating its generation or releasing ExoPlayer.
+        savePosition();
+        scrobble("stop");
+        sessionEnding = true;
+        playbackGeneration++;
         subtitleRequest++;
+        subtitleRequestGeneration = -1;
+        castRequest++;
+        remoteCastRequest = -1;
+        syncGeneration = -1;
+        syncCues = null;
+        App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(debugTick);
+        App.main.removeCallbacks(barLoop);
+        App.main.removeCallbacks(backStep);
+        App.main.removeCallbacks(commit);
+        App.main.removeCallbacks(syncCheck);
+        App.main.removeCallbacks(hideNotice);
+        if (spinner != null) spinner.setVisibility(View.GONE);
+        if (subtitle != null) subtitle.setVisibility(View.GONE);
+        if (player != null) player.pause();
+    }
+
+    @Override public void finish() {
+        beginSessionTeardown();
+        super.finish();
+    }
+
+    @Override public void finishAndRemoveTask() {
+        beginSessionTeardown();
+        super.finishAndRemoveTask();
+    }
+
+    @Override protected void onDestroy() {
+        beginSessionTeardown();
         castRequest++;
         remoteCastRequest = -1;
         syncGeneration = -1;
