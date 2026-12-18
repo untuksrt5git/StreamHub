@@ -1938,7 +1938,8 @@ public class Home extends Activity {
             if (profile.name.equals(selectedName)) selected = i;
         }
         new AlertDialog.Builder(this).setTitle(App.t(R.string.warp_dns_title))
-            .setMessage("Pilih DNS untuk WARP. DNS manual dapat ditambahkan dan disimpan di perangkat ini.")
+            // Do not setMessage() here: AlertController would show the message panel
+            // instead of the single-choice list on Android.
             .setSingleChoiceItems(labels, selected, (dialog, which) -> {
                 dialog.dismiss();
                 selectWarpDnsProfile(profiles.get(which));
