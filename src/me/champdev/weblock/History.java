@@ -192,7 +192,7 @@ final class History {
         // complete must also clear that completion before the new session starts.
         if (!episode.isEmpty() && e.episode != null && !e.episode.isEmpty() && !e.episode.equals(episode)) {
             e.pos = 0; e.dur = 0; e.posAt = 0; e.posEpisode = ""; e.done = false;
-        } else if (knownVideo && e.done && e.posEpisode.equals(episode)) {
+        } else if (knownVideo && e.done) {
             e.pos = 0; e.dur = 0; e.posAt = 0; e.done = false;
         }
         e.title = title;   // the clean name, also for an entry an older version saved as "Verity (2026)"
