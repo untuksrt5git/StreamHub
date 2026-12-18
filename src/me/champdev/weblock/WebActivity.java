@@ -151,6 +151,7 @@ public class WebActivity extends Activity {
     volatile boolean resumed, destroying;
     int episodeRequestGeneration, navigationGeneration;
     String bridgeToken = "", bridgeUrl = "";
+    int bridgeTokenSnifferGeneration = -1;
     // The native player lists these (found on the page when a stream starts) and asks us to press one
     static WebActivity active;
     final java.util.Map<String, String[]> servers = new java.util.LinkedHashMap<>(), qualities = new java.util.LinkedHashMap<>(), audios = new java.util.LinkedHashMap<>();
@@ -714,6 +715,7 @@ public class WebActivity extends Activity {
 
     void onSeen(int expectedSnifferGeneration) {
         if (!webCallbackActive(web) || !resumed || sniffer.generation() != expectedSnifferGeneration) return;
+        rotateBridgeToken(web, web.getUrl());
         Sniffer.Hit hit = sniffer.best();
         if (isLuluCdn(hit)) {
             keepLuluPageControlsClear();
@@ -1715,7 +1717,8 @@ public class WebActivity extends Activity {
     }
 
     private void rotateBridgeToken(WebView expected, String url) {
-        bridgeToken = navigationGeneration + ":" + episodeRequestGeneration + ":" + sniffer.generation()
+        bridgeTokenSnifferGeneration = sniffer.generation();
+        bridgeToken = navigationGeneration + ":" + episodeRequestGeneration + ":" + bridgeTokenSnifferGeneration
             + ":" + SystemClock.elapsedRealtime();
         if (expected != null && expected == web && !destroying && !isFinishing() && !isDestroyed())
             expected.evaluateJavascript("window.__streamhubNativeToken=" + JSONObject.quote(bridgeToken) + ";", null);
@@ -1726,6 +1729,7 @@ public class WebActivity extends Activity {
             String expectedUrl, String expectedToken) {
         return resumed && webCallbackActive(expected) && navigationGeneration == expectedNavigation
             && episodeRequestGeneration == expectedEpisode && java.util.Objects.equals(expectedUrl, expected.getUrl())
+            && bridgeTokenSnifferGeneration == sniffer.generation()
             && expectedToken != null && !expectedToken.isEmpty() && expectedToken.equals(bridgeToken);
     }
 
@@ -1748,6 +1752,7 @@ public class WebActivity extends Activity {
         navigationGeneration++;
         sniffer.invalidateCallbacks();
         bridgeToken = "";
+        bridgeTokenSnifferGeneration = -1;
         bridgeUrl = "";
         if (active == this) active = null;
         Warp.route(true);
