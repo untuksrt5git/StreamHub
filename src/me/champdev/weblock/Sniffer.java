@@ -49,7 +49,7 @@ final class Sniffer {
     int generation() { return generation; }
 
     /** Invalidate callbacks already queued for a document that has begun navigating. */
-    void invalidateCallbacks() {
+    synchronized void invalidateCallbacks() {
         generation++;
         pending = false;
     }
@@ -58,7 +58,7 @@ final class Sniffer {
      * A new page (host or path changed) starts over; the same page keeps what it has. Main thread.
      * After a hand-off the site's player is still alive while the next episode loads, so the stream just watched stays ignored until a different one shows up.
      */
-    void page(String url) {
+    synchronized void page(String url) {
         String k = path(url);
         if (k.equals(key)) return;
         key = k;
@@ -66,7 +66,7 @@ final class Sniffer {
     }
 
     /** A main-frame navigation invalidates the previous scan even when it reloads the same path. */
-    void navigate(String url) {
+    synchronized void navigate(String url) {
         String k = path(url);
         boolean same = k.equals(key);
         key = k;
@@ -77,7 +77,7 @@ final class Sniffer {
     }
 
     /** Forget what was seen and watch for the next stream (new page, or another server picked). */
-    void fresh() {
+    synchronized void fresh() {
         generation++;
         manifests.clear();
         since = 0;
@@ -92,7 +92,7 @@ final class Sniffer {
     }
 
     /** Another episode is coming: forget the current stream but ignore it (its playlists, its folder) until a different one shows up. */
-    void switching() {
+    synchronized void switching() {
         stale.clear();
         for (Hit h : manifests) stale.add(path(h.url));
         if (!handed.isEmpty()) stale.add(handed);
@@ -113,7 +113,7 @@ final class Sniffer {
     }
 
     /** This stream went to the player: stay quiet about it (and its own variants) until a different one shows up. */
-    void handedOff(Hit h) {
+    synchronized void handedOff(Hit h) {
         stale.clear();
         armed = false;
         handed = folder(h.url);
@@ -225,7 +225,7 @@ final class Sniffer {
         subtitle(url, label, headers, generation);
     }
 
-    private void subtitle(String url, String label, Map<String, String> headers, int expectedGeneration) {
+    private synchronized void subtitle(String url, String label, Map<String, String> headers, int expectedGeneration) {
         if (generation != expectedGeneration || url == null || !url.matches("(?i)https?://.+")) return;
         if (label != null && !label.trim().isEmpty()) subLabels.put(url, label.trim());
         if (headers != null && !headers.isEmpty()) {
@@ -247,7 +247,7 @@ final class Sniffer {
         manifest(url, dash, headers, generation);
     }
 
-    private void manifest(String url, boolean dash, Map<String, String> headers, int expectedGeneration) {
+    private synchronized void manifest(String url, boolean dash, Map<String, String> headers, int expectedGeneration) {
         if (generation != expectedGeneration || PROMO.matcher(path(url)).find()) return;
         int callbackGeneration = expectedGeneration;
         String host = Uri.parse(url).getHost();
@@ -296,7 +296,7 @@ final class Sniffer {
     }
 
     /** A switch that did not happen: the stream the page still plays is the one to hand over again. */
-    void unswitch() {
+    synchronized void unswitch() {
         stale.clear();
         Hit h = last;
         fresh();
