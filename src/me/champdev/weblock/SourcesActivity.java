@@ -68,7 +68,7 @@ public class SourcesActivity extends Home {
             TextView value = new TextView(this);
             String name = s.name.isEmpty() ? App.t(R.string.sources_title_links) : s.name;
             String kind = App.t(s.type.equals(Sources.SITES) ? R.string.sources_type_sites : s.type.equals(Sources.PLAYLIST) ? R.string.sources_type_playlist : R.string.sources_type_deeplinks);
-            String about = !s.known() ? App.t(R.string.sources_newer) : (kind.equals(name) ? "" : kind) + (s.adult ? " · 18+" : "") + (s.description.isEmpty() ? "" : " · " + s.description);
+            String about = !s.known() ? (s.type.equals(Sources.EVENTS) ? s.unsupportedReason() : App.t(R.string.sources_newer)) : (kind.equals(name) ? "" : kind) + (s.adult ? " · 18+" : "") + (s.description.isEmpty() ? "" : " · " + s.description);
             about = about.replaceFirst("^ · ", "");
             int icon = s.type.equals(Sources.PLAYLIST) ? R.drawable.ic_live : s.type.equals(Sources.SITES) ? R.drawable.ic_language : R.drawable.ic_movie;
             secBox.addView(settingRow(icon, name, about, value, v -> {
@@ -86,10 +86,10 @@ public class SourcesActivity extends Home {
         busy.add(index);
         build();
         Warp.whenSettled(() -> App.io.execute(() -> {
-            boolean ok = Sources.fetchIndex(index);
+            Sources.IndexFetchResult result = Sources.fetchIndexDetailed(index);
             runOnUiThread(() -> {
                 busy.remove(index);
-                if (!ok) toast(App.t(R.string.sources_unreachable_toast));
+                if (!result.message.isEmpty()) toast(result.message);
                 if (!isFinishing()) build();
             });
         }));
