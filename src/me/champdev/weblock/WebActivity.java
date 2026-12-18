@@ -914,7 +914,8 @@ public class WebActivity extends Activity {
         final int expectedNavigation = navigationGeneration;
         final String expectedUrl = expectedWeb.getUrl();
         episodeFound = false;
-        expectedWeb.evaluateJavascript("postMessage({fp:'episode',s:" + season + ",e:" + episode + "},'*')", null);
+        expectedWeb.evaluateJavascript("postMessage({fp:'episode',s:" + season + ",e:" + episode
+            + ",g:" + expectedRequest + "},'*')", null);
         App.main.postDelayed(() -> {
             if (episodeFound || episodeRequestGeneration != expectedRequest || navigationGeneration != expectedNavigation
                     || !resumed || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(expectedUrl, expectedWeb.getUrl())) return;
@@ -1161,8 +1162,8 @@ public class WebActivity extends Activity {
                 case "stream":
                     if (args.length() >= 4) bridge.stream(args.optString(0), args.optBoolean(1), args.optString(2), args.optString(3));
                     break;
-                case "episodeFound": bridge.episodeFound(); break;
-                case "scanDone": bridge.scanDone(); break;
+                case "episodeFound": if (args.length >= 1) bridge.episodeFound(args.optInt(0, -1)); break;
+                case "scanDone": if (args.length >= 1) bridge.scanDone(args.optInt(0, -1)); break;
                 case "searched": bridge.searched(); break;
                 case "picked": bridge.picked(); break;
                 case "poster": if (args.length() >= 1) bridge.poster(args.optString(0)); break;
@@ -1196,7 +1197,7 @@ public class WebActivity extends Activity {
                 JSONArray a = new JSONArray(json);
                 App.main.post(() -> {
                     try {
-                        if (!active() || gen < listsGen) return;   // an answer to an older scan
+                        if (!active() || gen != scanGen || gen < listsGen) return;   // an answer to an older scan
                         if (gen > listsGen) { servers.clear(); qualities.clear(); listsGen = gen; }   // the first answer to a newer one starts the lists afresh
                         int limit = Math.min(a.length(), 100);
                         for (int i = 0; i < limit; i++) {
@@ -1264,8 +1265,8 @@ public class WebActivity extends Activity {
         }
 
         // The page's own frame has finished looking for servers
-        @JavascriptInterface public void episodeFound() {
-            if (!active()) return;
+        @JavascriptInterface public void episodeFound(int requestGeneration) {
+            if (!active() || requestGeneration != expectedEpisode) return;
             episodeFound = true;
             runOnUiThread(() -> {
                 if (!active()) return;
@@ -1276,10 +1277,10 @@ public class WebActivity extends Activity {
             });
         }
 
-        @JavascriptInterface public void scanDone() {
-            if (!active()) return;
+        @JavascriptInterface public void scanDone(int requestGeneration) {
+            if (!active() || requestGeneration != scanGen) return;
             App.main.postDelayed(() -> {
-                if (!active()) return;
+                if (!active() || requestGeneration != scanGen) return;
                 scanDone = true;
                 if (tryPreferredAudio()) return;   // the page restarts in your language: the hand-off follows with that stream
                 if (handoffWaiting) { App.main.removeCallbacks(waitedHandoff); waitedHandoff.run(); }
