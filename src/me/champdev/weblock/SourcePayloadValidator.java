@@ -95,7 +95,8 @@ final class SourcePayloadValidator {
             }
             if (pendingName == null || line.startsWith("#")) continue;
             boolean named = pendingName.codePoints().anyMatch(Character::isLetter);
-            boolean media = isHttpUrl(line) || line.regionMatches(true, 0, "stalker://", 0, 10);
+            // Match Iptv.parse(): ordinary HTTP(S) lines or the app's "stalker:" pseudo-URL.
+            boolean media = (line.startsWith("http") && isHttpUrl(line)) || line.startsWith("stalker:");
             if (named && media) return true;
             pendingName = null;
         }

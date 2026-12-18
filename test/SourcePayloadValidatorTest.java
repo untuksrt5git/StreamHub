@@ -38,6 +38,12 @@ public final class SourcePayloadValidatorTest {
             + "#EXTVLCOPT:http-user-agent=ExamplePlayer\n"
             + "https://cdn.example/live/channel.m3u8\n";
         check("playlist with named stream", SourcePayloadValidator.isValid("playlist", playlist), true);
+        check("Stalker account playlist entry",
+            SourcePayloadValidator.isValid("playlist",
+                "#EXTM3U\n#EXTINF:-1,Portal Channel\nstalker:http://portal.example/c/?mac=00:1A:79:12:34:56#cmd\n"), true);
+        check("playlist parser's uppercase HTTP case does not cache zero channels",
+            SourcePayloadValidator.isValid("playlist",
+                "#EXTM3U\n#EXTINF:-1,Uppercase Channel\nHTTPS://cdn.example/live.m3u8\n"), false);
         check("playlist header-only payload rejected", SourcePayloadValidator.isValid("playlist",
             "#EXTM3U\n"), false);
         check("playlist missing URL rejected", SourcePayloadValidator.isValid("playlist",
