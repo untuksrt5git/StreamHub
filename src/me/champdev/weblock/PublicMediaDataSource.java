@@ -116,7 +116,17 @@ final class PublicMediaDataSource implements DataSource {
                     target = next;
                     continue;
                 }
-                if (status < 200 || status >= 300) throw new IOException("Media HTTP " + status);
+                if (status < 200 || status >= 300) {
+                    // Preserve Media3's structured HTTP failure so PlayerActivity can report
+                    // the actual redirected host, status and Retry-After for playlists and segments.
+                    Map<String, List<String>> responseHeaders = connection.getHeaderFields();
+                    String responseMessage;
+                    try { responseMessage = connection.getResponseMessage(); }
+                    catch (IOException ignored) { responseMessage = null; }
+                    DataSpec failedRequest = spec.withUri(Uri.parse(target.toExternalForm()));
+                    throw new androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(
+                        status, responseMessage, null, responseHeaders, failedRequest, null);
+                }
                 if (method == DataSpec.HTTP_METHOD_HEAD) {
                     input = new ByteArrayInputStream(new byte[0]);
                 } else if (spec.position > 0 && status == HttpURLConnection.HTTP_OK) {
