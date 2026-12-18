@@ -185,6 +185,13 @@ public class WebActivity extends Activity {
     String audioTriedAt = "";   // the page address the remembered Sub / Dub pick was last applied on
     String pendingServer;
     int[] pendingEpisode;      // {season, episode} picked in the player's Episodes list, opened when the page is back
+    private static final String STATE_WEBVIEW = "streamhub.webview.state";
+    private Bundle pendingWebRestoreState;
+    private String initialPageUrl;
+    private boolean initialRouteReady, initialPageStarted, pageReady;
+    private boolean episodeResolutionPending;
+    private int episodeResolutionSeason, episodeResolutionNumber;
+    private String episodeResolutionFallback;
     View opening;              // the backdrop (poster, title, what the app is doing now) while it drives the page
     TextView openingText;
     GifView openingGif;        // the cats (Settings, Loading screen), null for the spinner
@@ -416,6 +423,14 @@ public class WebActivity extends Activity {
         siteUrl = getIntent().getStringExtra("siteUrl");
         pendingQuery = getIntent().getStringExtra("q");
         pendingPick = pendingQuery;
+        pendingServer = getIntent().getStringExtra("streamhub_pending_server");
+        if (state != null) {
+            pendingWebRestoreState = state.getBundle(STATE_WEBVIEW);
+            episodeResolutionPending = state.getBoolean("streamhub_episode_resolution_pending", false);
+            episodeResolutionSeason = state.getInt("streamhub_episode_resolution_season", 0);
+            episodeResolutionNumber = state.getInt("streamhub_episode_resolution_number", 0);
+            episodeResolutionFallback = state.getString("streamhub_episode_resolution_fallback");
+        }
         int pendingSeason = getIntent().getIntExtra("streamhub_pending_season", 0);
         int pendingEpisodeNumber = getIntent().getIntExtra("streamhub_pending_episode", 0);
         if (pendingSeason > 0 && pendingEpisodeNumber > 0)
@@ -647,6 +662,8 @@ public class WebActivity extends Activity {
             @Override public void onPageStarted(WebView v, String url, Bitmap f) {
                 if (!webCallbackActive(v)) return;
                 navigationGeneration++;
+                pageReady = false;
+                pendingDownload = null;
                 sniffer.navigate(url);
                 if (fullscreen != null) chrome.onHideCustomView();
                 cancelFileChooser();
@@ -656,11 +673,11 @@ public class WebActivity extends Activity {
                 rotateBridgeToken(v, url);
                 mainNavAt = SystemClock.uptimeMillis();
                 pageError = false;
-                if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
+                if (resumed && nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
             }
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
-                if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
+                if (!webCallbackActive(v) || !resumed || !java.util.Objects.equals(url, v.getUrl())) return;
                 if (!java.util.Objects.equals(bridgeUrl, url)) {
                     navigationGeneration++;
                     sniffer.navigate(url);
@@ -678,7 +695,11 @@ public class WebActivity extends Activity {
             @Override public void onPageFinished(WebView v, String url) {
                 final int expectedNavigation = navigationGeneration;
                 final int expectedEpisodeRequest = episodeRequestGeneration;
-                if (!webCallbackActive(v) || !resumed || !isCurrentPage(v, url, expectedNavigation) || pageError) return;
+                if (!webCallbackActive(v) || !isCurrentPage(v, url, expectedNavigation)) return;
+                pageReady = true;
+                if (!resumed) return;
+                if (urlBar != null) urlBar.setText(url);
+                if (pageError) { resumePendingEpisode(); return; }
                 cloudflareCheck(v);
                 v.evaluateJavascript(DL_HOOK, null);
                 if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) v.evaluateJavascript(spatnav, null);
@@ -706,6 +727,7 @@ public class WebActivity extends Activity {
                     }, 2500);   // single-page sites draw their episode list after the load
                 }
                 scheduleCapture();
+                resumePendingEpisode();
             }
 
             // The page the app is driving did not load (no network, timed out, no route): say so now, not after 40 seconds. An abort is not an error (a redirect).
@@ -713,18 +735,18 @@ public class WebActivity extends Activity {
                 final int errorNavigation = navigationGeneration;
                 final int errorEpisode = episodeRequestGeneration;
                 final String errorUrl = v == null ? null : v.getUrl();
-                if (!webCallbackActive(v) || !resumed || !r.isForMainFrame()
+                if (!webCallbackActive(v) || !r.isForMainFrame()
                         || errorUrl == null || !java.util.Objects.equals(r.getUrl().toString(), errorUrl)
                         || String.valueOf(e.getDescription()).contains("ERR_ABORTED")
                         || navigationGeneration != errorNavigation || episodeRequestGeneration != errorEpisode
                         || !java.util.Objects.equals(errorUrl, v.getUrl())) return;
-                pageError = true;   // the error page that follows is "finished" too: it is not the page to press play on
-                if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
+                pageError = true;
+                if (resumed && opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
             }
 
             @SuppressWarnings("deprecation")
             @Override public void onReceivedError(WebView v, int errorCode, String description, String failingUrl) {
-                if (!webCallbackActive(v) || !resumed || failingUrl == null
+                if (!webCallbackActive(v) || failingUrl == null
                         || !java.util.Objects.equals(failingUrl, v.getUrl())
                         || "ERR_ABORTED".equals(description)) return;
                 final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
@@ -732,7 +754,7 @@ public class WebActivity extends Activity {
                 if (navigationGeneration != expectedNavigation || episodeRequestGeneration != expectedEpisode
                         || !java.util.Objects.equals(expectedUrl, v.getUrl())) return;
                 pageError = true;
-                if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
+                if (resumed && opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
             }
 
             @Override public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String host, String realm) {
@@ -777,20 +799,19 @@ public class WebActivity extends Activity {
                 WebViewCompat.addDocumentStartJavaScript(web, spatnav, Collections.singleton("*"));
         }
 
-        // Don't let the first request leak out before the WARP tunnel is in place
-        String url = getIntent().getStringExtra("url");
+        initialPageUrl = getIntent().getStringExtra("url");
         if (Warp.state == Warp.State.CONNECTING) status.setText(App.t(R.string.web_connecting_warp));
+        final WebView initialWeb = web;
         Warp.whenSettled(() -> {
-            status.setVisibility(View.GONE);
-            if (opening.getVisibility() == View.VISIBLE) step(App.t(R.string.web_step_loading), null);
-            if (Warp.state == Warp.State.FAILED) toast(App.t(R.string.web_warp_failed));
-            // The page loads once the route is really set (it is set here, not at app start)
+            if (!webCallbackActive(initialWeb)) return;
+            if (resumed && status != null) status.setVisibility(View.GONE);
+            if (resumed && opening != null && opening.getVisibility() == View.VISIBLE)
+                step(App.t(R.string.web_step_loading), null);
+            if (Warp.state == Warp.State.FAILED && resumed) toast(App.t(R.string.web_warp_failed));
             Warp.route(!Warp.bypassed(siteOf(String.valueOf(Uri.parse(siteUrl).getHost()))), () -> {
-                if (isFinishing() || isDestroyed()) return;
-                int sn = getIntent().getIntExtra("season", 0), en = getIntent().getIntExtra("episode", 0);
-                if (show != null && show.series() && en > 0) openEpisode(Math.max(1, sn), en, url);
-                else web.loadUrl(url);
-                web.requestFocus();
+                if (!webCallbackActive(initialWeb)) return;
+                initialRouteReady = true;
+                if (resumed) startInitialPage(initialWeb);
             });
         });
     }
@@ -992,6 +1013,10 @@ public class WebActivity extends Activity {
         playAfterLoad = false;
         episodeAfterLoad = null;
         getIntent().putExtra("season", season).putExtra("episode", episode);
+        episodeResolutionPending = true;
+        episodeResolutionSeason = season;
+        episodeResolutionNumber = episode;
+        episodeResolutionFallback = fallback;
         dismissed = false;   // a new episode: the backdrop again
         step(App.t(R.string.web_opening_episode, season, episode), App.t(R.string.web_pick_episode, season, episode));
         Catalog.Title t = show;
@@ -1019,6 +1044,9 @@ public class WebActivity extends Activity {
             runOnUiThread(() -> {
                 if (episodeRequestGeneration != expectedRequest || !resumed
                         || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(here, expectedWeb.getUrl())) return;
+                episodeResolutionPending = false;
+                episodeResolutionSeason = episodeResolutionNumber = 0;
+                episodeResolutionFallback = null;
                 if (go != null) {
                     pendingQuery = pendingPick = null;   // the episode's own page: no search for the name on it
                     playAfterLoad = true;
@@ -1066,7 +1094,9 @@ public class WebActivity extends Activity {
 
     /** From the native player's Servers list: leave the player, press that button on the page, and go native again when its stream starts. */
     void switchServer(String key) {
+        if (key == null || key.isEmpty()) return;
         pendingServer = key;
+        getIntent().putExtra("streamhub_pending_server", key);
     }
 
     static String header(Map<String, String> m, String name) {
@@ -1921,6 +1951,74 @@ public class WebActivity extends Activity {
         super.onStop();
     }
 
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        if (web != null && !destroying && web.getParent() != null) {
+            Bundle webState = new Bundle();
+            try {
+                android.webkit.WebBackForwardList history = web.saveState(webState);
+                if (history != null && history.getSize() > 0) outState.putBundle(STATE_WEBVIEW, webState);
+            } catch (Exception ignored) { }
+        }
+        outState.putBoolean("streamhub_episode_resolution_pending", episodeResolutionPending);
+        outState.putInt("streamhub_episode_resolution_season", episodeResolutionSeason);
+        outState.putInt("streamhub_episode_resolution_number", episodeResolutionNumber);
+        outState.putString("streamhub_episode_resolution_fallback", episodeResolutionFallback);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void startInitialPage(WebView expected) {
+        if (!initialRouteReady || initialPageStarted || !resumed || !webCallbackActive(expected)) return;
+        initialPageStarted = true;
+        boolean restored = false;
+        if (pendingWebRestoreState != null) {
+            try {
+                android.webkit.WebBackForwardList history = expected.restoreState(pendingWebRestoreState);
+                restored = history != null && history.getSize() > 0 && history.getCurrentItem() != null;
+            } catch (Exception ignored) { }
+            pendingWebRestoreState = null;
+        }
+        if (!restored) {
+            pageReady = false;
+            int season = getIntent().getIntExtra("season", 0);
+            int episode = getIntent().getIntExtra("episode", 0);
+            if (show != null && show.series() && episode > 0 && pendingEpisode == null)
+                openEpisode(Math.max(1, season), episode, initialPageUrl);
+            else expected.loadUrl(initialPageUrl);
+        } else {
+            pageReady = expected.getProgress() >= 100;
+            if (pageReady) resumePendingEpisode();
+        }
+        expected.requestFocus();
+    }
+
+    private void resumePendingEpisode() {
+        if (!resumed || !pageReady || !webCallbackActive(web)) return;
+        if (pendingEpisode != null) {
+            int[] episode = pendingEpisode;
+            pendingEpisode = null;
+            getIntent().removeExtra("streamhub_pending_season");
+            getIntent().removeExtra("streamhub_pending_episode");
+            openEpisode(episode[0], episode[1], null);
+            return;
+        }
+        if (episodeResolutionPending && episodeResolutionSeason > 0 && episodeResolutionNumber > 0) {
+            int season = episodeResolutionSeason, episode = episodeResolutionNumber;
+            String fallback = episodeResolutionFallback;
+            episodeResolutionPending = false;
+            openEpisode(season, episode, fallback);
+        }
+        if (pendingServer != null) {
+            String key = pendingServer;
+            pendingServer = null;
+            getIntent().removeExtra("streamhub_pending_server");
+            dismissed = false;
+            step(App.t(R.string.web_step_play), null);
+            sniffer.fresh();
+            rotateBridgeToken(web, web.getUrl());
+            web.evaluateJavascript(clickJs(key), null);
+        }
+    }
+
     @Override protected void onPause() {
         resumed = false;
         episodeRequestGeneration++;
@@ -1941,27 +2039,16 @@ public class WebActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        // the player asked for another server or episode: the page's own player may play again (it was held while the app's played)
-        if (pendingEpisode != null || pendingServer != null) web.evaluateJavascript("postMessage({fp:'release'},'*')", null);
-        if (pendingEpisode != null) {
-            int[] ep = pendingEpisode;
-            pendingEpisode = null;
-            getIntent().removeExtra("streamhub_pending_season");
-            getIntent().removeExtra("streamhub_pending_episode");
-            openEpisode(ep[0], ep[1], null);
-        }
-        if (pendingServer != null) {
-            String k = pendingServer;
-            pendingServer = null;
-            dismissed = false;
-            step(App.t(R.string.web_step_play), null);
-            sniffer.fresh();
-            rotateBridgeToken(web, web.getUrl());
-            web.evaluateJavascript(clickJs(k), null);
-        }
         web.onResume();
         web.resumeTimers();
         rotateBridgeToken(web, web.getUrl());
+        if (initialRouteReady) startInitialPage(web);
+        if (pageReady && urlBar != null) urlBar.setText(web.getUrl());
+        if (pageReady && progress != null) {
+            progress.setProgress(web.getProgress());
+            progress.setVisibility(web.getProgress() < 100 ? View.VISIBLE : View.GONE);
+        }
+        if (pageReady) resumePendingEpisode();
         if (pendingFileResultReady) {
             Uri[] result = pendingFileUris;
             pendingFileUris = null;
