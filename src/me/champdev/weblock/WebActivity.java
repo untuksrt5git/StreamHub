@@ -147,6 +147,22 @@ public class WebActivity extends Activity {
     WebView fileWeb;
     String fileUrl;
     int fileNavigationGeneration, fileEpisodeGeneration, pageEpisodeGeneration;
+    PendingDownload pendingDownload;
+
+    final class PendingDownload {
+        final WebView expectedWeb;
+        final int navigation, episode;
+        final String pageUrl, url, ua, disposition, mime;
+        final long length;
+        PendingDownload(WebView view, int nav, int ep, String page, String target, String agent,
+                String contentDisposition, String contentType, long contentLength) {
+            expectedWeb = view; navigation = nav; episode = ep; pageUrl = page;
+            url = target; ua = agent; disposition = contentDisposition; mime = contentType; length = contentLength;
+        }
+        boolean active() {
+            return pageContextActive(expectedWeb, navigation, episode, pageUrl);
+        }
+    }
     Uri[] pendingFileUris;
     boolean pendingFileResultReady;
     final List<PendingPageDialog> pageDialogs = new ArrayList<>();
@@ -694,16 +710,24 @@ public class WebActivity extends Activity {
 
             // The page the app is driving did not load (no network, timed out, no route): say so now, not after 40 seconds. An abort is not an error (a redirect).
             @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
-                if (!webCallbackActive(v) || !r.isForMainFrame()
-                        || !java.util.Objects.equals(r.getUrl().toString(), v.getUrl())
-                        || String.valueOf(e.getDescription()).contains("ERR_ABORTED")) return;
+                final int errorNavigation = navigationGeneration;
+                final int errorEpisode = episodeRequestGeneration;
+                final String errorUrl = v == null ? null : v.getUrl();
+                if (!webCallbackActive(v) || !resumed || !r.isForMainFrame()
+                        || errorUrl == null || !java.util.Objects.equals(r.getUrl().toString(), errorUrl)
+                        || String.valueOf(e.getDescription()).contains("ERR_ABORTED")
+                        || navigationGeneration != errorNavigation || episodeRequestGeneration != errorEpisode
+                        || !java.util.Objects.equals(errorUrl, v.getUrl())) return;
                 pageError = true;   // the error page that follows is "finished" too: it is not the page to press play on
                 if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
             }
 
             @Override public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String host, String realm) {
-                if (!webCallbackActive(v) || !resumed) { h.cancel(); return; }
-                httpAuth(h, host, realm);
+                if (!webCallbackActive(v) || !resumed || host == null || v.getUrl() == null
+                        || !host.equalsIgnoreCase(Uri.parse(v.getUrl()).getHost())) { h.cancel(); return; }
+                final int authNavigation = navigationGeneration, authEpisode = episodeRequestGeneration;
+                final String authUrl = v.getUrl();
+                httpAuth(v, h, host, realm, authNavigation, authEpisode, authUrl);
             }
         });
         web.setWebChromeClient(chrome);
@@ -1125,17 +1149,23 @@ public class WebActivity extends Activity {
         }
     }
 
-    void httpAuth(HttpAuthHandler h, String host, String realm) {
-        WebView expectedWeb = web;
-        String expectedUrl = expectedWeb == null ? null : expectedWeb.getUrl();
-        if (!webCallbackActive(expectedWeb) || !resumed || expectedUrl == null) { h.cancel(); return; }
+    void httpAuth(WebView expectedWeb, HttpAuthHandler h, String host, String realm,
+            int expectedNavigation, int expectedEpisode, String expectedUrl) {
+        if (!pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)
+                || host == null || !host.equalsIgnoreCase(Uri.parse(expectedUrl).getHost())) { h.cancel(); return; }
         WebViewDatabase db = WebViewDatabase.getInstance(this);
         String[] saved = db.getHttpAuthUsernamePassword(host, realm);
-        if (saved != null && h.useHttpAuthUsernamePassword()) { h.proceed(saved[0], saved[1]); return; }
+        if (saved != null && h.useHttpAuthUsernamePassword()) {
+            if (pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)) h.proceed(saved[0], saved[1]);
+            else h.cancel();
+            return;
+        }
         EditText user = field(this, App.t(R.string.web_username), InputType.TYPE_CLASS_TEXT);
         EditText pass = field(this, App.t(R.string.web_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         PendingPageDialog pending = newPageDialog(expectedWeb, expectedUrl, h::cancel,
             new AlertDialog.Builder(this).setTitle(App.t(R.string.web_sign_in_to, host)).setView(box(this, user, pass)).create());
+        if (pending != null && (pending.expectedNavigation != expectedNavigation
+                || pending.expectedEpisode != expectedEpisode)) { pending.cancel(); h.cancel(); return; }
         if (pending == null) return;
         pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(R.string.web_sign_in), (d, w) -> {
             if (!pending.resolve()) return;
@@ -1148,16 +1178,57 @@ public class WebActivity extends Activity {
     }
 
     void download(String url, String ua, String disposition, String mime, long length) {
+        WebView expectedWeb = web;
+        if (!webCallbackActive(expectedWeb) || !resumed || url == null || url.isEmpty()) return;
+        PendingDownload request = new PendingDownload(expectedWeb, navigationGeneration, episodeRequestGeneration,
+            expectedWeb.getUrl(), url, ua, disposition, mime, length);
+        if (!request.active()) return;
         if (Build.VERSION.SDK_INT < 29 && !granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
-            toast(App.t(R.string.web_allow_storage));
+            pendingDownload = request;
+            try {
+                requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+                toast(App.t(R.string.web_allow_storage));
+            } catch (Exception e) {
+                pendingDownload = null;
+                toast(App.t(R.string.web_download_failed, e.getMessage()));
+            }
             return;
         }
+        startDownload(request);
+    }
+
+    private void startDownload(PendingDownload request) {
+        if (request == null || !request.active()) return;
+        String url = request.url, ua = request.ua, disposition = request.disposition, mime = request.mime;
         String name = URLUtil.guessFileName(url, disposition, mime);
         if (url.startsWith("blob:") || url.startsWith("data:")) {
-            // DownloadManager can't fetch these; read them in the page and hand bytes to Bridge.save
-            web.evaluateJavascript("fetch(" + JSONObject.quote(url) + ").then(r=>r.blob()).then(b=>{const f=new FileReader();"
-                + "f.onload=()=>{AnantPlay.save(f.result,window.__dl||" + JSONObject.quote(name) + ");window.__dl=''};f.readAsDataURL(b)})", null);
+            WebView expectedWeb = request.expectedWeb;
+            expectedWeb.evaluateJavascript("(async()=>{try{const r=await fetch(" + JSONObject.quote(url)
+                + ");if(!r.ok)throw new Error('HTTP '+r.status);const b=await r.blob();if(b.size>31457280)throw new Error('File melebihi 30 MB');"
+                + "const f=new FileReader();return await new Promise((resolve,reject)=>{f.onload=()=>resolve(JSON.stringify({data:f.result,name:window.__dl||"
+                + JSONObject.quote(name) + "}));f.onerror=reject;f.readAsDataURL(b)})}catch(e){return JSON.stringify({error:String(e)})}})()",
+                value -> {
+                    if (!request.active() || value == null || "null".equals(value)) return;
+                    try {
+                        JSONObject result = new JSONObject(new JSONArray("[" + value + "]").getString(0));
+                        if (result.has("error")) { toast(App.t(R.string.web_download_failed, result.optString("error"))); return; }
+                        String data = result.optString("data", "");
+                        int comma = data.indexOf(',');
+                        if (comma < 0 || !data.substring(0, comma).toLowerCase(java.util.Locale.ROOT).contains(";base64"))
+                            throw new IOException("Data unduhan tidak valid");
+                        byte[] bytes = Base64.decode(data.substring(comma + 1), Base64.DEFAULT);
+                        if (bytes.length > 30 * 1024 * 1024) throw new IOException("File melebihi 30 MB");
+                        String fileName = result.optString("name", name).replaceAll("[\\\\/:*?\"<>|]", "_");
+                        if (fileName.trim().isEmpty()) fileName = name;
+                        try (OutputStream out = openDownload(fileName, mime == null ? "application/octet-stream" : mime)) {
+                            if (out == null) throw new IOException("Lokasi unduhan tidak tersedia");
+                            out.write(bytes);
+                        }
+                        if (request.active()) toast(App.t(R.string.web_downloading, fileName));
+                    } catch (Exception e) {
+                        if (request.active()) toast(App.t(R.string.web_download_failed, e.getMessage()));
+                    }
+                });
             return;
         }
         try {
@@ -1168,11 +1239,23 @@ public class WebActivity extends Activity {
                 .addRequestHeader("User-Agent", ua)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+            if (!request.active()) return;
             ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
-            toast(App.t(R.string.web_downloading, name));
+            if (request.active()) toast(App.t(R.string.web_downloading, name));
         } catch (Exception e) {
-            toast(App.t(R.string.web_download_failed, e.getMessage()));
+            if (request.active()) toast(App.t(R.string.web_download_failed, e.getMessage()));
         }
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(req, permissions, results);
+        if (req != REQ_STORAGE) return;
+        PendingDownload request = pendingDownload;
+        pendingDownload = null;
+        if (request == null || !request.active()) return;
+        if (results != null && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED
+                && granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) startDownload(request);
+        else toast(App.t(R.string.web_download_failed, "Izin penyimpanan ditolak"));
     }
 
     /** Types the title into the site's search box (assets/autosearch.js); the page calls AnantPlay.searched() once it has. */
@@ -1829,6 +1912,7 @@ public class WebActivity extends Activity {
     @Override protected void onPause() {
         resumed = false;
         episodeRequestGeneration++;
+        pendingDownload = null;
         cancelPageDialogs();
         disposePopupProbes();
         if (fullscreen != null) chrome.onHideCustomView();
@@ -2018,6 +2102,7 @@ public class WebActivity extends Activity {
         Warp.route(true);
         App.main.removeCallbacks(capture);
         App.main.removeCallbacks(openingGiveUp);
+        pendingDownload = null;
         cancelFileChooser();
         cancelPageDialogs();
         disposePopupProbes();
