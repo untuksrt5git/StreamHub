@@ -47,6 +47,7 @@
   window.__fpf = 1;
   const fid = Math.random().toString(36).slice(2, 7);
   let items = [];                                     // {label, on, el | opener}
+  let episodeCommandGeneration = 0;
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const label = e => (e.innerText || '').trim().replace(/\s+/g, ' ');
   const junk = /reorder|drag|close|cancel|dismiss|^back\b|search all|again|favou?rite|change (server|source)|^up to \d|^[x×✕]$/i;
@@ -665,10 +666,12 @@
       if (window === top && !items.length && tries < 2 && document.querySelector('video')) { await wait(800); postMessage({ fp: 'servers', gen: d.gen, tries: tries + 1 }, '*'); return; }
       // the page always answers, also with nothing: the lists of an earlier scan must not outlive it (their entries are gone)
       if (items.length || window === top) up({ fp: 'reply', gen: d.gen, items: items.map((it, i) => ({ k: fid + ':' + i, label: it.label, on: it.on, kind: it.kind })) });
-      if (window === top && window.AnantPlay) AnantPlay.scanDone();
+      if (window === top && window.AnantPlay) AnantPlay.scanDone(d.gen);
     } else if (d.fp === 'episode') {
+      const command = ++episodeCommandGeneration;
       down(d);
-      if (await pickEpisode(d.s, d.e) && window.AnantPlay) AnantPlay.episodeFound();
+      if (await pickEpisode(d.s, d.e) && command === episodeCommandGeneration && window.AnantPlay)
+        AnantPlay.episodeFound(d.g);
     } else if (d.fp === 'play') {
       hold = false;
       down(d);
