@@ -153,7 +153,7 @@ final class Sniffer {
         }
     }
 
-    private boolean isHtml5Confirmed(String url) {
+    boolean isHtml5Confirmed(String url) {
         return html5Confirmed.contains(url);
     }
 
