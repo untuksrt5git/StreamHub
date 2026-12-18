@@ -2306,7 +2306,7 @@ public class Home extends Activity {
         section(App.t(R.string.home_player), R.drawable.ic_pb_play);
         TextView subValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_subs, App.t(R.string.home_subtitles), App.t(R.string.home_subtitles_help), subValue, v ->
-            Subs.panel(this, false, () -> subValue.setText(Subs.sizeLabel() + " \u00B7 " + Subs.offsetLabel()), this::rebuild)));
+            Subs.panel(this, false, () -> { if (uiAlive() && subValue.isAttachedToWindow()) subValue.setText(Subs.sizeLabel() + " \u00B7 " + Subs.offsetLabel()); }, this::rebuild)));
         subValue.setText(Subs.sizeLabel() + " \u00B7 " + Subs.offsetLabel());
         subValue.setTextColor(Subs.size() == 100 && Subs.offset() == 0 && Subs.background() == 50 && Subs.colorIndex() == 0 ? MUTED : GREEN);
         TextView qualityValue = new TextView(this);
@@ -2492,8 +2492,8 @@ public class Home extends Activity {
 
     /** Settings: Volume boost and Dialog boost, 0-20 each; every video starts with them. */
     void audioPanel() {
-        PlayerActivity.audioPanel(this, PlayerActivity::boostDb, v -> App.prefs.edit().putInt("boost", v).apply(),
-            PlayerActivity::dialogLevel, v -> App.prefs.edit().putInt("dialogLevel", v).apply(), this::rebuild);
+        PlayerActivity.audioPanel(this, PlayerActivity::boostDb, v -> { if (uiAlive()) App.prefs.edit().putInt("boost", v).apply(); },
+            PlayerActivity::dialogLevel, v -> { if (uiAlive()) App.prefs.edit().putInt("dialogLevel", v).apply(); }, this::rebuild);
     }
 
     /** Whose movies and series lead Home: found by itself, picked from the countries we have lists for, or off. */
