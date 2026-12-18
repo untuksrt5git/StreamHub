@@ -130,7 +130,7 @@ func (d *userDNS) lookupDoH(ctx context.Context, name string) ([]netip.Addr, err
 			if resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "application/dns-message") || readErr != nil || len(body) > 65536 {
 				failures = append(failures, server.String()+": DoH HTTP "+resp.Status+" "+fmt.Sprint(readErr)); break
 			}
-			ips, parseErr := parseDNSResponse(body, binary.BigEndian.Uint16(packet[:2]), qtype)
+			ips, parseErr := parseDNSResponseForName(body, binary.BigEndian.Uint16(packet[:2]), qtype, name)
 			if parseErr != nil { failures = append(failures, server.String()+": "+short(parseErr)); break }
 			combined = append(combined, ips...)
 		}
@@ -169,7 +169,7 @@ func queryDNSStream(ctx context.Context, conn net.Conn, name string) ([]netip.Ad
 		if _,err=io.ReadFull(conn,size[:]); err!=nil{return nil,err}
 		n:=int(binary.BigEndian.Uint16(size[:])); if n<12 || n>65535{return nil,errors.New("invalid DoT DNS frame length")}
 		response:=make([]byte,n); if _,err=io.ReadFull(conn,response); err!=nil{return nil,err}
-		ips,err:=parseDNSResponse(response,binary.BigEndian.Uint16(packet[:2]),qtype)
+		ips,err:=parseDNSResponseForName(response,binary.BigEndian.Uint16(packet[:2]),qtype,name)
 		if err!=nil{return nil,err}; all=append(all,ips...)
 	}
 	if err:=validatePublicAnswers(all); err!=nil{return nil,err}
@@ -177,6 +177,10 @@ func queryDNSStream(ctx context.Context, conn net.Conn, name string) ([]netip.Ad
 }
 
 func parseDNSResponse(msg []byte, id, qtype uint16) ([]netip.Addr,error) {
+	return parseDNSResponseForName(msg,id,qtype,"")
+}
+
+func parseDNSResponseForName(msg []byte, id, qtype uint16, expectedName string) ([]netip.Addr,error) {
 	if len(msg)<12 || binary.BigEndian.Uint16(msg[:2])!=id { return nil,errors.New("invalid DNS response ID/header") }
 	flags:=binary.BigEndian.Uint16(msg[2:4])
 	if flags&0x8000==0 || flags&0x0200!=0 { return nil,errors.New("DNS response is not authoritative wire response or was truncated") }
@@ -184,8 +188,8 @@ func parseDNSResponse(msg []byte, id, qtype uint16) ([]netip.Addr,error) {
 	qd:=int(binary.BigEndian.Uint16(msg[4:6])); an:=int(binary.BigEndian.Uint16(msg[6:8]))
 	if qd!=1 || an>512 { return nil,errors.New("unexpected DNS question/answer count") }
 	off:=12
-	_,off,err:=readDNSName(msg,off); if err!=nil{return nil,err}
-	if off+4>len(msg) || binary.BigEndian.Uint16(msg[off:off+2])!=qtype || binary.BigEndian.Uint16(msg[off+2:off+4])!=1 { return nil,errors.New("DNS question mismatch") }
+	question,next,err:=readDNSName(msg,off); if err!=nil{return nil,err}; off=next
+	if off+4>len(msg) || binary.BigEndian.Uint16(msg[off:off+2])!=qtype || binary.BigEndian.Uint16(msg[off+2:off+4])!=1 || (expectedName!="" && !strings.EqualFold(question,strings.TrimSuffix(expectedName,"."))) { return nil,errors.New("DNS question mismatch") }
 	off+=4
 	// Skip authority/additional records only after parsing every answer RR.
 	var out []netip.Addr
