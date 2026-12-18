@@ -254,7 +254,7 @@ public class Home extends Activity {
         if (keep) restoreFocus(15);
         else {
             final int expectedBuild = built;
-            page.post(() -> { if (uiAlive() && expectedBuild == built && page.isAttachedToWindow()) page.scrollTo(0, y); });
+            page.post(() -> { if (uiActive() && expectedBuild == built && page.isAttachedToWindow()) page.scrollTo(0, y); });
         }
     }
 
@@ -1059,7 +1059,7 @@ public class Home extends Activity {
             t.addOnLayoutChangeListener((v, l, top, r, b, ol, ot, or, ob) -> {
                 float room = r - l - dp(App.tv ? 6 : 14);   // clear of the neighbours and of a rounded screen corner
                 if (room > 0 && t.getPaint().measureText(t.getText().toString()) > room && t.getTextSize() > dp(8))
-                    t.post(() -> t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * room / t.getPaint().measureText(t.getText().toString())));
+                    t.post(() -> { if (uiActive() && t.isAttachedToWindow() && tabViews.contains(t)) t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * room / t.getPaint().measureText(t.getText().toString())); });
             });
             t.setBackground(rounded(0, dp(12)));
             focusable(t, dp(12));
@@ -1736,7 +1736,7 @@ public class Home extends Activity {
             if (e.getRepeatCount() == 0 && a.getClass() != Home.class) {
                 App.main.removeCallbacks(holdRun);
                 held = false;
-                holdRun = () -> { held = true; Toast.makeText(App.app, App.t(R.string.home_going), Toast.LENGTH_SHORT).show(); goHome(a); };
+                holdRun = () -> { if (a.isFinishing() || a.isDestroyed()) return; held = true; Toast.makeText(App.app, App.t(R.string.home_going), Toast.LENGTH_SHORT).show(); goHome(a); };
                 App.main.postDelayed(holdRun, 3000);
             }
             return held;
@@ -4128,7 +4128,7 @@ public class Home extends Activity {
 
     /** Starts the pictures whose views are on screen or within half a screen of it. Runs after every layout and scroll. */
     void checkLazy() {
-        if (!uiAlive()) { lazy.clear(); return; }
+        if (!uiActive()) { lazy.clear(); return; }
         if (lazy.isEmpty()) return;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         int[] at = new int[2];
@@ -4147,7 +4147,7 @@ public class Home extends Activity {
 
     void startLoad(ImageView into, String url, View placeholder, int min, String key, String referer) {
         java.util.function.Consumer<Bitmap> done = b -> {
-            if (b == null || !uiAlive() || !into.isAttachedToWindow() || !key.equals(into.getTag())) return;   // failed, dead screen, detached card, or recycled view
+            if (b == null || !uiActive() || !into.isAttachedToWindow() || !key.equals(into.getTag())) return;   // failed, dead screen, detached card, or recycled view
             boolean had = into.getDrawable() != null;   // another size already shows: swapped in place, no fade from nothing
             show(into, b, placeholder);
             if (had) return;
