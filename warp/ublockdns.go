@@ -107,7 +107,7 @@ func (d *userDNS) lookupDoH(ctx context.Context, name string) ([]netip.Addr, err
 	if err != nil { return nil, fmt.Errorf("bootstrap %s: %w", ublockDoHHost, err) }
 	var failures []string
 	for _, server := range servers {
-		transport := &http.Transport{DisableKeepAlives:true, TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS12},
+		transport := &http.Transport{DisableKeepAlives:true, TLSClientConfig:&tls.Config{ServerName:ublockDoHHost, MinVersion:tls.VersionTLS12},
 			DialContext:func(c context.Context, network, address string) (net.Conn,error) {
 				host, port, splitErr := net.SplitHostPort(address)
 				if splitErr != nil || host != ublockDoHHost || port != "443" { return nil, errors.New("unexpected DoH dial target") }
@@ -135,6 +135,7 @@ func (d *userDNS) lookupDoH(ctx context.Context, name string) ([]netip.Addr, err
 			combined = append(combined, ips...)
 		}
 		transport.CloseIdleConnections()
+		if len(combined) == 0 && len(failures) == 0 { failures = append(failures, server.String()+": no A/AAAA records") }
 		if len(combined) > 0 {
 			if err := validatePublicAnswers(combined); err != nil { return nil, err }
 			return combined, nil
