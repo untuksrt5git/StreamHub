@@ -109,7 +109,19 @@ func main() {
 	fmt.Printf("READY %d\n", ln.Addr().(*net.TCPAddr).Port)
 	px := &proxy{tnet: tnet}
 	tr := &http.Transport{DialContext: px.dialPublic, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second}
-	px.rp = &httputil.ReverseProxy{Director: func(*http.Request) {}, Transport: tr, FlushInterval: -1}
+	px.rp = &httputil.ReverseProxy{
+		Director: func(*http.Request) {},
+		Transport: tr,
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			w.Header().Set("X-StreamHub-Warp-Error", "transport")
+			target := r.URL.Host
+			if target == "" {
+				target = r.Host
+			}
+			http.Error(w, "WARP proxy transport failure for "+target+": "+short(err), http.StatusBadGateway)
+		},
+	}
 	http.Serve(ln, px)
 }
 
@@ -362,49 +374,159 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 		return nil, err
 	}
 	if literal, parseErr := netip.ParseAddr(strings.Trim(host, "[]")); parseErr == nil {
-		return dialValidatedPublicAddresses(ctx, network, port, []netip.Addr{literal}, p.tnet.DialContext)
+		conn, dialErr := dialValidatedPublicAddresses(ctx, network, port, []netip.Addr{literal}, p.tnet.DialContext)
+		if dialErr != nil {
+			return nil, fmt.Errorf("destination host %q: %w", host, dialErr)
+		}
+		return conn, nil
 	}
 	resolver := &net.Resolver{PreferGo: true, Dial: func(dnsCtx context.Context, dnsNetwork, dnsAddress string) (net.Conn, error) {
 		return p.tnet.DialContext(dnsCtx, dnsNetwork, dnsAddress)
 	}}
 	ips, err := resolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("DNS lookup for destination host %q failed: %w", host, err)
 	}
 	// Check the complete answer set before trying any address. This avoids
 	// accepting a mixed public/private DNS response and pins each attempted
 	// socket to one of the already-validated numeric addresses.
-	return dialValidatedPublicAddresses(ctx, network, port, ips, p.tnet.DialContext)
+	conn, dialErr := dialValidatedPublicAddresses(ctx, network, port, ips, p.tnet.DialContext)
+	if dialErr != nil {
+		return nil, fmt.Errorf("destination host %q: %w", host, dialErr)
+	}
+	return conn, nil
 }
 
-// dialValidatedPublicAddresses tries every validated DNS answer. A CDN may
-// return both IPv6 and IPv4, or several edge addresses; one unreachable answer
-// must not make the whole stream fail when another public answer is reachable.
+// dialValidatedPublicAddresses validates all DNS answers before racing
+// candidates with a stagger. One stalled CDN edge cannot serialize the request.
 func dialValidatedPublicAddresses(ctx context.Context, network, port string, ips []netip.Addr,
 	dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	return dialValidatedPublicAddressesWithPolicy(ctx, network, port, ips, dial,
+		8*time.Second, 6*time.Second, 250*time.Millisecond)
+}
+
+type publicDialResult struct {
+	ip netip.Addr
+	conn net.Conn
+	err error
+}
+
+func closeLatePublicDialResults(results <-chan publicDialResult, count int) {
+	if count <= 0 {
+		return
+	}
+	go func() {
+		for i := 0; i < count; i++ {
+			result := <-results
+			if result.conn != nil {
+				result.conn.Close()
+			}
+		}
+	}()
+}
+
+func dialValidatedPublicAddressesWithPolicy(ctx context.Context, network, port string, ips []netip.Addr,
+	dial func(context.Context, string, string) (net.Conn, error),
+	totalTimeout, attemptTimeout, staggerDelay time.Duration) (net.Conn, error) {
 	if err := validatePublicAnswers(ips); err != nil {
 		return nil, err
 	}
-	var failures []string
-	for _, ip := range ips {
-		attemptCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		conn, err := dial(attemptCtx, network, net.JoinHostPort(ip.String(), port))
-		cancel()
-		if err == nil && conn != nil {
-			return conn, nil
+	if totalTimeout <= 0 || attemptTimeout <= 0 || staggerDelay < 0 {
+		return nil, errors.New("invalid public dial timeout policy")
+	}
+	if len(ips) == 0 {
+		return nil, errors.New("destination host has no public DNS addresses")
+	}
+
+	raceCtx, cancel := context.WithTimeout(ctx, totalTimeout)
+	defer cancel()
+	results := make(chan publicDialResult, len(ips))
+	active := make(map[string]bool)
+	failures := make([]string, 0, len(ips))
+	launched, finished, next := 0, 0, 0
+
+	launch := func(ip netip.Addr) {
+		launched++
+		active[ip.String()] = true
+		go func() {
+			attemptCtx, attemptCancel := context.WithTimeout(raceCtx, attemptTimeout)
+			conn, err := dial(attemptCtx, network, net.JoinHostPort(ip.String(), port))
+			attemptCancel()
+			if err == nil && conn == nil {
+				err = errors.New("dial returned a nil connection")
+			}
+			results <- publicDialResult{ip: ip, conn: conn, err: err}
+		}()
+	}
+
+	launch(ips[next])
+	next++
+	timer := time.NewTimer(staggerDelay)
+	defer timer.Stop()
+	var stagger <-chan time.Time = timer.C
+
+	for {
+		if finished == launched && next == len(ips) {
+			if len(failures) == 0 {
+				return nil, errors.New("no public DNS address could be dialled")
+			}
+			return nil, fmt.Errorf("all public addresses failed: %s", strings.Join(failures, "; "))
 		}
-		if err == nil {
-			err = errors.New("dial returned a nil connection")
-		}
-		failures = append(failures, ip.String()+": "+short(err))
-		if ctx.Err() != nil {
-			break
+		select {
+		case result := <-results:
+			finished++
+			delete(active, result.ip.String())
+			if result.err == nil && result.conn != nil {
+				cancel()
+				closeLatePublicDialResults(results, launched-finished)
+				return result.conn, nil
+			}
+			failures = append(failures, result.ip.String()+": "+short(result.err))
+			if next < len(ips) {
+				// An immediate refusal advances early; otherwise the timer staggers the next dial.
+				launch(ips[next])
+				next++
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(staggerDelay)
+				stagger = timer.C
+			}
+		case <-stagger:
+			if next < len(ips) {
+				launch(ips[next])
+				next++
+				timer.Reset(staggerDelay)
+				stagger = timer.C
+			} else {
+				stagger = nil
+			}
+		case <-raceCtx.Done():
+			cancel()
+			pending := make([]string, 0, len(active))
+			for _, ip := range ips {
+				if active[ip.String()] {
+					pending = append(pending, ip.String())
+				}
+			}
+			closeLatePublicDialResults(results, launched-finished)
+			reason := "total timeout " + totalTimeout.String()
+			if ctx.Err() != nil {
+				reason = "parent context ended: " + ctx.Err().Error()
+			}
+			detail := "public address attempts exceeded " + reason
+			if len(failures) > 0 {
+				detail += "; failed: " + strings.Join(failures, "; ")
+			}
+			if len(pending) > 0 {
+				detail += "; cancelled pending: " + strings.Join(pending, ", ")
+			}
+			return nil, errors.New(detail)
 		}
 	}
-	if len(failures) == 0 {
-		return nil, errors.New("no public DNS address could be dialled")
-	}
-	return nil, fmt.Errorf("all public addresses failed: %s", strings.Join(failures, "; "))
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -2,6 +2,8 @@ package me.champdev.weblock;
 
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketException;
 import java.net.UnknownHostException;
 import java.net.SocketTimeoutException;
 import javax.net.ssl.SSLException;
@@ -24,6 +26,32 @@ final class IndexFetchError extends IOException {
         this.httpStatus = httpStatus;
         this.route = route == null || route.isEmpty() ? "unknown route" : route;
         this.host = host == null ? "" : host;
+    }
+
+    /**
+     * Detect local WARP transport failures without treating an ordinary HTTP
+     * 502 returned by a remote origin as a proxy failure.
+     */
+    static boolean isWarpTransportFailure(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof ConnectException || current instanceof NoRouteToHostException) return true;
+            String message = String.valueOf(current.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            if (current instanceof SocketException
+                    && (message.contains("unreachable") || message.contains("refused")
+                        || message.contains("failed to connect"))) return true;
+            boolean proxyTunnel = message.contains("unable to tunnel through proxy")
+                || message.contains("proxy returns")
+                || (message.contains("tunnel") && message.contains("proxy"));
+            if (proxyTunnel && (message.contains("502") || message.contains("bad gateway"))) return true;
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    /** The local helper sets this marker only for its own outbound transport errors. */
+    static boolean isWarpProxyFailureResponse(int status, String marker) {
+        return status == 502 && "transport".equalsIgnoreCase(marker == null ? "" : marker.trim());
     }
 
     static IndexFetchError from(Throwable error, String route, String host) {
@@ -50,7 +78,7 @@ final class IndexFetchError extends IOException {
         }
 
         String message = String.valueOf(error == null ? "" : error.getMessage()).toLowerCase(java.util.Locale.ROOT);
-        if ("WARP".equals(route) && (error instanceof ConnectException
+        if ("WARP".equals(route) && (isWarpTransportFailure(error)
                 || message.contains("127.0.0.1") || message.contains("connection refused"))) {
             return new IndexFetchError(Kind.WARP, "WARP local proxy connection failed", 0, route, host, error);
         }

@@ -42,14 +42,28 @@ final class Iptv {
 
             java.net.HttpURLConnection connection = openConnection(current, proxy, connectMs, readMs, userAgent, referer, initial);
             int code;
+            IOException warpFailure = null;
             try {
                 code = connection.getResponseCode();
-            } catch (IOException warpFailure) {
+            } catch (IOException transportFailure) {
+                if (proxy.type() == java.net.Proxy.Type.DIRECT
+                        || !IndexFetchError.isWarpTransportFailure(transportFailure)) {
+                    connection.disconnect();
+                    throw IndexFetchError.from(transportFailure, route, current.getHost());
+                }
+                warpFailure = transportFailure;
+                code = -1;
+            }
+            // Only the local WARP helper marks its own reverse-proxy transport errors.
+            // An ordinary HTTP 502 from the remote origin must never trigger direct fallback.
+            if (warpFailure == null && proxy.type() != java.net.Proxy.Type.DIRECT
+                    && IndexFetchError.isWarpProxyFailureResponse(code,
+                        connection.getHeaderField("X-StreamHub-Warp-Error"))) {
+                warpFailure = new IOException("WARP proxy transport failed (HTTP 502)");
+            }
+            if (warpFailure != null) {
                 connection.disconnect();
-                // WARP is preferred, not a reason to make a reachable public index unavailable.
                 // Retry direct only when the strict public-address guard can resolve and approve it.
-                if (proxy.type() == java.net.Proxy.Type.DIRECT || !isWarpTransportFailure(warpFailure))
-                    throw IndexFetchError.from(warpFailure, route, current.getHost());
                 try {
                     NuvioNetworkGuard.validate(current);
                 } catch (Exception blockedDirect) {
@@ -100,21 +114,6 @@ final class Iptv {
         if (referer != null && !referer.isEmpty() && sameOrigin(initial, url))
             connection.setRequestProperty("Referer", referer);
         return connection;
-    }
-
-    private static boolean isWarpTransportFailure(IOException error) {
-        Throwable current = error;
-        while (current != null) {
-            if (current instanceof java.net.ConnectException || current instanceof java.net.NoRouteToHostException)
-                return true;
-            if (current instanceof java.net.SocketException) {
-                String message = String.valueOf(current.getMessage()).toLowerCase(Locale.ROOT);
-                if (message.contains("unreachable") || message.contains("refused") || message.contains("failed to connect"))
-                    return true;
-            }
-            current = current.getCause();
-        }
-        return false;
     }
 
     private static String routeFor(String host) {

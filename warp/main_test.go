@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestTunnelDNSUsesConfiguredResolversAndFallbacks(t *testing.T) {
@@ -117,12 +119,12 @@ func TestDialValidatedPublicAddressesTriesNextAddress(t *testing.T) {
 		netip.MustParseAddr("2606:4700:4700::1111"),
 		netip.MustParseAddr("1.1.1.1"),
 	}
-	attempts := 0
+var attempts atomic.Int32
 	peer, remote := net.Pipe()
 	defer remote.Close()
 	got, err := dialValidatedPublicAddresses(context.Background(), "tcp", "443", ips,
 		func(ctx context.Context, network, address string) (net.Conn, error) {
-			attempts++
+			attempts.Add(1)
 			if strings.HasPrefix(address, "[2606:") {
 				return nil, errors.New("IPv6 route unavailable")
 			}
@@ -134,8 +136,8 @@ func TestDialValidatedPublicAddressesTriesNextAddress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second public address should succeed: %v", err)
 	}
-	if attempts != 2 {
-		t.Fatalf("attempted %d addresses, want 2", attempts)
+	if attempts.Load() != 2 {
+		t.Fatalf("attempted %d addresses, want 2", attempts.Load())
 	}
 	got.Close()
 }
@@ -145,36 +147,100 @@ func TestDialValidatedPublicAddressesRejectsMixedPrivateSetBeforeDial(t *testing
 		netip.MustParseAddr("1.1.1.1"),
 		netip.MustParseAddr("192.168.1.10"),
 	}
-	attempts := 0
+var attempts atomic.Int32
 	_, err := dialValidatedPublicAddresses(context.Background(), "tcp", "443", ips,
 		func(ctx context.Context, network, address string) (net.Conn, error) {
-			attempts++
+			attempts.Add(1)
 			return nil, errors.New("must not be called")
 		})
 	if err == nil {
 		t.Fatal("mixed public/private answer set was accepted")
 	}
-	if attempts != 0 {
-		t.Fatalf("dialled %d addresses before rejecting unsafe DNS answers", attempts)
+	if attempts.Load() != 0 {
+		t.Fatalf("dialled %d addresses before rejecting unsafe DNS answers", attempts.Load())
 	}
 }
 
 func TestDialValidatedPublicAddressesReportsAllFailures(t *testing.T) {
 	ips := []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}
-	attempts := 0
+var attempts atomic.Int32
 	_, err := dialValidatedPublicAddresses(context.Background(), "tcp", "443", ips,
 		func(ctx context.Context, network, address string) (net.Conn, error) {
-			attempts++
+			attempts.Add(1)
 			return nil, errors.New("no route")
 		})
 	if err == nil {
 		t.Fatal("expected all address attempts to fail")
 	}
-	if attempts != len(ips) {
-		t.Fatalf("attempted %d addresses, want %d", attempts, len(ips))
+	if attempts.Load() != int32(len(ips)) {
+		t.Fatalf("attempted %d addresses, want %d", attempts.Load(), len(ips))
 	}
 	if !strings.Contains(err.Error(), "all public addresses failed") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
+
+func TestDialValidatedPublicAddressesRacesCandidatesAndCancelsLosers(t *testing.T) {
+    ips := []netip.Addr{
+        netip.MustParseAddr("2606:4700:4700::1111"),
+        netip.MustParseAddr("1.1.1.1"),
+        netip.MustParseAddr("8.8.8.8"),
+    }
+    var attempts atomic.Int32
+    firstCancelled := make(chan struct{})
+    peer, remote := net.Pipe()
+    defer remote.Close()
+
+    got, err := dialValidatedPublicAddressesWithPolicy(context.Background(), "tcp", "443", ips,
+        func(ctx context.Context, network, address string) (net.Conn, error) {
+            attempts.Add(1)
+            switch {
+            case strings.HasPrefix(address, "[2606:"):
+                <-ctx.Done()
+                close(firstCancelled)
+                return nil, ctx.Err()
+            case address == "1.1.1.1:443":
+                return peer, nil
+            default:
+                return nil, errors.New("third candidate should not start")
+            }
+        }, 2*time.Second, time.Second, 30*time.Millisecond)
+    if err != nil {
+        t.Fatalf("second candidate should win the race: %v", err)
+    }
+    got.Close()
+    select {
+    case <-firstCancelled:
+    case <-time.After(time.Second):
+        t.Fatal("losing first candidate was not cancelled")
+    }
+    if attempts.Load() != 2 {
+        t.Fatalf("started %d candidates; want only the first two", attempts.Load())
+    }
+}
+
+func TestDialValidatedPublicAddressesEnforcesTotalTimeout(t *testing.T) {
+    ips := []netip.Addr{
+        netip.MustParseAddr("1.1.1.1"),
+        netip.MustParseAddr("8.8.8.8"),
+        netip.MustParseAddr("9.9.9.9"),
+        netip.MustParseAddr("1.0.0.1"),
+    }
+    started := time.Now()
+    _, err := dialValidatedPublicAddressesWithPolicy(context.Background(), "tcp", "443", ips,
+        func(ctx context.Context, network, address string) (net.Conn, error) {
+            <-ctx.Done()
+            return nil, ctx.Err()
+        }, 120*time.Millisecond, time.Second, 20*time.Millisecond)
+    elapsed := time.Since(started)
+    if err == nil || !strings.Contains(err.Error(), "total timeout") {
+        t.Fatalf("expected bounded total timeout diagnostic, got %v", err)
+    }
+    if elapsed > 500*time.Millisecond {
+        t.Fatalf("total timeout took %s; expected under 500ms", elapsed)
+    }
+    if !strings.Contains(err.Error(), "cancelled pending") {
+        t.Fatalf("pending candidate diagnostics missing: %v", err)
+    }
+}

@@ -1,5 +1,6 @@
 package me.champdev.weblock;
 
+import java.io.IOException;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.net.SocketTimeoutException;
@@ -24,6 +25,21 @@ public final class IndexFetchErrorTest {
             IndexFetchError.Kind.TLS);
         check("WARP local proxy diagnosis", IndexFetchError.from(new ConnectException("connection refused 127.0.0.1"), "WARP", "index.example").kind,
             IndexFetchError.Kind.WARP);
+        check("WARP CONNECT 502 detected",
+            IndexFetchError.isWarpTransportFailure(new IOException("Unable to tunnel through proxy. Proxy returns \"HTTP/1.1 502 Bad Gateway\"")),
+            true);
+        check("WARP CONNECT bad gateway detected",
+            IndexFetchError.isWarpTransportFailure(new IOException("proxy returns 502 Bad Gateway")),
+            true);
+        check("origin HTTP 502 is not a WARP transport failure",
+            IndexFetchError.isWarpTransportFailure(new IOException("HTTP 502 Bad Gateway from origin server")),
+            false);
+        check("marked local proxy 502 triggers fallback",
+            IndexFetchError.isWarpProxyFailureResponse(502, "transport"), true);
+        check("unmarked origin 502 does not trigger fallback",
+            IndexFetchError.isWarpProxyFailureResponse(502, null), false);
+        check("non-502 marker does not trigger fallback",
+            IndexFetchError.isWarpProxyFailureResponse(503, "transport"), false);
         check("private destination diagnosis", IndexFetchError.from(new SecurityException("Local or reserved network destinations are blocked"), "langsung", "index.example").kind,
             IndexFetchError.Kind.BLOCKED);
 

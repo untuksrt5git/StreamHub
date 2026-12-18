@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 )
 
@@ -35,7 +36,7 @@ func validatePublicAnswers(ips []netip.Addr) error {
 	}
 	for _, ip := range ips {
 		if !isPublicDestinationIP(ip) {
-			return errors.New("destination resolves to a non-public or special-use address")
+			return fmt.Errorf("destination resolves to non-public or special-use address %s", ip)
 		}
 	}
 	return nil
