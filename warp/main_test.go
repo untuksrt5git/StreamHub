@@ -31,6 +31,37 @@ func TestTunnelDNSUsesConfiguredResolversAndFallbacks(t *testing.T) {
 	}
 }
 
+func TestTunnelDNSRejectsPrivateAndSpecialUseResolvers(t *testing.T) {
+	for _, raw := range []string{
+		"127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.1.1",
+		"100.64.0.1", "0.0.0.0", "224.0.0.1", "240.0.0.1",
+		"::1", "fc00::1", "fe80::1", "2001:db8::1", "ff02::1",
+	} {
+		got := tunnelDNS(raw)
+		if len(got) != 2 || got[0].String() != "1.1.1.1" || got[1].String() != "1.0.0.1" {
+			t.Errorf("tunnelDNS(%q) accepted non-public resolver: %v", raw, got)
+		}
+	}
+}
+
+func TestTunnelDNSKeepsOnlyPublicResolversAndFallbacks(t *testing.T) {
+	got := tunnelDNS("9.9.9.9,192.168.1.1,2001:4860:4860::8888,fc00::1")
+	want := []netip.Addr{
+		netip.MustParseAddr("9.9.9.9"),
+		netip.MustParseAddr("2001:4860:4860::8888"),
+		netip.MustParseAddr("1.1.1.1"),
+		netip.MustParseAddr("1.0.0.1"),
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("resolver %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestTunnelDNSFallsBackForEmptyOrInvalidInput(t *testing.T) {
 	for _, raw := range []string{"", "not-an-ip,999.999.999.999"} {
 		got := tunnelDNS(raw)
