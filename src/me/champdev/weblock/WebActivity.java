@@ -189,7 +189,7 @@ public class WebActivity extends Activity {
     private Bundle pendingWebRestoreState;
     private String initialPageUrl;
     private boolean initialRouteReady, initialPageStarted, pageReady;
-    private boolean episodeResolutionPending;
+    private boolean episodeResolutionPending, episodeResolutionResume;
     private int episodeResolutionSeason, episodeResolutionNumber;
     private String episodeResolutionFallback;
     View opening;              // the backdrop (poster, title, what the app is doing now) while it drives the page
@@ -427,6 +427,7 @@ public class WebActivity extends Activity {
         if (state != null) {
             pendingWebRestoreState = state.getBundle(STATE_WEBVIEW);
             episodeResolutionPending = state.getBoolean("streamhub_episode_resolution_pending", false);
+            episodeResolutionResume = episodeResolutionPending;
             episodeResolutionSeason = state.getInt("streamhub_episode_resolution_season", 0);
             episodeResolutionNumber = state.getInt("streamhub_episode_resolution_number", 0);
             episodeResolutionFallback = state.getString("streamhub_episode_resolution_fallback");
@@ -811,7 +812,10 @@ public class WebActivity extends Activity {
             Warp.route(!Warp.bypassed(siteOf(String.valueOf(Uri.parse(siteUrl).getHost()))), () -> {
                 if (!webCallbackActive(initialWeb)) return;
                 initialRouteReady = true;
-                if (resumed) startInitialPage(initialWeb);
+                if (resumed) {
+                    startInitialPage(initialWeb);
+                    if (pageReady) resumePendingEpisode();
+                }
             });
         });
     }
@@ -1014,6 +1018,7 @@ public class WebActivity extends Activity {
         episodeAfterLoad = null;
         getIntent().putExtra("season", season).putExtra("episode", episode);
         episodeResolutionPending = true;
+        episodeResolutionResume = false;
         episodeResolutionSeason = season;
         episodeResolutionNumber = episode;
         episodeResolutionFallback = fallback;
@@ -1045,6 +1050,7 @@ public class WebActivity extends Activity {
                 if (episodeRequestGeneration != expectedRequest || !resumed
                         || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(here, expectedWeb.getUrl())) return;
                 episodeResolutionPending = false;
+                episodeResolutionResume = false;
                 episodeResolutionSeason = episodeResolutionNumber = 0;
                 episodeResolutionFallback = null;
                 if (go != null) {
@@ -1987,7 +1993,6 @@ public class WebActivity extends Activity {
         } else {
             pageReady = expected.getProgress() >= 100;
             rotateBridgeToken(expected, expected.getUrl());
-            if (pageReady) resumePendingEpisode();
         }
         expected.requestFocus();
     }
@@ -2004,10 +2009,10 @@ public class WebActivity extends Activity {
             openEpisode(episode[0], episode[1], null);
             return;
         }
-        if (episodeResolutionPending && episodeResolutionSeason > 0 && episodeResolutionNumber > 0) {
+        if (episodeResolutionResume && episodeResolutionSeason > 0 && episodeResolutionNumber > 0) {
             int season = episodeResolutionSeason, episode = episodeResolutionNumber;
             String fallback = episodeResolutionFallback;
-            episodeResolutionPending = false;
+            episodeResolutionResume = false;
             openEpisode(season, episode, fallback);
             return;
         }
@@ -2025,6 +2030,7 @@ public class WebActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (episodeResolutionPending) episodeResolutionResume = true;
         episodeRequestGeneration++;
         pendingDownload = null;
         cancelPageDialogs();
