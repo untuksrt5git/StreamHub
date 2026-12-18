@@ -115,9 +115,17 @@ final class PublicMediaDataSource implements DataSource {
                     String location = connection.getHeaderField("Location");
                     connection.disconnect();
                     connection = null;
-                    if (location == null || location.trim().isEmpty() || hop >= 5)
-                        throw new IOException("Invalid or excessive media redirect");
-                    URL next = new URL(target, location);
+                    if (location == null || location.trim().isEmpty() || hop >= 5) {
+                        IOException invalidRedirect = new IOException("Invalid or excessive media redirect");
+                        PlayerActivity.networkFailure("REDIRECT", target, invalidRedirect);
+                        throw invalidRedirect;
+                    }
+                    URL next;
+                    try { next = new URL(target, location); }
+                    catch (Exception invalidRedirect) {
+                        PlayerActivity.networkFailure("REDIRECT", target, invalidRedirect);
+                        throw new IOException("Invalid media redirect URL", invalidRedirect);
+                    }
                     if ("https".equalsIgnoreCase(target.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
                         throw new SecurityException("Media redirect from HTTPS to HTTP is blocked");
                     if (method == DataSpec.HTTP_METHOD_POST && !sameOrigin(target, next))
