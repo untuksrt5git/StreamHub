@@ -209,6 +209,12 @@ final class History {
     }
 
     /** Remembers where the player is in this page's title, so another stream of it (a new server, tomorrow) carries on there. */
+    static boolean isComplete(long pos, long dur) {
+        if (pos < 0 || dur <= 0) return false;
+        long threshold = Math.max(dur - 120000L, dur * 9L / 10L);
+        return pos >= threshold;
+    }
+
     static void savePosition(String site, String rawTitle, String url, long pos, long dur) {
         savePosition(site, rawTitle, url, "", 0, pos, dur, false);
     }
@@ -230,8 +236,7 @@ final class History {
         if (e == null) return;
         // Finish at the later of the final 10% or the final two minutes. The 90% floor
         // prevents short videos from being marked complete at position zero.
-        long threshold = Math.max(dur - 120000L, dur * 9L / 10L);
-        boolean done = pos >= threshold;
+        boolean done = isComplete(pos, dur);
         e.pos = done || pos < 10000 ? 0 : pos;
         e.done = done;
         e.dur = dur;
