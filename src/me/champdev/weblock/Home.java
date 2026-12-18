@@ -351,16 +351,16 @@ public class Home extends Activity {
     String indexedSearchQuery = "";
     int indexedSortMode = 0; // 0 = urutan sumber, 1 = A-Z, 2 = Z-A
 
-    /** Loads the open tab again: catalog lists from the network, and the site lists (Sports, Home) or the channels (IPTV). */
+    /** Refresh only the data source owned by the selected tab, then redraw that tab if it is still visible. */
     void refresh() {
         if (refreshing) return;
         Catalog.expire();
         final int t = tab;
-        if (t != 3 && t != 5) {   // poster rows show their placeholders while they load: that is the sign
-            build();
-            if (t == 0) App.io.execute(() -> Sources.refresh(Sources.SITES));
+        if (t != 0 && t != 4 && t != 6) {
+            build(); // Movie, TV, Anime and indexed catalogs reload through their normal page loaders.
             return;
         }
+
         refreshing = true;
         View spin = new Spinner(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(28));
@@ -368,8 +368,12 @@ public class Home extends Activity {
         lp.setMargins(0, dp(8), 0, dp(8));
         col.addView(spin, 0, lp);
         App.io.execute(() -> {
-            if (t == 5) Iptv.refresh(); else Sources.refresh(Sources.SITES);
-            runOnUiThread(() -> { refreshing = false; if (tab == t) build(); });
+            if (t == 6) Iptv.refresh();
+            else Sources.refresh(Sources.SITES); // Home websites and Sports/Live site groups.
+            runOnUiThread(() -> {
+                refreshing = false;
+                if (!isFinishing() && tab == t) build();
+            });
         });
     }
 
@@ -1523,7 +1527,7 @@ public class Home extends Activity {
         if (all.isEmpty()) {
             if (!Iptv.loading) Warp.whenSettled(() -> App.io.execute(() -> {
                 boolean ok = Iptv.refresh();
-                runOnUiThread(() -> { if (ok && tab == 5) build(); });
+                runOnUiThread(() -> { if (ok && !isFinishing() && tab == 6) build(); });
             }));
             return;
         }
@@ -1551,7 +1555,7 @@ public class Home extends Activity {
         if (!country.isEmpty()) channelRow(Iptv.flag(country) + "  " + country, Iptv.list("country", country), cols, "country", 0, v -> openIptv("country", country, country, false));
         // Categories and countries (a few hundred cards) come a frame later, so the tab shows up at once
         final int id = built;
-        col.post(() -> { if (id == built && tab == 5) iptvGroups(country); });
+        col.post(() -> { if (id == built && tab == 6) iptvGroups(country); });
     }
 
     /** A row of channel tiles under its name and count. The All tile shows from `allFrom` channels up (0: always), when there is somewhere to go. */
@@ -3025,31 +3029,19 @@ public class Home extends Activity {
         if (!markFavorite) {
             name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
             top.addView(name);
-            if (compactSiteCard) {
-                // On a narrow grid, long-press the whole card to reorder; keep the title readable.
-                card.setOnLongClickListener(v -> {
-                    android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
-                    if (android.os.Build.VERSION.SDK_INT >= 24)
-                        v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
-                    else
-                        v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
-                    return true;
-                });
-            } else {
-                TextView grip = text("⠿", sp(19, 17), MUTED, true);
-                grip.setGravity(Gravity.CENTER);
-                grip.setContentDescription("Tekan dan tahan untuk mengatur urutan website");
-                grip.setPadding(dp(5), 0, 0, 0);
-                top.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(30)));
-                grip.setOnLongClickListener(v -> {
-                    android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
-                    if (android.os.Build.VERSION.SDK_INT >= 24)
-                        v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
-                    else
-                        v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
-                    return true;
-                });
-            }
+            TextView grip = text("⠿", compactSiteCard ? sp(17, 15) : sp(19, 17), MUTED, true);
+            grip.setGravity(Gravity.CENTER);
+            grip.setContentDescription("Tekan dan tahan untuk mengatur urutan website");
+            grip.setPadding(compactSiteCard ? dp(2) : dp(5), 0, 0, 0);
+            top.addView(grip, new LinearLayout.LayoutParams(compactSiteCard ? dp(22) : dp(28), dp(30)));
+            grip.setOnLongClickListener(v -> {
+                android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
+                if (android.os.Build.VERSION.SDK_INT >= 24)
+                    v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
+                else
+                    v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
+                return true;
+            });
         } else {
             top.addView(name);
         }
@@ -3254,19 +3246,22 @@ public class Home extends Activity {
         col.addView(searchTools);
 
         List<org.json.JSONObject> filtered = new ArrayList<>();
+        Map<org.json.JSONObject, String> videoOrigins = new java.util.IdentityHashMap<>();
         for (Map.Entry<String, List<org.json.JSONObject>> group : byOrigin.entrySet()) {
             if (!indexedOriginFilter.isEmpty() && !indexedOriginFilter.equals(group.getKey())) continue;
             for (org.json.JSONObject video : group.getValue()) {
                 String category = video.optString("category", "video");
                 if (!indexedCategoryFilter.isEmpty() && !indexedCategoryFilter.equals(category)) continue;
                 filtered.add(video);
+                videoOrigins.put(video, group.getKey());
             }
         }
         if (!indexedSearchQuery.isEmpty()) {
             String q = indexedSearchQuery.toLowerCase(java.util.Locale.ROOT);
             filtered.removeIf(video -> !(video.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)
                 || video.optString("brand").toLowerCase(java.util.Locale.ROOT).contains(q)
-                || video.optString("description").toLowerCase(java.util.Locale.ROOT).contains(q)));
+                || video.optString("description").toLowerCase(java.util.Locale.ROOT).contains(q)
+                || videoOrigins.getOrDefault(video, "").toLowerCase(java.util.Locale.ROOT).contains(q)));
         }
         if (indexedSortMode != 0) filtered.sort((a, b) -> {
             int order = a.optString("title", "").compareToIgnoreCase(b.optString("title", ""));
