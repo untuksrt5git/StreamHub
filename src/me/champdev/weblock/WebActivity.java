@@ -836,6 +836,8 @@ public class WebActivity extends Activity {
         if (season < 1 || episode < 1 || !webCallbackActive(web) || !resumed) return;
         final WebView expectedWeb = web;
         final int expectedRequest = ++episodeRequestGeneration;
+        playAfterLoad = false;
+        episodeAfterLoad = null;
         getIntent().putExtra("season", season).putExtra("episode", episode);
         dismissed = false;   // a new episode: the backdrop again
         step(App.t(R.string.web_opening_episode, season, episode), App.t(R.string.web_pick_episode, season, episode));
@@ -1630,7 +1632,7 @@ public class WebActivity extends Activity {
 
     private boolean webCallbackActive(WebView expected) {
         return !destroying && !isFinishing() && !isDestroyed() && expected != null
-            && expected == web && !expected.isDestroyed() && expected.isAttachedToWindow();
+            && expected == web && expected.isAttachedToWindow();
     }
 
     private boolean isCurrentPage(WebView expected, String url, int generation) {
