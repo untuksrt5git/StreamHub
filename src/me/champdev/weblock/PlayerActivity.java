@@ -3468,6 +3468,7 @@ public class PlayerActivity extends Activity {
     void savePosition() { savePosition(false); }
 
     void savePosition(boolean durable) {
+        if (sessionEnding) return;   // teardown already saved and invalidated this session's history token
         ExoPlayer expectedPlayer = player;
         String positionKey = base;
         if (expectedPlayer == null || positionKey == null || positionKey.isEmpty()) return;
