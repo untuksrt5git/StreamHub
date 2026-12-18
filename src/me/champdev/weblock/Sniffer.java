@@ -127,22 +127,55 @@ final class Sniffer {
         return h == null ? Collections.emptyMap() : new HashMap<>(h);
     }
 
+    private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    // HTML5 bridge confirmation is keyed by the complete URL, including its signed query.
+    private final java.util.Set<String> html5Confirmed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private final Map<String, Object> probeLocks = new java.util.concurrent.ConcurrentHashMap<>();
+
     void request(String url, Map<String, String> headers) {
         String p = path(url);
         if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
         boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
         if (hls || dash || flv) manifest(url, dash, headers);
-        else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> { if (wholeMovie(url, headers)) manifest(url, false, headers); });
+        else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
+            if (wholeMovie(url, headers)) manifest(url, false, headers);
+        });
         else if (p.endsWith(".vtt") || p.endsWith(".srt")) subtitle(url, null, headers);
     }
 
-    private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    /** A real HTML5 video source is sufficient evidence; never probe that same signed URL. */
+    void html5(String url, Map<String, String> headers) {
+        if (url == null) return;
+        Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
+        synchronized (lock) {
+            html5Confirmed.add(url);
+            manifest(url, false, headers);
+        }
+    }
+
+    private boolean isHtml5Confirmed(String url) {
+        return html5Confirmed.contains(url);
+    }
 
     /**
      * Some servers give the page's player a plain MP4 (".../video.mp4"), so no playlist goes by to hand over. A whole movie
      * (over 100 MB, by the size its server reports) goes to the player; a short ad does not.
      */
     static boolean wholeMovie(String url, Map<String, String> headers) {
+        return wholeMovie(url, headers, null);
+    }
+
+    private boolean wholeMovie(String url, Map<String, String> headers) {
+        Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
+        synchronized (lock) {
+            // Re-check at the last possible point before opening the socket. html5()
+            // records its confirmation under the same per-URL lock, closing the queued-task race.
+            if (isHtml5Confirmed(url)) return false;
+            return probeWholeMovie(url, headers);
+        }
+    }
+
+    private static boolean probeWholeMovie(String url, Map<String, String> headers) {
         java.net.HttpURLConnection c = null;
         try {
             NuvioNetworkGuard.validate(new java.net.URL(url));
