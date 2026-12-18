@@ -3135,7 +3135,8 @@ public class Home extends Activity {
         card.setTag("h" + e.url);
         focusable(card, dp(12));
         // Resume: the episode's own page, with the backdrop up while the app presses play and hands over to the player
-        card.setOnClickListener(v -> startActivity(WebActivity.open(this, e.site, e.siteUrl, e.url).putExtra("play", true).putExtra("name", e.title)));
+        card.setOnClickListener(v -> startActivity(WebActivity.open(this, e.site, e.siteUrl, e.url)
+            .putExtra("play", true).putExtra("name", e.title).putExtra("historyCatalogId", e.catalogId)));
         card.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this).setTitle(e.title)
                 .setItems(new String[]{App.t(R.string.home_open_site_home, e.site), App.t(R.string.home_remove_continue)}, (d, i) -> {
