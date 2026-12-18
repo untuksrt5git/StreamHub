@@ -1350,6 +1350,28 @@ public class PlayerActivity extends Activity {
         catch (Exception ignored) { return "unknown"; }
     }
 
+    private static String responseHeaderValue(Map<String, List<String>> headers, String name) {
+        if (headers == null || name == null) return "";
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (entry.getKey() != null && name.equalsIgnoreCase(entry.getKey())
+                    && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                String value = entry.getValue().get(0);
+                return value == null ? "" : value.trim();
+            }
+        }
+        return "";
+    }
+
+    private static String mediaRequestKind(android.net.Uri uri) {
+        if (uri == null) return "unknown";
+        String path = uri.getPath();
+        if (path == null) return "unknown";
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".m3u8") || p.endsWith(".mpd")) return "playlist/manifest";
+        if (p.matches(".*\\.(ts|m4s|mp4|m4v|cmfv|cmfa|aac|mp3|webm|vtt)$")) return "media segment/file";
+        return "media request (extension not identified)";
+    }
+
     /**
      * Apply the same destination policy as PublicMediaDataSource: direct/bypass
      * hosts must resolve publicly on-device; proxied hosts may use WARP tunnel DNS
@@ -1665,9 +1687,12 @@ public class PlayerActivity extends Activity {
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
                     if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException r = (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
+                        String retryAfter = responseHeaderValue(r.headerFields, "Retry-After");
                         Log.w(TAG, "Media request failed: HTTP " + r.responseCode
-                            + " host=" + (r.dataSpec.uri == null ? "" : r.dataSpec.uri.getHost())
-                            + " responseType=" + r.headerFields.get("content-type"));
+                            + " host=" + (r.dataSpec == null || r.dataSpec.uri == null ? "" : r.dataSpec.uri.getHost())
+                            + " request=" + mediaRequestKind(r.dataSpec == null ? null : r.dataSpec.uri)
+                            + " retryAfter=" + (retryAfter.isEmpty() ? "(not supplied)" : retryAfter)
+                            + " responseType=" + responseHeaderValue(r.headerFields, "Content-Type"));
                     } else if (c instanceof androidx.media3.datasource.HttpDataSource.HttpDataSourceException) {
                         androidx.media3.datasource.HttpDataSource.HttpDataSourceException failure =
                             (androidx.media3.datasource.HttpDataSource.HttpDataSourceException) c;
@@ -1689,12 +1714,18 @@ public class PlayerActivity extends Activity {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
                             (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
                         detail.append("\\n\\nHTTP status: ").append(http.responseCode);
-                        if (http.responseCode == 429) {
-                            detail.append("\\nServer membatasi jumlah permintaan (rate limit). Ini bukan kesalahan format video; tunggu pembatasan server berakhir atau gunakan sumber dari host lain.");
-                        }
                         if (http.dataSpec != null && http.dataSpec.uri != null) {
                             failedRequestUrl[0] = http.dataSpec.uri.toString();
                             detail.append("\\nHost: ").append(http.dataSpec.uri.getHost());
+                            detail.append("\\nJenis permintaan: ").append(mediaRequestKind(http.dataSpec.uri));
+                        }
+                        String retryAfter = responseHeaderValue(http.headerFields, "Retry-After");
+                        if (!retryAfter.isEmpty()) detail.append("\\nRetry-After: ").append(retryAfter);
+                        if (http.responseCode == 429) {
+                            detail.append("\\nServer membatasi permintaan (HTTP 429). StreamHub tidak akan mengulang permintaan ke host yang sama secara agresif.");
+                            detail.append(retryAfter.isEmpty()
+                                ? "\\nTunggu beberapa saat sebelum mencoba lagi atau gunakan sumber host lain."
+                                : "\\nIkuti waktu/jeda yang ditentukan server pada Retry-After sebelum mencoba lagi.");
                         }
                         break;
                     }
