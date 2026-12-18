@@ -1171,8 +1171,8 @@ public class WebActivity extends Activity {
                 case "stream":
                     if (args.length() >= 4) bridge.stream(args.optString(0), args.optBoolean(1), args.optString(2), args.optString(3));
                     break;
-                case "episodeFound": if (args.length >= 1) bridge.episodeFound(args.optInt(0, -1)); break;
-                case "scanDone": if (args.length >= 1) bridge.scanDone(args.optInt(0, -1)); break;
+                case "episodeFound": if (args.length() >= 1) bridge.episodeFound(args.optInt(0, -1)); break;
+                case "scanDone": if (args.length() >= 1) bridge.scanDone(args.optInt(0, -1)); break;
                 case "searched": bridge.searched(); break;
                 case "picked": bridge.picked(); break;
                 case "poster": if (args.length() >= 1) bridge.poster(args.optString(0)); break;
