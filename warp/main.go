@@ -113,13 +113,14 @@ func main() {
 		Director: func(*http.Request) {},
 		Transport: tr,
 		FlushInterval: -1,
+		// Never let an origin forge the private marker consumed by the Android fallback.
+		ModifyResponse: stripWarpTransportMarker,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			w.Header().Set("X-StreamHub-Warp-Error", "transport")
 			target := r.URL.Host
 			if target == "" {
 				target = r.Host
 			}
-			http.Error(w, "WARP proxy transport failure for "+target+": "+short(err), http.StatusBadGateway)
+			writeWarpTransportFailure(w, target, err)
 		},
 	}
 	http.Serve(ln, px)
@@ -359,9 +360,26 @@ func log(msg string) {
 	fmt.Println("LOG " + msg)
 }
 
+const warpTransportErrorHeader = "X-StreamHub-Warp-Error"
+
 type proxy struct {
 	tnet *netstack.Net
 	rp   *httputil.ReverseProxy
+}
+
+// stripWarpTransportMarker removes a header that an untrusted origin could
+// otherwise forge to trigger the app's WARP-to-direct fallback.
+func stripWarpTransportMarker(response *http.Response) error {
+	if response != nil && response.Header != nil {
+		response.Header.Del(warpTransportErrorHeader)
+	}
+	return nil
+}
+
+// writeWarpTransportFailure is the only code path that emits the private marker.
+func writeWarpTransportFailure(w http.ResponseWriter, target string, err error) {
+	w.Header().Set(warpTransportErrorHeader, "transport")
+	http.Error(w, "WARP proxy transport failure for "+target+": "+short(err), http.StatusBadGateway)
 }
 
 // dialPublic resolves inside the WARP tunnel, rejects the entire answer set if
@@ -538,7 +556,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	remote, err := p.dialPublic(ctx, "tcp", r.Host)
 	cancel()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		writeWarpTransportFailure(w, r.Host, err)
 		return
 	}
 	client, buf, err := w.(http.Hijacker).Hijack()

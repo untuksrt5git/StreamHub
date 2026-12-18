@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"sync/atomic"
@@ -242,5 +244,30 @@ func TestDialValidatedPublicAddressesEnforcesTotalTimeout(t *testing.T) {
     }
     if !strings.Contains(err.Error(), "cancelled pending") {
         t.Fatalf("pending candidate diagnostics missing: %v", err)
+    }
+}
+
+func TestRemoteOriginCannotForgeWarpTransportMarker(t *testing.T) {
+    response := &http.Response{Header: make(http.Header)}
+    response.Header.Set(warpTransportErrorHeader, "transport")
+    if err := stripWarpTransportMarker(response); err != nil {
+        t.Fatalf("stripWarpTransportMarker returned error: %v", err)
+    }
+    if got := response.Header.Get(warpTransportErrorHeader); got != "" {
+        t.Fatalf("origin marker survived proxy response handling: %q", got)
+    }
+}
+
+func TestLocalWarpTransportFailureSetsPrivateMarker(t *testing.T) {
+    recorder := httptest.NewRecorder()
+    writeWarpTransportFailure(recorder, "origin.example:443", errors.New("no route"))
+    if recorder.Code != http.StatusBadGateway {
+        t.Fatalf("status = %d, want 502", recorder.Code)
+    }
+    if got := recorder.Header().Get(warpTransportErrorHeader); got != "transport" {
+        t.Fatalf("marker = %q, want transport", got)
+    }
+    if !strings.Contains(recorder.Body.String(), "origin.example:443") {
+        t.Fatalf("failure body did not name target: %q", recorder.Body.String())
     }
 }
