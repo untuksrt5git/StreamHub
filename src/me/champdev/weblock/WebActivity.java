@@ -147,6 +147,8 @@ public class WebActivity extends Activity {
     WebView fileWeb;
     String fileUrl;
     int fileNavigationGeneration, fileEpisodeGeneration, pageEpisodeGeneration;
+    Uri[] pendingFileUris;
+    boolean pendingFileResultReady;
     final List<PendingPageDialog> pageDialogs = new ArrayList<>();
     final List<WebView> popupProbes = new ArrayList<>();
     final List<Runnable> popupCallbacks = new ArrayList<>();
@@ -1473,12 +1475,20 @@ public class WebActivity extends Activity {
         fileParams = null;
         fileWeb = null;
         fileUrl = null;
+        pendingFileUris = null;
+        pendingFileResultReady = false;
         if (callback != null) {
             try { callback.onReceiveValue(null); } catch (Exception ignored) { }
         }
     }
 
     void finishFile(Uri[] out) {
+        if (fileCb == null) return;
+        if (!resumed && !destroying) {
+            pendingFileUris = out;
+            pendingFileResultReady = true;
+            return;
+        }
         ValueCallback<Uri[]> callback = fileCb;
         boolean valid = fileContextActive();
         fileCb = null;
@@ -1835,6 +1845,13 @@ public class WebActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (pendingFileResultReady) {
+            Uri[] result = pendingFileUris;
+            pendingFileUris = null;
+            pendingFileResultReady = false;
+            if (pendingEpisode == null && pendingServer == null && fileContextActive()) finishFile(result);
+            else cancelFileChooser();
+        }
         // the player asked for another server or episode: the page's own player may play again (it was held while the app's played)
         if (pendingEpisode != null || pendingServer != null) web.evaluateJavascript("postMessage({fp:'release'},'*')", null);
         if (pendingEpisode != null) {
