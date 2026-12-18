@@ -82,6 +82,7 @@ public class PlayerActivity extends Activity {
     // Invalidates delayed work when the active media item is replaced or reconfigured.
     int playbackGeneration;
     int subtitleRequestGeneration, syncGeneration = -1, castRequest;
+    int remoteCastRequest, remotePlaybackGeneration;
     SurfaceView surface;
     android.view.TextureView texture;   // Crop and Stretch draw here (see fit)
     boolean onTexture;
@@ -2846,10 +2847,12 @@ public class PlayerActivity extends Activity {
     }
 
     void pickRelease(String lang, List<Subs.Sub> found) {
+        final int expectedGeneration = playbackGeneration;
         List<Subs.Sub> files = found.subList(0, Math.min(60, found.size()));
         List<String> names = new ArrayList<>();
         for (Subs.Sub f : files) names.add(f.release + (f.hearingImpaired ? "  \u00B7  CC" : "") + (f.source.equals("OpenSubtitles") ? "" : "  \u00B7  " + f.source));
         sheet(App.t(R.string.player_pick_release, Subs.language(lang)), names.toArray(new String[0]), (d, j) -> {
+                if (!playerUiActive() || playbackGeneration != expectedGeneration) return;
                 for (String k : subKeys(false)) { Subs.remember(k, files.get(j)); Subs.rememberTrack(k, null, "", 0); }   // the file replaces a track picked before
                 addSubtitle(files.get(j));
             });
@@ -3425,6 +3428,7 @@ public class PlayerActivity extends Activity {
     // ---- Cast (phone): send this video to an AnantPlay TV on the same Wi-Fi, then be its remote ----
 
     void pickTv() {
+        if (!playerUiActive()) return;
         final int scanRequest = ++castRequest;
         java.util.List<String[]> list = Cast.targets();
         String[] labels = new String[list.size() + 1];
@@ -3442,6 +3446,7 @@ public class PlayerActivity extends Activity {
 
     /** t = {label, "cast" or "app", name, host:port}: Google Cast through the phone, or StreamHub on the TV. */
     void castTo(String[] t) {
+        if (!playerUiActive() || t == null || t.length < 4) return;
         final int request = ++castRequest;
         final int expectedGeneration = playbackGeneration;
         if ("app".equals(t[1]) && Cast.pairedToken(t[3]).isEmpty()) {
@@ -3510,6 +3515,8 @@ public class PlayerActivity extends Activity {
     void openRemote() {
         if (!playerUiActive()) return;
         if (Cast.session == null) { casting = null; refreshChips(); return; }
+        remoteCastRequest = castRequest;
+        remotePlaybackGeneration = playbackGeneration;
         startActivityForResult(new android.content.Intent(this, Cast.Remote.class).putExtra("name", casting)
             .putExtra("title", title.getText().toString()), REQ_CAST);
     }
@@ -3595,7 +3602,8 @@ public class PlayerActivity extends Activity {
             if (res == RESULT_OK && data != null && data.getData() != null) installLocalSubtitle(data.getData());
             return;
         }
-        if (req != REQ_CAST || player == null) return;
+        if (req != REQ_CAST || !playerUiActive() || castRequest != remoteCastRequest
+                || playbackGeneration != remotePlaybackGeneration) return;
         if (data != null && data.hasExtra("at")) {
             // Stopped casting (or the TV closed the video): carry on here from where the TV was
             casting = null;
@@ -3610,6 +3618,7 @@ public class PlayerActivity extends Activity {
     @Override protected void onDestroy() {
         subtitleRequest++;
         castRequest++;
+        remoteCastRequest = -1;
         syncGeneration = -1;
         try { unregisterReceiver(pipToggle); } catch (IllegalArgumentException ignored) { }
         if (current == this) current = null;
