@@ -148,7 +148,7 @@ public class WebActivity extends Activity {
     String spatnav;
     Pointer pointer;
     final Sniffer sniffer = new Sniffer(this::onSeen, this::onStream);
-    boolean resumed, destroying;
+    volatile boolean resumed, destroying;
     int episodeRequestGeneration, navigationGeneration;
     String bridgeToken = "", bridgeUrl = "";
     // The native player lists these (found on the page when a stream starts) and asks us to press one
@@ -555,7 +555,7 @@ public class WebActivity extends Activity {
                         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                     }
                 }
-                sniffer.request(requestUrl, r.getRequestHeaders());
+                if (!destroying && v == web) sniffer.request(requestUrl, r.getRequestHeaders());
                 String host = r.getUrl().getHost();
                 boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
                     || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
@@ -566,6 +566,7 @@ public class WebActivity extends Activity {
             @Override public void onPageStarted(WebView v, String url, Bitmap f) {
                 if (!webCallbackActive(v)) return;
                 navigationGeneration++;
+                sniffer.invalidateCallbacks();
                 episodeFound = false;
                 bridgeUrl = url;
                 rotateBridgeToken(v, url);
@@ -918,7 +919,7 @@ public class WebActivity extends Activity {
                     || !resumed || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(expectedUrl, expectedWeb.getUrl())) return;
             fail(App.t(R.string.web_pick_episode, season, episode));
             holdForEpisode = false;
-            if (sniffer.has()) onStream();   // hand over what plays now
+            if (sniffer.has()) onStream(sniffer.generation());   // hand over only the current scan window
         }, 30000);   // a player that first looks for a source (P-Stream) shows its Episodes button late
     }
 
@@ -1664,6 +1665,7 @@ public class WebActivity extends Activity {
     @Override protected void onPause() {
         resumed = false;
         episodeRequestGeneration++;
+        bridgeToken = "";
         App.main.removeCallbacks(capture);
         capture.run();
         super.onPause();
@@ -1694,6 +1696,7 @@ public class WebActivity extends Activity {
         }
         web.onResume();
         web.resumeTimers();
+        rotateBridgeToken(web, web.getUrl());
     }
 
     private void rotateBridgeToken(WebView expected, String url) {
