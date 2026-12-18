@@ -2143,7 +2143,9 @@ public class WebActivity extends Activity {
             String key = pendingServer;
             pendingServer = null;
             getIntent().removeExtra("streamhub_pending_server");
-            awaitingPlayerResult = pendingPlayerResult = false;
+            awaitingPlayerResult = pendingPlayerResult = pendingPlayerResume = false;
+            playerReturnUrl = null;
+            playerReturnSeason = playerReturnEpisode = 0;
             dismissed = false;
             step(App.t(R.string.web_step_play), null);
             sniffer.fresh();
@@ -2208,7 +2210,12 @@ public class WebActivity extends Activity {
         web.onResume();
         web.resumeTimers();
         rotateBridgeToken(web, web.getUrl());
-        if (initialRouteReady) startInitialPage(web);
+        if (initialRouteReady) {
+            if (status != null) status.setVisibility(View.GONE);
+            startInitialPage(web);
+        }
+        if (pageReady && urlBar != null) urlBar.setText(web.getUrl());
+        if (pageReady) scheduleCapture(web);
         if (pageReady && progress != null) {
             progress.setProgress(web.getProgress());
             progress.setVisibility(web.getProgress() < 100 ? View.VISIBLE : View.GONE);
