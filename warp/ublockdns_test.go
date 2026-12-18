@@ -35,6 +35,7 @@ func TestUBlockDNSQueryWireAndResponseParsing(t *testing.T) {
 	got,err:=parseDNSResponse(response,id,1)
 	if err!=nil{t.Fatal(err)}
 	if len(got)!=1 || got[0].String()!="8.8.8.8"{t.Fatalf("unexpected DNS answer: %v",got)}
+	if _,err=parseDNSResponseForName(response,id,1,"attacker.example"); err==nil { t.Fatal("mismatched DNS question name accepted") }
 }
 
 func TestUBlockDNSRejectsMixedOrPrivateDNSAnswer(t *testing.T) {
