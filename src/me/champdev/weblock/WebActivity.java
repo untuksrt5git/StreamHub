@@ -149,7 +149,7 @@ public class WebActivity extends Activity {
     Pointer pointer;
     final Sniffer sniffer = new Sniffer(this::onSeen, this::onStream);
     volatile boolean resumed, destroying;
-    int episodeRequestGeneration, navigationGeneration;
+    volatile int episodeRequestGeneration, navigationGeneration;
     String bridgeToken = "", bridgeUrl = "";
     int bridgeTokenSnifferGeneration = -1;
     // The native player lists these (found on the page when a stream starts) and asks us to press one
@@ -547,6 +547,9 @@ public class WebActivity extends Activity {
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                final int requestNavigation = navigationGeneration;
+                final int requestEpisode = episodeRequestGeneration;
+                final int requestSnifferGeneration = sniffer.generation();
                 String requestUrl = r.getUrl().toString();
                 String requestScheme = String.valueOf(r.getUrl().getScheme()).toLowerCase(java.util.Locale.ROOT);
                 if (requestScheme.equals("http") || requestScheme.equals("https")) {
@@ -556,7 +559,9 @@ public class WebActivity extends Activity {
                         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                     }
                 }
-                if (!destroying && v == web) sniffer.request(requestUrl, r.getRequestHeaders());
+                if (!destroying && v == web && requestNavigation == navigationGeneration
+                        && requestEpisode == episodeRequestGeneration)
+                    sniffer.request(requestUrl, r.getRequestHeaders(), requestSnifferGeneration);
                 String host = r.getUrl().getHost();
                 boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
                     || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
