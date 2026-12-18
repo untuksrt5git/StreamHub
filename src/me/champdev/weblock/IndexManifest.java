@@ -112,7 +112,8 @@ final class IndexManifest {
             if (fields.length < 2) continue;
             String label = fields[0].trim();
             String url = fields[1].trim();
-            if (!isHttpUrl(url) || !seen.add(url) || label.startsWith("@") && !"@deeplinks".equals(label)) continue;
+            if (!isHttpUrl(url) || label.startsWith("@") && !"@deeplinks".equals(label)) continue;
+            if (!seen.add(url)) continue;
 
             Entry entry = new Entry();
             entry.url = url;
