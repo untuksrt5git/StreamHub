@@ -23,12 +23,12 @@ final class SourcePayloadValidator {
         if (type == null || text == null) return false;
         String value = normalize(text).trim();
         if (value.isEmpty()) return false;
-        if (Sources.PLAYLIST.equals(type)) return hasPlaylistEntry(value);
+        if ("playlist".equals(type)) return hasPlaylistEntry(value);
         if ("index".equals(type)) return IndexManifest.parse(value).valid();
-        if (!Sources.SITES.equals(type) && !Sources.DEEPLINKS.equals(type)) return false;
+        if (!"sites".equals(type) && !"deeplinks".equals(type)) return false;
         try {
             JSONObject root = new JSONObject(value);
-            return Sources.SITES.equals(type) ? hasSiteEntry(root) : hasDeeplinkEntry(root);
+            return "sites".equals(type) ? hasSiteEntry(root) : hasDeeplinkEntry(root);
         } catch (JSONException invalid) {
             return false;
         }
