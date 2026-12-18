@@ -1892,7 +1892,7 @@ public class Home extends Activity {
         List<WarpDnsProfile> profiles = warpDnsProfiles();
         String[] labels = new String[profiles.size()];
         int selected = 0;
-        String selectedName = App.prefs.getString("warpDnsProfile", "Automatic (WARP default)");
+        String selectedName = App.prefs.getString("warpDnsProfile", App.prefs.getString("warpDns", "").isEmpty() ? "Automatic (WARP default)" : "Custom DNS");
         for (int i = 0; i < profiles.size(); i++) {
             WarpDnsProfile profile = profiles.get(i);
             labels[i] = profile.name + (profile.addresses.isEmpty() ? "" : "  ·  " + profile.addresses);
@@ -2072,8 +2072,8 @@ public class Home extends Activity {
         warpValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_shield_check, "WARP", App.t(R.string.home_warp_help), warpValue, v -> toggleWarp()));
         TextView dnsValue = new TextView(this);
-        String savedDnsProfile = App.prefs.getString("warpDnsProfile", "Automatic (WARP default)");
         String savedDns = App.prefs.getString("warpDns", "");
+        String savedDnsProfile = App.prefs.getString("warpDnsProfile", savedDns.isEmpty() ? "Automatic (WARP default)" : "Custom DNS");
         secBox.addView(settingRow(R.drawable.ic_p_servers, App.t(R.string.warp_dns_title), "Pilih DNS bawaan atau buat profil manual sendiri.", dnsValue, v -> warpDnsDialog()));
         dnsValue.setText(savedDnsProfile.isEmpty() ? (savedDns.isEmpty() ? "Automatic (WARP default)" : "Custom DNS") : savedDnsProfile);
         dnsValue.setTextColor(savedDns.isEmpty() ? MUTED : GREEN);
