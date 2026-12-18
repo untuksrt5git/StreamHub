@@ -138,19 +138,25 @@ public class Home extends Activity {
         Warp.listeners.add(warpChanged);
         CustomSites.refresh(this);   // quietly refresh user website indexes and follow working redirects
 
+        // Startup work may finish after the user has moved away from Home; never redraw a different tab.
+        final int startupTab = tab;
         // Once per install: an update from a version with built-in sources gets them added (Sources.migrate), then a notice
-        if (!App.prefs.contains("sourcesVersion")) Warp.whenSettled(() -> App.io.execute(() -> { if (Sources.migrate()) runOnUiThread(this::build); }));
+        if (!App.prefs.contains("sourcesVersion")) Warp.whenSettled(() -> App.io.execute(() -> {
+            if (Sources.migrate()) runOnUiThread(() -> { if (uiAlive() && tab == startupTab) build(); });
+        }));
         // The sources (sites, channels, title links) refresh whenever the app starts and they are older than 12 hours
         if (Sources.stale() || Iptv.stale()) Warp.whenSettled(() -> App.io.execute(() -> {
             boolean sources = Sources.stale() && Sources.refresh(null);
             boolean iptv = Iptv.stale() && Iptv.refresh();
-            if (sources || iptv) runOnUiThread(this::build);
+            if (sources || iptv) runOnUiThread(() -> { if (uiAlive() && tab == startupTab) build(); });
         }));
         Warp.whenSettled(() -> App.io.execute(Sources::refreshLinks));
         // Test the channels that were not checked lately (a few at a time, in the background)
         Warp.whenSettled(() -> App.io.execute(Iptv::sweep));
         // A newer release on GitHub shows as a line on Home
-        if (Update.due()) App.io.execute(() -> { if (Update.check()) runOnUiThread(this::build); });   // GitHub's API is open: no waiting for WARP
+        if (Update.due()) App.io.execute(() -> {
+            if (Update.check()) runOnUiThread(() -> { if (uiAlive() && tab == startupTab) build(); });
+        });   // GitHub's API is open: no waiting for WARP
     }
 
     @Override protected void onResume() {
@@ -364,6 +370,7 @@ public class Home extends Activity {
         }
 
         refreshing = true;
+        final int requestBuild = built;
         View spin = new Spinner(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(28));
         lp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -374,7 +381,7 @@ public class Home extends Activity {
             else Sources.refresh(Sources.SITES); // Home websites and Sports/Live site groups.
             runOnUiThread(() -> {
                 refreshing = false;
-                if (!isFinishing() && tab == t) build();
+                if (uiAlive() && tab == t && built == requestBuild) build();
             });
         });
     }
@@ -928,7 +935,7 @@ public class Home extends Activity {
             App.io.execute(() -> {
                 boolean ok = req == REQ_ANILIST ? AniList.accept(back) : Mal.accept(back);
                 runOnUiThread(() -> {
-                    if (isFinishing()) return;
+                    if (!uiAlive()) return;
                     toast(App.t(ok ? (req == REQ_ANILIST ? R.string.anilist_connected : R.string.mal_connected) : R.string.tracker_signin_failed));
                     if (ok) rebuild();
                 });
@@ -2262,7 +2269,10 @@ public class Home extends Activity {
             toast(App.t(R.string.home_downloading_channels));
             App.io.execute(() -> {
                 boolean ok = Iptv.refresh();
-                runOnUiThread(() -> toast(App.t(ok ? R.string.home_channels_updated : R.string.home_github_offline_warp)));
+                runOnUiThread(() -> {
+                    if (!uiAlive()) return;
+                    toast(App.t(ok ? R.string.home_channels_updated : R.string.home_github_offline_warp));
+                });
             });
         }));
 
@@ -2402,7 +2412,11 @@ public class Home extends Activity {
             toast(App.t(R.string.sources_checking));
             App.io.execute(() -> {
                 boolean changed = Sources.refresh(null);
-                runOnUiThread(() -> { toast(App.t(changed ? R.string.sources_updated : R.string.sources_current)); if (changed) build(); });
+                runOnUiThread(() -> {
+                    if (!uiAlive()) return;
+                    toast(App.t(changed ? R.string.sources_updated : R.string.sources_current));
+                    if (changed && tab == 8) build();
+                });
             });
         }));
 
