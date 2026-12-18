@@ -188,7 +188,9 @@ public class WebActivity extends Activity {
     private static final String STATE_WEBVIEW = "streamhub.webview.state";
     private Bundle pendingWebRestoreState;
     private String initialPageUrl;
-    private boolean initialRouteReady, initialPageStarted, pageReady;
+    private boolean initialRouteReady, initialPageStarted, pageReady, deferredPageFinished;
+    private String deferredPageFinishedUrl;
+    private int deferredPageFinishedNavigation;
     private boolean episodeResolutionPending, episodeResolutionResume;
     private int episodeResolutionSeason, episodeResolutionNumber;
     private String episodeResolutionFallback;
@@ -664,6 +666,8 @@ public class WebActivity extends Activity {
                 if (!webCallbackActive(v)) return;
                 navigationGeneration++;
                 pageReady = false;
+                deferredPageFinished = false;
+                deferredPageFinishedUrl = null;
                 pendingDownload = null;
                 sniffer.navigate(url);
                 if (fullscreen != null) chrome.onHideCustomView();
@@ -695,40 +699,15 @@ public class WebActivity extends Activity {
 
             @Override public void onPageFinished(WebView v, String url) {
                 final int expectedNavigation = navigationGeneration;
-                final int expectedEpisodeRequest = episodeRequestGeneration;
                 if (!webCallbackActive(v) || !isCurrentPage(v, url, expectedNavigation)) return;
                 pageReady = true;
-                if (!resumed) return;
-                if (urlBar != null) urlBar.setText(url);
-                if (pageError) { resumePendingEpisode(); return; }
-                cloudflareCheck(v);
-                v.evaluateJavascript(DL_HOOK, null);
-                if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) v.evaluateJavascript(spatnav, null);
-                if (pointer != null && pointer.on) v.evaluateJavascript("window.__fpClear&&__fpClear()", null);
-                String q = pendingQuery;
-                if (q != null && searchTries++ < 4) { step(App.t(R.string.web_step_search), null); autosearch(v, q, false); }
-                else if (pendingPick != null && searchTries++ < 8) { step(App.t(R.string.web_step_search), null); autosearch(v, pendingPick, true); }   // a results page that loaded anew
-                if (playAfterLoad) {
-                    playAfterLoad = false;
-                    step(App.t(R.string.web_step_play), sorry());
-                    // twice: single-page players set themselves up a few seconds after the load; never once a stream is found
-                    for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> {
-                        if (!sniffer.has() && episodeRequestGeneration == expectedEpisodeRequest
-                                && webCallbackActive(v) && resumed && isCurrentPage(v, url, expectedNavigation))
-                            v.evaluateJavascript("postMessage({fp:'play'},'*')", null);
-                    }, at);
+                if (!resumed) {
+                    deferredPageFinished = true;
+                    deferredPageFinishedUrl = url;
+                    deferredPageFinishedNavigation = expectedNavigation;
+                    return;
                 }
-                if (episodeAfterLoad != null && pendingPick == null) {   // on the show's page, not the search
-                    int[] ep = episodeAfterLoad;
-                    episodeAfterLoad = null;
-                    App.main.postDelayed(() -> {
-                        if (episodeRequestGeneration == expectedEpisodeRequest && webCallbackActive(v)
-                                && resumed && isCurrentPage(v, url, expectedNavigation))
-                            pressEpisode(ep[0], ep[1]);
-                    }, 2500);   // single-page sites draw their episode list after the load
-                }
-                scheduleCapture();
-                resumePendingEpisode();
+                processPageFinished(v, url, expectedNavigation, episodeRequestGeneration);
             }
 
             // The page the app is driving did not load (no network, timed out, no route): say so now, not after 40 seconds. An abort is not an error (a redirect).
@@ -814,7 +793,7 @@ public class WebActivity extends Activity {
                 initialRouteReady = true;
                 if (resumed) {
                     startInitialPage(initialWeb);
-                    if (pageReady) resumePendingEpisode();
+                    resumePageCallbacks();
                 }
             });
         });
@@ -1993,8 +1972,70 @@ public class WebActivity extends Activity {
         } else {
             pageReady = expected.getProgress() >= 100;
             rotateBridgeToken(expected, expected.getUrl());
+            if (pageReady && !deferredPageFinished) {
+                deferredPageFinished = true;
+                deferredPageFinishedUrl = expected.getUrl();
+                deferredPageFinishedNavigation = navigationGeneration;
+            }
         }
         expected.requestFocus();
+    }
+
+    private void processPageFinished(WebView expectedWeb, String url, int expectedNavigation, int expectedEpisodeRequest) {
+        if (!resumed || !webCallbackActive(expectedWeb) || !isCurrentPage(expectedWeb, url, expectedNavigation)
+                || episodeRequestGeneration != expectedEpisodeRequest) return;
+        pageReady = true;
+        if (urlBar != null) urlBar.setText(url);
+        if (pageError) { resumePendingEpisode(); return; }
+        cloudflareCheck(expectedWeb);
+        expectedWeb.evaluateJavascript(DL_HOOK, null);
+        if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            expectedWeb.evaluateJavascript(spatnav, null);
+        if (pointer != null && pointer.on) expectedWeb.evaluateJavascript("window.__fpClear&&__fpClear()", null);
+        String q = pendingQuery;
+        if (q != null && searchTries++ < 4) { step(App.t(R.string.web_step_search), null); autosearch(expectedWeb, q, false); }
+        else if (pendingPick != null && searchTries++ < 8) {
+            step(App.t(R.string.web_step_search), null);
+            autosearch(expectedWeb, pendingPick, true);
+        }
+        if (playAfterLoad) {
+            playAfterLoad = false;
+            getIntent().removeExtra("play");
+            step(App.t(R.string.web_step_play), sorry());
+            for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> {
+                if (!sniffer.has() && episodeRequestGeneration == expectedEpisodeRequest
+                        && webCallbackActive(expectedWeb) && resumed && isCurrentPage(expectedWeb, url, expectedNavigation))
+                    expectedWeb.evaluateJavascript("postMessage({fp:'play'},'*')", null);
+            }, at);
+        }
+        if (episodeAfterLoad != null && pendingPick == null) {
+            int[] ep = episodeAfterLoad;
+            episodeAfterLoad = null;
+            App.main.postDelayed(() -> {
+                if (episodeRequestGeneration == expectedEpisodeRequest && webCallbackActive(expectedWeb)
+                        && resumed && isCurrentPage(expectedWeb, url, expectedNavigation))
+                    pressEpisode(ep[0], ep[1]);
+            }, 2500);
+        }
+        scheduleCapture(expectedWeb);
+        resumePendingEpisode();
+    }
+
+    private void resumePageCallbacks() {
+        if (!resumed || !pageReady || !webCallbackActive(web)) return;
+        if (deferredPageFinished) {
+            String url = deferredPageFinishedUrl;
+            int navigation = deferredPageFinishedNavigation;
+            deferredPageFinished = false;
+            deferredPageFinishedUrl = null;
+            if (navigation == navigationGeneration && samePage(web, url)) {
+                if (pendingEpisode != null || pendingServer != null || episodeResolutionResume)
+                    resumePendingEpisode();
+                else processPageFinished(web, url, navigation, episodeRequestGeneration);
+                return;
+            }
+        }
+        resumePendingEpisode();
     }
 
     private void resumePendingEpisode() {
@@ -2004,6 +2045,8 @@ public class WebActivity extends Activity {
         if (pendingEpisode != null) {
             int[] episode = pendingEpisode;
             pendingEpisode = null;
+            pendingServer = null;
+            getIntent().removeExtra("streamhub_pending_server");
             getIntent().removeExtra("streamhub_pending_season");
             getIntent().removeExtra("streamhub_pending_episode");
             openEpisode(episode[0], episode[1], null);
@@ -2013,6 +2056,8 @@ public class WebActivity extends Activity {
             int season = episodeResolutionSeason, episode = episodeResolutionNumber;
             String fallback = episodeResolutionFallback;
             episodeResolutionResume = false;
+            pendingServer = null;
+            getIntent().removeExtra("streamhub_pending_server");
             openEpisode(season, episode, fallback);
             return;
         }
@@ -2053,12 +2098,11 @@ public class WebActivity extends Activity {
         web.resumeTimers();
         rotateBridgeToken(web, web.getUrl());
         if (initialRouteReady) startInitialPage(web);
-        if (pageReady && urlBar != null) urlBar.setText(web.getUrl());
         if (pageReady && progress != null) {
             progress.setProgress(web.getProgress());
             progress.setVisibility(web.getProgress() < 100 ? View.VISIBLE : View.GONE);
         }
-        if (pageReady) resumePendingEpisode();
+        resumePageCallbacks();
         if (pendingFileResultReady) {
             Uri[] result = pendingFileUris;
             pendingFileUris = null;
@@ -2187,7 +2231,7 @@ public class WebActivity extends Activity {
     }
 
     private boolean webCallbackActive(WebView expected) {
-        return !destroying && !isFinishing() && !isDestroyed() && expected != null
+        return !destroying && !isFinishing() && !isDestroyed() && active == this && expected != null
             && expected == web && expected.isAttachedToWindow();
     }
 
