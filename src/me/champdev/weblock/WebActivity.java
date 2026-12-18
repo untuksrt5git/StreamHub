@@ -431,6 +431,17 @@ public class WebActivity extends Activity {
         pendingServer = getIntent().getStringExtra("streamhub_pending_server");
         if (state != null) {
             pendingWebRestoreState = state.getBundle(STATE_WEBVIEW);
+            pendingQuery = state.getString("streamhub_pending_query");
+            pendingPick = state.getString("streamhub_pending_pick");
+            searchTries = state.getInt("streamhub_search_tries", 0);
+            pageError = state.getBoolean("streamhub_page_error", false);
+            dismissed = state.getBoolean("streamhub_dismissed", false);
+            scanGen = state.getInt("streamhub_scan_generation", 0);
+            listsGen = state.getInt("streamhub_lists_generation", 0);
+            audiosAt = state.getString("streamhub_audios_at");
+            restoreChoices(servers, state.getString("streamhub_servers"));
+            restoreChoices(qualities, state.getString("streamhub_qualities"));
+            restoreChoices(audios, state.getString("streamhub_audios"));
             episodeResolutionPending = state.getBoolean("streamhub_episode_resolution_pending", false);
             episodeResolutionResume = episodeResolutionPending;
             episodeResolutionSeason = state.getInt("streamhub_episode_resolution_season", 0);
@@ -1943,6 +1954,39 @@ public class WebActivity extends Activity {
         super.onStop();
     }
 
+    private static String encodeChoices(Map<String, String[]> choices) {
+        JSONObject encoded = new JSONObject();
+        try {
+            for (Map.Entry<String, String[]> entry : choices.entrySet()) {
+                String[] value = entry.getValue();
+                if (entry.getKey() == null || value == null || value.length < 2) continue;
+                JSONArray pair = new JSONArray();
+                pair.put(value[0] == null ? "" : value[0]);
+                pair.put(value[1] == null ? "" : value[1]);
+                encoded.put(entry.getKey(), pair);
+            }
+        } catch (Exception ignored) { }
+        return encoded.toString();
+    }
+
+    private static void restoreChoices(Map<String, String[]> target, String raw) {
+        target.clear();
+        if (raw == null || raw.length() > 65536) return;
+        try {
+            JSONObject encoded = new JSONObject(raw);
+            JSONArray names = encoded.names();
+            if (names == null) return;
+            for (int i = 0; i < Math.min(names.length(), 100); i++) {
+                String key = names.optString(i, "");
+                JSONArray pair = encoded.optJSONArray(key);
+                if (key.isEmpty() || key.length() > 256 || pair == null || pair.length() < 2) continue;
+                String label = pair.optString(0, ""), selected = pair.optString(1, "");
+                if (label.length() > 256 || selected.length() > 1) continue;
+                target.put(key, new String[]{label, selected});
+            }
+        } catch (Exception ignored) { }
+    }
+
     @Override protected void onSaveInstanceState(Bundle outState) {
         if (web != null && !destroying && web.getParent() != null) {
             Bundle webState = new Bundle();
@@ -1951,6 +1995,17 @@ public class WebActivity extends Activity {
                 if (history != null && history.getSize() > 0) outState.putBundle(STATE_WEBVIEW, webState);
             } catch (Exception ignored) { }
         }
+        outState.putString("streamhub_pending_query", pendingQuery);
+        outState.putString("streamhub_pending_pick", pendingPick);
+        outState.putInt("streamhub_search_tries", searchTries);
+        outState.putBoolean("streamhub_page_error", pageError);
+        outState.putBoolean("streamhub_dismissed", dismissed);
+        outState.putInt("streamhub_scan_generation", scanGen);
+        outState.putInt("streamhub_lists_generation", listsGen);
+        outState.putString("streamhub_audios_at", audiosAt);
+        outState.putString("streamhub_servers", encodeChoices(servers));
+        outState.putString("streamhub_qualities", encodeChoices(qualities));
+        outState.putString("streamhub_audios", encodeChoices(audios));
         outState.putBoolean("streamhub_episode_resolution_pending", episodeResolutionPending);
         outState.putInt("streamhub_episode_resolution_season", episodeResolutionSeason);
         outState.putInt("streamhub_episode_resolution_number", episodeResolutionNumber);
