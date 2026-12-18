@@ -180,7 +180,14 @@ public class WebActivity extends Activity {
         return new Intent(c, WebActivity.class).putExtra("site", site).putExtra("siteUrl", siteUrl).putExtra("url", url);
     }
 
-    final Runnable capture = () -> web.evaluateJavascript(CAPTURE, json -> {
+    final Runnable capture = () -> {
+        final WebView expectedWeb = web;
+        if (!webCallbackActive(expectedWeb)) return;
+        final int expectedNavigation = navigationGeneration;
+        final String expectedUrl = expectedWeb.getUrl();
+        expectedWeb.evaluateJavascript(CAPTURE, json -> {
+        if (!webCallbackActive(expectedWeb) || navigationGeneration != expectedNavigation
+                || !java.util.Objects.equals(expectedUrl, expectedWeb.getUrl())) return;
         try {
             JSONObject o = new JSONObject(new JSONArray("[" + json + "]").getString(0));
             String image = o.optString("image");
@@ -194,9 +201,10 @@ public class WebActivity extends Activity {
                 pageIntent.getStringExtra("historyCatalogId"));
             String pageTitle = History.withEpisode(o.optString("title"), pageIntent.getIntExtra("season", 0),
                 pageIntent.getIntExtra("episode", 0));
-            History.record(site, siteUrl, web.getUrl(), pageTitle, image, catalogId);
+            History.record(site, siteUrl, expectedUrl, pageTitle, image, catalogId);
         } catch (Exception ignored) { }
-    });
+        });
+    };
 
     final WebChromeClient chrome = new WebChromeClient() {
         @Override public void onProgressChanged(WebView v, int p) {
@@ -555,6 +563,7 @@ public class WebActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView v, String url, Bitmap f) {
+                if (!webCallbackActive(v)) return;
                 navigationGeneration++;
                 episodeFound = false;
                 mainNavAt = SystemClock.uptimeMillis();
@@ -563,6 +572,7 @@ public class WebActivity extends Activity {
             }
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
+                if (!webCallbackActive(v)) return;
                 mainNavAt = SystemClock.uptimeMillis();
                 if (!Sniffer.path(url).equals(Sniffer.path(String.valueOf(audiosAt)))) { audios.clear(); servers.clear(); qualities.clear(); }   // another episode or title
                 audiosAt = url;
@@ -606,7 +616,7 @@ public class WebActivity extends Activity {
 
             // The page the app is driving did not load (no network, timed out, no route): say so now, not after 40 seconds. An abort is not an error (a redirect).
             @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
-                if (!r.isForMainFrame() || String.valueOf(e.getDescription()).contains("ERR_ABORTED")) return;
+                if (!webCallbackActive(v) || !r.isForMainFrame() || String.valueOf(e.getDescription()).contains("ERR_ABORTED")) return;
                 pageError = true;   // the error page that follows is "finished" too: it is not the page to press play on
                 if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
             }
@@ -1310,6 +1320,7 @@ public class WebActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (req == REQ_PLAY) {
+            if (!webCallbackActive(web)) return;
             // Back from the player: restore the native Android action as well as the in-page chip.
             // playNative() hides this overlay before launching; without restoring it, a failed
             // CDN request (e.g. HTTP 403) leaves the embedded site's working player with no
