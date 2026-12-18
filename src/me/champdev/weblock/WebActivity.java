@@ -1986,6 +1986,7 @@ public class WebActivity extends Activity {
             else expected.loadUrl(initialPageUrl);
         } else {
             pageReady = expected.getProgress() >= 100;
+            rotateBridgeToken(expected, expected.getUrl());
             if (pageReady) resumePendingEpisode();
         }
         expected.requestFocus();
@@ -1993,6 +1994,8 @@ public class WebActivity extends Activity {
 
     private void resumePendingEpisode() {
         if (!resumed || !pageReady || !webCallbackActive(web)) return;
+        if (pendingEpisode != null || pendingServer != null)
+            web.evaluateJavascript("postMessage({fp:'release'},'*')", null);
         if (pendingEpisode != null) {
             int[] episode = pendingEpisode;
             pendingEpisode = null;
@@ -2006,6 +2009,7 @@ public class WebActivity extends Activity {
             String fallback = episodeResolutionFallback;
             episodeResolutionPending = false;
             openEpisode(season, episode, fallback);
+            return;
         }
         if (pendingServer != null) {
             String key = pendingServer;
