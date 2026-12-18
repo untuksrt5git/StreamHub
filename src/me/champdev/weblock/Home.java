@@ -205,7 +205,7 @@ public class Home extends Activity {
      * place is put back until it has held for 3 looks in a row, for 2.5 seconds at most; a touch ends it.
      */
     void restoreScroll(int y, int at, int tries, int held) {
-        if (!uiAlive() || !page.isAttachedToWindow() || at != built + touches || tries <= 0) return;
+        if (!uiActive() || !page.isAttachedToWindow() || at != built + touches || tries <= 0) return;
         boolean there = page.getScrollY() == y;
         if (!there) page.scrollTo(0, y);
         if (!there || held < 3) col.postDelayed(() -> restoreScroll(y, at, tries - 1, there ? held + 1 : 0), 100);
@@ -274,7 +274,7 @@ public class Home extends Activity {
     /** TV: when a list arrives, the remote opens on its first card (or the Retry button) unless it already moved into the page. */
     void focusContent(View first) {
         if (firstCard == null) firstCard = first;
-        if (!uiAlive() || !first.isAttachedToWindow() || !inside(first, col) || !focusFirst) return;
+        if (!uiActive() || !first.isAttachedToWindow() || !inside(first, col) || !focusFirst) return;
         focusFirst = false;
         if (!inside(getCurrentFocus(), col)) { firstCard.requestFocus(); autoFocus = firstCard; col.setFocusable(false); }
     }
@@ -300,7 +300,7 @@ public class Home extends Activity {
     }
 
     void restoreFocus(int tries, int expectedBuild) {
-        if (!uiAlive() || expectedBuild != built || focusKey == null && focusPath == null) return;
+        if (!uiActive() || expectedBuild != built || focusKey == null && focusPath == null) return;
         View at = col;
         for (int i = 0; focusPath != null && at != null && i < focusPath.length; i++)
             at = at instanceof android.view.ViewGroup && focusPath[i] < ((android.view.ViewGroup) at).getChildCount() ? ((android.view.ViewGroup) at).getChildAt(focusPath[i]) : null;
@@ -465,7 +465,7 @@ public class Home extends Activity {
         if (App.tv && first != null && !skipFocus) {
             final int expectedBuild = built, expectedTab = tab;
             if (!first.requestFocus()) col.post(() -> {
-                if (uiAlive() && expectedBuild == built && expectedTab == tab && first.isAttachedToWindow() && inside(first, col)) first.requestFocus();
+                if (uiActive() && expectedBuild == built && expectedTab == tab && first.isAttachedToWindow() && inside(first, col)) first.requestFocus();
             });
             col.setFocusable(false);   // it only held the focus while the page was empty (selectTab)
         }
@@ -1201,7 +1201,7 @@ public class Home extends Activity {
         }
         final int requestBuild = built;
         col.post(() -> {
-            if (!uiAlive() || built != requestBuild || tab != n) return;
+            if (!uiActive() || built != requestBuild || tab != n) return;
             col.setAlpha(0f);   // the new page fades in and rises a little
             col.setTranslationY(dp(14));
             Object[] place = places.remove(n);
@@ -1483,7 +1483,7 @@ public class Home extends Activity {
             if (App.tv && g.equals(focusGenre)) {
                 focusGenre = null;
                 final int expectedBuild = built;
-                c.post(() -> { if (uiAlive() && expectedBuild == built && c.isAttachedToWindow() && inside(c, col)) c.requestFocus(); });
+                c.post(() -> { if (uiActive() && expectedBuild == built && c.isAttachedToWindow() && inside(c, col)) c.requestFocus(); });
             }
             chips.addView(c);
         }
@@ -1542,7 +1542,7 @@ public class Home extends Activity {
         if (stepCards < STEP_CARDS) { next.run(); return; }   // a source with pages of 20: several at once, the grid is compact
         nextPage = () -> { stepCards = 0; next.run(); };
         final int expectedBuild = built, expectedTab = tab;
-        page.postDelayed(() -> { if (uiAlive() && expectedBuild == built && expectedTab == tab && page.isAttachedToWindow()) nearEnd(); }, 300);   // a first page shorter than the screen asks for the next one at once
+        page.postDelayed(() -> { if (uiActive() && expectedBuild == built && expectedTab == tab && page.isAttachedToWindow()) nearEnd(); }, 300);   // a first page shorter than the screen asks for the next one at once
     }
 
     static final int STEP_CARDS = 48;   // posters added per scroll step (a TV row is 8 across)
@@ -1632,7 +1632,7 @@ public class Home extends Activity {
         if (!country.isEmpty()) channelRow(Iptv.flag(country) + "  " + country, Iptv.list("country", country), cols, "country", 0, v -> openIptv("country", country, country, false));
         // Categories and countries (a few hundred cards) come a frame later, so the tab shows up at once
         final int id = built;
-        col.post(() -> { if (uiAlive() && id == built && tab == 6) iptvGroups(country); });
+        col.post(() -> { if (uiActive() && id == built && tab == 6) iptvGroups(country); });
     }
 
     /** A row of channel tiles under its name and count. The All tile shows from `allFrom` channels up (0: always), when there is somewhere to go. */
@@ -2814,7 +2814,7 @@ public class Home extends Activity {
         if (App.tv && title.equals(focusSection)) {
             focusSection = null;
             final int expectedBuild = built;
-            row.post(() -> { if (uiAlive() && expectedBuild == built && row.isAttachedToWindow() && inside(row, col)) row.requestFocus(); });
+            row.post(() -> { if (uiActive() && expectedBuild == built && row.isAttachedToWindow() && inside(row, col)) row.requestFocus(); });
         }
     }
 
