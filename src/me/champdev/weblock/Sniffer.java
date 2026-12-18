@@ -65,6 +65,17 @@ final class Sniffer {
         if (handed.isEmpty()) fresh(); else switching();
     }
 
+    /** A main-frame navigation invalidates the previous scan even when it reloads the same path. */
+    void navigate(String url) {
+        String k = path(url);
+        boolean same = k.equals(key);
+        key = k;
+        if (same) {
+            if (handed.isEmpty()) fresh(); else switching();
+        } else if (handed.isEmpty()) fresh();
+        else switching();
+    }
+
     /** Forget what was seen and watch for the next stream (new page, or another server picked). */
     void fresh() {
         generation++;
@@ -153,7 +164,7 @@ final class Sniffer {
             if (wholeMovie(url, headers) && generation == expectedGeneration)
                 manifest(url, false, headers, expectedGeneration);
         });
-        else if (p.endsWith(".vtt") || p.endsWith(".srt")) subtitle(url, null, headers);
+        else if (p.endsWith(".vtt") || p.endsWith(".srt")) subtitle(url, null, headers, expectedGeneration);
     }
 
     /** A real HTML5 video source is sufficient evidence; never probe that same signed URL. */
@@ -211,7 +222,11 @@ final class Sniffer {
 
     /** A subtitle exposed by a <track> element or a subtitle request. Keep its own headers for authenticated CDNs. */
     void subtitle(String url, String label, Map<String, String> headers) {
-        if (url == null || !url.matches("(?i)https?://.+")) return;
+        subtitle(url, label, headers, generation);
+    }
+
+    private void subtitle(String url, String label, Map<String, String> headers, int expectedGeneration) {
+        if (generation != expectedGeneration || url == null || !url.matches("(?i)https?://.+")) return;
         if (label != null && !label.trim().isEmpty()) subLabels.put(url, label.trim());
         if (headers != null && !headers.isEmpty()) {
             Map<String, String> safe = new HashMap<>();
@@ -234,12 +249,17 @@ final class Sniffer {
 
     private void manifest(String url, boolean dash, Map<String, String> headers, int expectedGeneration) {
         if (generation != expectedGeneration || PROMO.matcher(path(url)).find()) return;
+        int callbackGeneration = expectedGeneration;
         String host = Uri.parse(url).getHost();
         if (host == null || AdBlock.blocked(host) || manifests.size() >= 20) return;
         if (isStale(url)) return;
         // After Back, a stream from somewhere else (the user picked another server on the page) goes native again.
         // Reset first, then record this request as the first stream of the new hand-off window.
-        if (!armed && !handed.isEmpty() && !related(handed, folder(url))) fresh();
+        if (!armed && !handed.isEmpty() && !related(handed, folder(url))) {
+            fresh();
+            callbackGeneration = generation;
+        }
+        final int notifyGeneration = callbackGeneration;
         Hit hit = new Hit(url, dash, headers);
         last = hit;
         requestSerial++;
@@ -251,12 +271,12 @@ final class Sniffer {
         if (armed && !pending) {
             pending = true;
             App.main.post(() -> {
-                if (generation == expectedGeneration && armed) onSeen.accept(expectedGeneration);
+                if (generation == notifyGeneration && armed) onSeen.run(notifyGeneration);
             });
             App.main.postDelayed(() -> {
-                if (generation != expectedGeneration) return;
+                if (generation != notifyGeneration) return;
                 pending = false;
-                if (armed) onFound.accept(expectedGeneration);
+                if (armed) onFound.run(notifyGeneration);
             }, 700);
         }
     }
