@@ -1088,10 +1088,12 @@ public class Home extends Activity {
 
     /** On at once; off only after a yes (one stray press on the shield would show sites the real address). */
     void toggleWarp() {
+        if (!uiAlive()) return;
         if (Warp.state != Warp.State.ON && Warp.state != Warp.State.CONNECTING) {
             App.prefs.edit().putBoolean("warp", true).apply();
             Warp.start();
         } else confirm(App.t(R.string.home_warp_off_title), App.t(R.string.home_warp_off_msg), App.t(R.string.home_turn_off), () -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("warp", false).apply();
             Warp.stop();
         });
@@ -2183,6 +2185,7 @@ public class Home extends Activity {
         dnsValue.setTextColor(savedDns.isEmpty() ? MUTED : GREEN);
         adValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_block, App.t(R.string.home_ad_block), App.t(R.string.home_ad_block_help), adValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("adblock", !AdBlock.enabled()).apply();
             updateChips();
         }));
@@ -2233,6 +2236,7 @@ public class Home extends Activity {
             lookValue.setTextColor(TEXT);
             TextView sizeValue = new TextView(this);
             secBox.addView(settingRow(R.drawable.ic_p_zoom, App.t(R.string.home_cursor_size), App.t(R.string.home_cursor_size_help), sizeValue, v -> {
+                if (!uiAlive()) return;
                 int next = Pointer.SIZES[0];
                 for (int i = 0; i < Pointer.SIZES.length - 1; i++) if (Pointer.SIZES[i] == Pointer.size()) next = Pointer.SIZES[i + 1];
                 App.prefs.edit().putInt("cursorSize", next).apply();
@@ -2288,6 +2292,7 @@ public class Home extends Activity {
         deadValue.setText(App.t(Iptv.hideDead() ? R.string.home_on : R.string.home_off));
         deadValue.setTextColor(Iptv.hideDead() ? GREEN : MUTED);
         secBox.addView(settingRow(R.drawable.ic_refresh, App.t(R.string.home_check_channels), Iptv.sweeping ? App.t(R.string.home_checking_progress, Iptv.sweepDone, Iptv.sweepTotal) : App.t(R.string.home_offline_now, Iptv.deadCount()), null, v -> {
+            if (!uiAlive()) return;
             if (Iptv.sweeping) { toast(App.t(R.string.home_already_checking)); return; }
             Iptv.health.clear();
             toast(App.t(R.string.home_checking_background));
@@ -2888,6 +2893,7 @@ public class Home extends Activity {
 
     /** Refreshes the WARP and ad block state shown on the Home chips and in Settings (whichever is on screen). */
     void updateChips() {
+        if (!uiAlive()) return;
         // Icon and text share one colour: green = working, amber = starting, red = failed, grey = off
         String label, word;   // the chip's "WARP on" and Settings' "On"
         int color, icon = R.drawable.ic_shield;
