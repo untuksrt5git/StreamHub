@@ -2179,6 +2179,7 @@ public class Home extends Activity {
         }
         TextView urlValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_language, App.t(R.string.home_address_bar), App.t(App.tv ? R.string.home_address_bar_help_tv : R.string.home_address_bar_help_phone), urlValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("urlbar", !App.prefs.getBoolean("urlbar", false)).apply();
             rebuild();
         }));
@@ -2187,6 +2188,7 @@ public class Home extends Activity {
         if (App.tv) {
             TextView cursor = new TextView(this);
             secBox.addView(settingRow(R.drawable.ic_cursor, App.t(R.string.home_cursor_on_sites), App.t(R.string.home_cursor_help), cursor, v -> {
+                if (!uiAlive()) return;
                 App.prefs.edit().putBoolean("pointer", !App.prefs.getBoolean("pointer", true)).apply();
                 rebuild();
             }));
@@ -2199,6 +2201,7 @@ public class Home extends Activity {
                 for (int i = 0; i < items.length; i++)
                     items[i] = Pointer.lookIcon(i) + "   " + Pointer.lookLabel(i) + (Pointer.LOOKS[i].equals(Pointer.look()) ? "  \u2713" : "");
                 new AlertDialog.Builder(this).setTitle(App.t(R.string.home_cursor_look)).setItems(items, (d, i) -> {
+                    if (!uiAlive()) return;
                     App.prefs.edit().putString("cursorLook", Pointer.LOOKS[i]).apply();
                     rebuild();
                 }).show();
@@ -2239,6 +2242,7 @@ public class Home extends Activity {
         if (Iptv.adultAvailable()) {
             TextView adultValue = new TextView(this);
             secBox.addView(settingRow(R.drawable.ic_p_lock, App.t(R.string.home_adult), App.t(R.string.home_adult_help), adultValue, v -> {
+                if (!uiAlive()) return;
                 App.prefs.edit().putBoolean("adult", !Iptv.adultOn()).apply();
                 rebuild();
             }));
@@ -2254,6 +2258,7 @@ public class Home extends Activity {
         }
         TextView deadValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_close, App.t(R.string.home_hide_offline), App.t(R.string.home_hide_offline_help), deadValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("hideDead", !Iptv.hideDead()).apply();
             rebuild();
         }));
@@ -2294,6 +2299,7 @@ public class Home extends Activity {
         if (!App.tv) {   // a TV has no touch
             TextView swipeValue = new TextView(this);
             secBox.addView(settingRow(R.drawable.ic_p_sun, App.t(R.string.home_swipe_controls), App.t(R.string.home_swipe_controls_help), swipeValue, v -> {
+                if (!uiAlive()) return;
                 App.prefs.edit().putBoolean("swipeControls", !PlayerActivity.swipeOn()).apply();
                 rebuild();
             }));
@@ -2310,6 +2316,7 @@ public class Home extends Activity {
         voiceValue.setTextColor(PlayerActivity.dialogLevel() == 0 ? MUTED : GREEN);
         TextView autoSub = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_language, App.t(R.string.home_auto_subs), App.t(R.string.home_auto_subs_help, Subs.language(Subs.preferred())), autoSub, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("subAuto", !Subs.auto()).apply();
             rebuild();
         }));
@@ -2317,12 +2324,13 @@ public class Home extends Activity {
         autoSub.setTextColor(Subs.auto() ? GREEN : MUTED);
         TextView addonValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_subs, App.t(R.string.subs_addon), App.t(R.string.subs_addon_help), addonValue, v ->
-            Subs.editAddonUrl(this, u -> { App.prefs.edit().putString("subAddonUrl", u).apply(); rebuild(); })));
+            Subs.editAddonUrl(this, u -> { if (!uiAlive()) return; App.prefs.edit().putString("subAddonUrl", u).apply(); rebuild(); })));
         addonValue.setText(Subs.addonLabel());
         addonValue.setTextColor(Subs.addonUrl().isEmpty() ? MUTED : GREEN);
         TextView autoSkip = new TextView(this);
         boolean skipOn = App.prefs.getBoolean("autoSkip", false);
         secBox.addView(settingRow(R.drawable.ic_p_next, App.t(R.string.home_auto_skip), App.t(R.string.home_auto_skip_help), autoSkip, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("autoSkip", !skipOn).apply();
             rebuild();
         }));
@@ -2388,6 +2396,7 @@ public class Home extends Activity {
         updValue.setTextColor(newer.isEmpty() ? MUTED : GREEN);
         TextView autoValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_restart, App.t(R.string.home_check_at_start), App.t(R.string.home_check_at_start_help), autoValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("updateCheck", !Update.auto()).apply();
             rebuild();
         }));
@@ -2401,6 +2410,7 @@ public class Home extends Activity {
         secBox.addView(settingRow(R.drawable.ic_code, "Backup website ke GitHub", "Sinkronkan daftar website antara HP dan PC melalui repo Private streamhub-websites.", null, v -> GitHubSync.panel(this)));
         TextView catsValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_movie, App.t(R.string.home_loading_screen), App.t(R.string.home_loading_screen_help), catsValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("cats", !App.prefs.getBoolean("cats", false)).apply();
             GifView.prefetch();
             rebuild();
@@ -2533,9 +2543,9 @@ public class Home extends Activity {
     }
 
     void waitForSimkl(Simkl.Code c, int every, AlertDialog d, boolean[] open, TextView steps, android.os.Handler pollHandler) {
-        if (!uiAlive() || !open[0]) return;
+        if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
         pollHandler.postDelayed(() -> {
-            if (!uiAlive() || !open[0]) return;
+            if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
             App.io.execute(() -> {
                 String r = Simkl.check(c);
                 runOnUiThread(() -> {
