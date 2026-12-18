@@ -35,29 +35,33 @@ final class Iptv {
             String route = proxy.type() == java.net.Proxy.Type.DIRECT
                 ? (Warp.state == Warp.State.ON ? "langsung (Warp.proxyFor memilih direct)" : "langsung")
                 : "WARP";
-            try { NuvioNetworkGuard.validate(current); }
-            catch (Exception blocked) { throw IndexFetchError.from(blocked, route, current.getHost()); }
-
-            java.net.HttpURLConnection connection;
             try {
-                connection = (java.net.HttpURLConnection) current.openConnection(proxy);
-            } catch (IOException error) {
-                throw IndexFetchError.from(error, route, current.getHost());
-            }
-            connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(connectMs);
-            connection.setReadTimeout(readMs);
-            connection.setRequestProperty("User-Agent", userAgent == null || userAgent.isEmpty()
-                ? "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36" : userAgent);
-            // A playlist's Referer may contain signed query parameters; do not leak it
-            // to a different redirect origin.
-            if (referer != null && !referer.isEmpty() && sameOrigin(initial, current))
-                connection.setRequestProperty("Referer", referer);
+                if (proxy.type() == java.net.Proxy.Type.DIRECT) NuvioNetworkGuard.validate(current);
+                else NuvioNetworkGuard.validateForWarp(current);
+            } catch (Exception blocked) { throw IndexFetchError.from(blocked, route, current.getHost()); }
+
+            java.net.HttpURLConnection connection = openConnection(current, proxy, connectMs, readMs, userAgent, referer, initial);
             int code;
-            try { code = connection.getResponseCode(); }
-            catch (IOException error) {
+            try {
+                code = connection.getResponseCode();
+            } catch (IOException warpFailure) {
                 connection.disconnect();
-                throw IndexFetchError.from(error, route, current.getHost());
+                // WARP is preferred, not a reason to make a reachable public index unavailable.
+                // Retry direct only when the strict public-address guard can resolve and approve it.
+                if (proxy.type() == java.net.Proxy.Type.DIRECT || !isWarpTransportFailure(warpFailure))
+                    throw IndexFetchError.from(warpFailure, route, current.getHost());
+                try {
+                    NuvioNetworkGuard.validate(current);
+                } catch (Exception blockedDirect) {
+                    throw IndexFetchError.from(blockedDirect, "langsung (fallback WARP gagal)", current.getHost());
+                }
+                route = "langsung (fallback WARP gagal)";
+                connection = openConnection(current, java.net.Proxy.NO_PROXY, connectMs, readMs, userAgent, referer, initial);
+                try { code = connection.getResponseCode(); }
+                catch (IOException directFailure) {
+                    connection.disconnect();
+                    throw IndexFetchError.from(directFailure, route, current.getHost());
+                }
             }
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String location = connection.getHeaderField("Location");
@@ -81,6 +85,36 @@ final class Iptv {
             return connection;
         }
         throw IndexFetchError.redirect("terlalu banyak redirect IPTV", "unknown route", initial.getHost());
+    }
+
+    private static java.net.HttpURLConnection openConnection(java.net.URL url, java.net.Proxy proxy,
+            int connectMs, int readMs, String userAgent, String referer, java.net.URL initial) throws IOException {
+        java.net.HttpURLConnection connection = (java.net.HttpURLConnection) url.openConnection(proxy);
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(connectMs);
+        connection.setReadTimeout(readMs);
+        connection.setRequestProperty("User-Agent", userAgent == null || userAgent.isEmpty()
+            ? "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36" : userAgent);
+        // A playlist's Referer may contain signed query parameters; do not leak it
+        // to a different redirect origin.
+        if (referer != null && !referer.isEmpty() && sameOrigin(initial, url))
+            connection.setRequestProperty("Referer", referer);
+        return connection;
+    }
+
+    private static boolean isWarpTransportFailure(IOException error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof java.net.ConnectException || current instanceof java.net.NoRouteToHostException)
+                return true;
+            if (current instanceof java.net.SocketException) {
+                String message = String.valueOf(current.getMessage()).toLowerCase(Locale.ROOT);
+                if (message.contains("unreachable") || message.contains("refused") || message.contains("failed to connect"))
+                    return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private static String routeFor(String host) {
