@@ -1831,6 +1831,7 @@ public class Home extends Activity {
     List<WarpDnsProfile> warpDnsProfiles() {
         List<WarpDnsProfile> profiles = new ArrayList<>();
         profiles.add(new WarpDnsProfile("Automatic (WARP default)", "", true));
+        profiles.add(new WarpDnsProfile("uBlockDNS (Ad blocking)", "", true));
         profiles.add(new WarpDnsProfile("Cloudflare DNS", "1.1.1.1,1.0.0.1", true));
         profiles.add(new WarpDnsProfile("Google DNS", "8.8.8.8,8.8.4.4", true));
         profiles.add(new WarpDnsProfile("Quad9 DNS", "9.9.9.9,149.112.112.112", true));
