@@ -91,6 +91,15 @@ final class PublicMediaDataSource implements DataSource {
                 Log.d(TAG, "request kind=" + requestKind + " initialHost=" + safeHost(original)
                     + " targetHost=" + safeHost(target) + " cookieScopeEligible=" + cookieScopeEligible
                     + " cookieAvailable=" + cookieAvailable + " cookieAttached=" + cookieAttached);
+                if (spec.position > 0 || spec.length != C.LENGTH_UNSET) {
+                    String range = "bytes=" + spec.position + "-";
+                    if (spec.length != C.LENGTH_UNSET) {
+                        if (spec.length <= 0 || spec.length - 1 > Long.MAX_VALUE - spec.position)
+                            throw new IOException("Invalid or overflowing media byte range");
+                        range += Long.toString(spec.position + spec.length - 1);
+                    }
+                    connection.setRequestProperty("Range", range);
+                }
                 // Record only whether browser-context headers reached the outgoing connection.
                 // Never log their values: Referer/Origin and other headers can carry session data.
                 Log.d(TAG, "requestHeaders kind=" + requestKind
@@ -103,15 +112,6 @@ final class PublicMediaDataSource implements DataSource {
                     + " secFetchMode=" + hasRequestHeader(connection, "Sec-Fetch-Mode")
                     + " secFetchSite=" + hasRequestHeader(connection, "Sec-Fetch-Site")
                     + " range=" + hasRequestHeader(connection, "Range"));
-                if (spec.position > 0 || spec.length != C.LENGTH_UNSET) {
-                    String range = "bytes=" + spec.position + "-";
-                    if (spec.length != C.LENGTH_UNSET) {
-                        if (spec.length <= 0 || spec.length - 1 > Long.MAX_VALUE - spec.position)
-                            throw new IOException("Invalid or overflowing media byte range");
-                        range += Long.toString(spec.position + spec.length - 1);
-                    }
-                    connection.setRequestProperty("Range", range);
-                }
                 if (method == DataSpec.HTTP_METHOD_POST && body != null) {
                     connection.setDoOutput(true);
                     if (spec.httpBody != null) {
