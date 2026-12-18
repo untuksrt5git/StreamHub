@@ -555,10 +555,20 @@ final class Subs {
         try { current = new java.net.URL(address); }
         catch (Exception invalid) { throw new java.io.IOException("Invalid subtitle URL", invalid); }
         for (int hop = 0; hop <= 5; hop++) {
-            try { NuvioNetworkGuard.validate(current); }
-            catch (Exception blocked) { throw new java.io.IOException("Blocked unsafe subtitle destination", blocked); }
+            // Keep validation on the same route used for the request. Android's
+            // system DNS may be unavailable while WARP is active; in that case
+            // the WARP proxy resolves and pins the public destination itself.
+            java.net.Proxy subtitleProxy = Warp.proxyFor(current.getHost());
+            try {
+                if (subtitleProxy.type() == java.net.Proxy.Type.DIRECT)
+                    NuvioNetworkGuard.validate(current);
+                else
+                    NuvioNetworkGuard.validateForWarp(current);
+            } catch (Exception blocked) {
+                throw new java.io.IOException("Blocked unsafe subtitle destination", blocked);
+            }
             java.net.HttpURLConnection connection = Warp.connect(current.toString(),
-                Warp.proxyFor(current.getHost()), 12000, 20000);
+                subtitleProxy, 12000, 20000);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("User-Agent", SubOs.UA);
             connection.setRequestProperty("Accept", "application/json, text/plain, */*");
