@@ -271,3 +271,92 @@ func TestLocalWarpTransportFailureSetsPrivateMarker(t *testing.T) {
         t.Fatalf("failure body did not name target: %q", recorder.Body.String())
     }
 }
+
+
+func TestLookupWithDNSServersFallsBackToConfiguredResolver(t *testing.T) {
+    servers := []netip.Addr{
+        netip.MustParseAddr("1.1.1.1"),
+        netip.MustParseAddr("1.0.0.1"),
+    }
+    expected := []netip.Addr{netip.MustParseAddr("8.8.8.8")}
+    var used []netip.Addr
+    got, err := lookupWithDNSServers(context.Background(), "raw.githubusercontent.com", servers,
+        time.Second, 100*time.Millisecond,
+        func(ctx context.Context, host string, server netip.Addr) ([]netip.Addr, error) {
+            used = append(used, server)
+            if host != "raw.githubusercontent.com" {
+                t.Fatalf("lookup host = %q", host)
+            }
+            if server == servers[0] {
+                return nil, errors.New("no route to host")
+            }
+            return expected, nil
+        })
+    if err != nil {
+        t.Fatalf("second configured resolver should succeed: %v", err)
+    }
+    if len(used) != 2 || used[0] != servers[0] || used[1] != servers[1] {
+        t.Fatalf("resolver order = %v, want %v", used, servers)
+    }
+    if len(got) != 1 || got[0] != expected[0] {
+        t.Fatalf("answers = %v, want %v", got, expected)
+    }
+}
+
+func TestLookupWithDNSServersReportsHostAndResolverCauses(t *testing.T) {
+    servers := []netip.Addr{
+        netip.MustParseAddr("1.1.1.1"),
+        netip.MustParseAddr("1.0.0.1"),
+    }
+    _, err := lookupWithDNSServers(context.Background(), "raw.githubusercontent.com", servers,
+        time.Second, 100*time.Millisecond,
+        func(ctx context.Context, host string, server netip.Addr) ([]netip.Addr, error) {
+            if server == servers[0] {
+                return nil, errors.New("no route to host")
+            }
+            return nil, errors.New("i/o timeout")
+        })
+    if err == nil {
+        t.Fatal("expected DNS resolution to fail")
+    }
+    message := err.Error()
+    for _, want := range []string{"raw.githubusercontent.com", "1.1.1.1", "1.0.0.1", "no route to host", "i/o timeout"} {
+        if !strings.Contains(message, want) {
+            t.Fatalf("diagnostic %q does not contain %q", message, want)
+        }
+    }
+}
+
+func TestLookupWithDNSServersEnforcesTotalTimeout(t *testing.T) {
+    servers := []netip.Addr{
+        netip.MustParseAddr("1.1.1.1"),
+        netip.MustParseAddr("1.0.0.1"),
+        netip.MustParseAddr("8.8.8.8"),
+    }
+    started := time.Now()
+    _, err := lookupWithDNSServers(context.Background(), "slow.example", servers,
+        100*time.Millisecond, time.Second,
+        func(ctx context.Context, host string, server netip.Addr) ([]netip.Addr, error) {
+            <-ctx.Done()
+            return nil, ctx.Err()
+        })
+    elapsed := time.Since(started)
+    if err == nil || !strings.Contains(err.Error(), "slow.example") {
+        t.Fatalf("expected hostname DNS timeout, got %v", err)
+    }
+    if elapsed > 500*time.Millisecond {
+        t.Fatalf("DNS failover took %s; expected under 500ms", elapsed)
+    }
+}
+
+func TestLookupWithDNSServersRejectsEmptyResolverList(t *testing.T) {
+    _, err := lookupWithDNSServers(context.Background(), "example.com", nil,
+        time.Second, time.Second,
+        func(context.Context, string, netip.Addr) ([]netip.Addr, error) {
+            t.Fatal("lookup called without DNS resolvers")
+            return nil, nil
+        })
+    if err == nil || !strings.Contains(err.Error(), "no WARP DNS resolvers configured") {
+        t.Fatalf("unexpected empty resolver error: %v", err)
+    }
+}

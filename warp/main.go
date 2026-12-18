@@ -107,7 +107,7 @@ func main() {
 		fail(err.Error())
 	}
 	fmt.Printf("READY %d\n", ln.Addr().(*net.TCPAddr).Port)
-	px := &proxy{tnet: tnet}
+	px := &proxy{tnet: tnet, dns: tunnelDNS(os.Getenv("WARP_TUN_DNS"))}
 	tr := &http.Transport{DialContext: px.dialPublic, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second}
 	px.rp = &httputil.ReverseProxy{
 		Director: func(*http.Request) {},
@@ -365,6 +365,7 @@ const warpTransportErrorHeader = "X-StreamHub-Warp-Error"
 type proxy struct {
 	tnet *netstack.Net
 	rp   *httputil.ReverseProxy
+	dns  []netip.Addr // the same explicit resolver list installed in the WARP netstack
 }
 
 // stripWarpTransportMarker removes a header that an untrusted origin could
@@ -403,10 +404,25 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 		}
 		return conn, nil
 	}
-	resolver := &net.Resolver{PreferGo: true, Dial: func(dnsCtx context.Context, dnsNetwork, dnsAddress string) (net.Conn, error) {
-		return p.tnet.DialContext(dnsCtx, dnsNetwork, dnsAddress)
-	}}
-	ips, err := resolver.LookupNetIP(ctx, "ip", host)
+	ips, err := lookupWithDNSServers(ctx, host, p.dns, 8*time.Second, 2*time.Second,
+		func(dnsCtx context.Context, name string, server netip.Addr) ([]netip.Addr, error) {
+			resolver := &net.Resolver{PreferGo: true, Dial: func(dialCtx context.Context, dnsNetwork, _ string) (net.Conn, error) {
+				return p.tnet.DialContext(dialCtx, dnsNetwork, net.JoinHostPort(server.String(), "53"))
+			}}
+			started := time.Now()
+			answers, lookupErr := resolver.LookupNetIP(dnsCtx, "ip", name)
+			elapsed := time.Since(started).Milliseconds()
+			if lookupErr != nil {
+				log(fmt.Sprintf("destination DNS %s for %s failed (%d ms): %s", server, name, elapsed, short(lookupErr)))
+			} else {
+				values := make([]string, 0, len(answers))
+				for _, answer := range answers {
+					values = append(values, answer.String())
+				}
+				log(fmt.Sprintf("destination DNS %s for %s: %s (%d ms)", server, name, strings.Join(values, " "), elapsed))
+			}
+			return answers, lookupErr
+		})
 	if err != nil {
 		log("destination " + host + " DNS failed: " + short(err))
 		return nil, fmt.Errorf("DNS lookup for destination host %q failed: %w", host, err)
@@ -420,6 +436,42 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 		return nil, fmt.Errorf("destination host %q: %w", host, dialErr)
 	}
 	return conn, nil
+}
+
+// lookupWithDNSServers deliberately uses the resolver IPs configured for the
+// WARP netstack. It must not inherit Android/Go's host resolv.conf (which may
+// point at a resolver that has no route inside the tunnel).
+func lookupWithDNSServers(ctx context.Context, host string, servers []netip.Addr,
+	totalTimeout, perServerTimeout time.Duration,
+	lookup func(context.Context, string, netip.Addr) ([]netip.Addr, error)) ([]netip.Addr, error) {
+	if len(servers) == 0 {
+		return nil, fmt.Errorf("DNS lookup for %q failed: no WARP DNS resolvers configured", host)
+	}
+	if totalTimeout <= 0 || perServerTimeout <= 0 {
+		return nil, errors.New("invalid WARP DNS timeout policy")
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, totalTimeout)
+	defer cancel()
+	var failures []string
+	for _, server := range servers {
+		if err := lookupCtx.Err(); err != nil {
+			break
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(lookupCtx, perServerTimeout)
+		answers, err := lookup(attemptCtx, host, server)
+		attemptCancel()
+		if err == nil && len(answers) > 0 {
+			return answers, nil
+		}
+		if err == nil {
+			err = errors.New("resolver returned no addresses")
+		}
+		failures = append(failures, server.String()+": "+short(err))
+	}
+	if len(failures) == 0 && lookupCtx.Err() != nil {
+		failures = append(failures, lookupCtx.Err().Error())
+	}
+	return nil, fmt.Errorf("DNS lookup for %q failed via WARP resolvers: %s", host, strings.Join(failures, "; "))
 }
 
 // dialValidatedPublicAddresses validates all DNS answers before racing
