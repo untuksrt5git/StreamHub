@@ -49,9 +49,10 @@ public class SourcesActivity extends Home {
         section(indexName(index), R.drawable.ic_folder, true);
         String help = index.equals(Sources.INDEX) ? App.t(R.string.sources_index_help) : index;
         secBox.addView(settingRow(R.drawable.ic_language, App.t(added ? R.string.sources_index_added : R.string.sources_index_add), help, null, v -> {
-            if (!Sources.indexes().contains(index)) { Sources.addIndex(index); fetchIndex(index); }
+            if (!Sources.indexes().contains(index)) { indexErrors.remove(index); Sources.addIndex(index); fetchIndex(index); }
             else confirm(App.t(R.string.sources_remove_index_title), App.t(R.string.sources_remove_index_msg, indexName(index)), App.t(R.string.home_remove), () -> {
                 Sources.removeIndex(index);
+                indexErrors.remove(index);
                 build();
             });
         }));
