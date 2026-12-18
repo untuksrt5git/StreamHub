@@ -226,8 +226,18 @@ func tunnelDNS(raw string) []netip.Addr {
 	for _, item := range strings.FieldsFunc(raw, func(r rune) bool {
 		return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t'
 	}) {
-		ip, err := netip.ParseAddr(strings.TrimSpace(item))
-		if err == nil && !seen[ip] {
+		value := strings.TrimSpace(item)
+		ip, err := netip.ParseAddr(value)
+		if err != nil {
+			log("WARP DNS profile rejected resolver " + value + ": invalid IP address")
+			continue
+		}
+		ip = ip.Unmap()
+		if !isPublicDestinationIP(ip) {
+			log("WARP DNS profile rejected resolver " + value + ": resolver must be a public unicast IP")
+			continue
+		}
+		if !seen[ip] {
 			seen[ip] = true
 			out = append(out, ip)
 		}
