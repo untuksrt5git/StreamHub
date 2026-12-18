@@ -1014,7 +1014,9 @@ public class WebActivity extends Activity {
         sniffer.switching();
         rotateBridgeToken(expectedWeb, expectedWeb.getUrl());
         playAfterLoad = false;
+        getIntent().removeExtra("play");
         episodeAfterLoad = null;
+        holdForEpisode = false;
         getIntent().putExtra("season", season).putExtra("episode", episode);
         episodeResolutionPending = true;
         episodeResolutionResume = false;
@@ -1530,11 +1532,13 @@ public class WebActivity extends Activity {
             runOnUiThread(() -> {
                 if (!active()) return;
                 int[] ep = episodeAfterLoad;
-                if (ep == null) { hideOpening(); return; }   // the title's page: the rest is yours
-                episodeAfterLoad = null;
+                if (ep == null) { hideOpening(); return; }
                 step(App.t(R.string.web_opening_episode, ep[0], ep[1]), App.t(R.string.web_pick_episode, ep[0], ep[1]));
                 App.main.postDelayed(() -> {
-                    if (active()) pressEpisode(ep[0], ep[1]);
+                    if (active()) {
+                        if (episodeAfterLoad == ep) episodeAfterLoad = null;
+                        pressEpisode(ep[0], ep[1]);
+                    }
                 }, 4000);
             });
         }
