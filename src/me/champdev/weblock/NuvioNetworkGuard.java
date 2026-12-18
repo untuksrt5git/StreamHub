@@ -2,28 +2,94 @@ package me.champdev.weblock;
 
 import java.net.InetAddress;
 import java.net.URL;
+import java.net.UnknownHostException;
 
 /** Blocks scraper/repository requests to loopback, private, link-local and reserved destinations. */
 final class NuvioNetworkGuard {
     private NuvioNetworkGuard() { }
 
+    /** A DNS answer resolved through the active WARP tunnel. */
+    static final class WarpDnsResult {
+        final InetAddress[] addresses;
+        final long ttlSeconds;
+        WarpDnsResult(InetAddress[] addresses, long ttlSeconds) {
+            this.addresses = addresses == null ? new InetAddress[0] : addresses.clone();
+            this.ttlSeconds = ttlSeconds;
+        }
+    }
+
+    interface WarpDnsResolver {
+        WarpDnsResult resolve(String host) throws Exception;
+    }
+
+    private static volatile WarpDnsResolver warpDnsResolver;
+    private static final Object WARP_DNS_LOCK = new Object();
+    private static final java.util.LinkedHashMap<String, CachedWarpDns> WARP_DNS_CACHE = new java.util.LinkedHashMap<>();
+
+    private static final class CachedWarpDns {
+        final InetAddress[] addresses;
+        final long expiresAt;
+        CachedWarpDns(InetAddress[] addresses, long expiresAt) {
+            this.addresses = addresses.clone();
+            this.expiresAt = expiresAt;
+        }
+    }
+
+    /** Installed only while the bundled WARP proxy is ready. Changing routes clears prior DNS answers. */
+    static void setWarpDnsResolver(WarpDnsResolver resolver) {
+        synchronized (WARP_DNS_LOCK) {
+            warpDnsResolver = resolver;
+            WARP_DNS_CACHE.clear();
+        }
+    }
+
     /**
-     * The bundled WARP tunnel performs DNS resolution inside its own route. The
-     * raw GitHub index host is the one explicitly trusted repository endpoint;
-     * allow that exact HTTPS hostname through WARP even when device DNS is down.
-     * All other hosts retain the full address-resolution and private-IP checks.
+     * Validate a destination before sending it through WARP. Device DNS is
+     * preferred; only an UnknownHostException may fall back to DNS-over-HTTPS
+     * through the local WARP proxy. A device-resolved private address remains
+     * blocked and never gets a WARP retry.
      */
     static URL validateForWarp(URL url) throws Exception {
-        if (url == null || !"https".equalsIgnoreCase(url.getProtocol())
-                || url.getUserInfo() != null || url.toExternalForm().length() > 8192)
-            return validate(url);
-        String host = url.getHost();
-        if (host != null && "raw.githubusercontent.com".equalsIgnoreCase(host)
-                && (url.getPort() == -1 || url.getPort() == 443)) return url;
-        return validate(url);
+        return validateForWarp(url, false);
+    }
+
+    /** forceTunnelDns is used by deterministic tests to exercise the tunnel-DNS path. */
+    static URL validateForWarp(URL url, boolean forceTunnelDns) throws Exception {
+        URL checked = validateBasics(url);
+        String host = checked.getHost();
+        InetAddress[] addresses;
+        if (isIpLiteral(host)) {
+            try { addresses = InetAddress.getAllByName(host); }
+            catch (UnknownHostException unresolved) {
+                throw new SecurityException("URL IP destination is invalid", unresolved);
+            }
+        } else if (forceTunnelDns) {
+            addresses = resolveWarpDns(host);
+        } else {
+            try {
+                addresses = InetAddress.getAllByName(host);
+            } catch (UnknownHostException unresolved) {
+                addresses = resolveWarpDns(host);
+            }
+        }
+        validateResolvedAddresses(addresses);
+        return checked;
     }
 
     static URL validate(URL url) throws Exception {
+        URL checked = validateBasics(url);
+        final InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(checked.getHost());
+        } catch (UnknownHostException invalidOrUnresolved) {
+            // Fail closed for malformed numeric host encodings and unresolved names.
+            throw new SecurityException("URL host did not resolve to a valid address", invalidOrUnresolved);
+        }
+        validateResolvedAddresses(addresses);
+        return checked;
+    }
+
+    private static URL validateBasics(URL url) {
         if (url == null || (!"http".equalsIgnoreCase(url.getProtocol())
                 && !"https".equalsIgnoreCase(url.getProtocol())))
             throw new SecurityException("Only HTTP/HTTPS URLs are allowed");
@@ -46,20 +112,59 @@ final class NuvioNetworkGuard {
                 || name.endsWith(".test") || name.endsWith(".example") || name.endsWith(".invalid")
                 || name.endsWith(".onion"))
             throw new SecurityException("Local or special-use network destinations are blocked");
-        final InetAddress[] addresses;
-        try {
-            addresses = InetAddress.getAllByName(host);
-        } catch (java.net.UnknownHostException invalidOrUnresolved) {
-            // Fail closed for malformed numeric host encodings and unresolved names.
-            throw new SecurityException("URL host did not resolve to a valid address", invalidOrUnresolved);
-        }
-        if (addresses.length == 0) throw new SecurityException("URL host did not resolve");
-        for (InetAddress address : addresses) {
-            if (isNonPublic(address)) throw new SecurityException("Local or reserved network destinations are blocked");
-        }
         return url;
     }
 
+    private static boolean isIpLiteral(String host) {
+        return host.indexOf(':') >= 0 || host.matches("[0-9.]+");
+    }
+
+    private static void validateResolvedAddresses(InetAddress[] addresses) {
+        if (addresses == null || addresses.length == 0)
+            throw new SecurityException("URL host did not resolve");
+        for (InetAddress address : addresses) {
+            if (address == null || isNonPublic(address))
+                throw new SecurityException("Local or reserved network destinations are blocked");
+        }
+    }
+
+    private static InetAddress[] resolveWarpDns(String host) {
+        String key = host.toLowerCase(java.util.Locale.ROOT);
+        while (key.endsWith(".")) key = key.substring(0, key.length() - 1);
+        WarpDnsResolver resolver;
+        synchronized (WARP_DNS_LOCK) {
+            long now = System.currentTimeMillis();
+            CachedWarpDns cached = WARP_DNS_CACHE.get(key);
+            if (cached != null && cached.expiresAt > now) return cached.addresses.clone();
+            if (cached != null) WARP_DNS_CACHE.remove(key);
+            resolver = warpDnsResolver;
+        }
+        if (resolver == null)
+            throw new SecurityException("Device DNS failed and WARP DNS is unavailable");
+        final WarpDnsResult result;
+        try {
+            result = resolver.resolve(key);
+        } catch (Exception failure) {
+            throw new SecurityException("Host could not be resolved through WARP DNS", failure);
+        }
+        if (result == null || result.addresses.length == 0)
+            throw new SecurityException("Host has no public A/AAAA records through WARP DNS");
+        // Validate before caching: private, loopback, link-local and reserved
+        // results are never made eligible for the WARP proxy.
+        validateResolvedAddresses(result.addresses);
+        long ttl = Math.max(0L, Math.min(300L, result.ttlSeconds));
+        if (ttl > 0) {
+            synchronized (WARP_DNS_LOCK) {
+                WARP_DNS_CACHE.put(key, new CachedWarpDns(result.addresses,
+                    System.currentTimeMillis() + ttl * 1000L));
+                while (WARP_DNS_CACHE.size() > 128) {
+                    String eldest = WARP_DNS_CACHE.keySet().iterator().next();
+                    WARP_DNS_CACHE.remove(eldest);
+                }
+            }
+        }
+        return result.addresses.clone();
+    }
 
     // Browsers and URL parsers accept legacy IPv4 forms (octal, integer,
     // shortened dotted forms) that Java's InetAddress may interpret differently.
