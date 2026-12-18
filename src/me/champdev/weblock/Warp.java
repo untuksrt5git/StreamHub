@@ -185,6 +185,7 @@ final class Warp {
 
     static void set(State s, String d) {
         log("state " + s + (d.isEmpty() ? "" : ": " + d));
+        NuvioNetworkGuard.setWarpDnsResolver(s == State.ON ? Warp::resolveHostViaWarp : null);
         state = s;
         detail = d;
         App.main.post(() -> { for (Runnable r : new ArrayList<>(listeners)) r.run(); });
@@ -233,12 +234,89 @@ final class Warp {
             ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
     }
 
+    /**
+     * Resolves a public host using Cloudflare DNS-over-HTTPS through the active
+     * local WARP proxy. The resolver endpoint itself is a fixed trusted service;
+     * answers are re-checked by NuvioNetworkGuard before a target is proxied.
+     */
+    static NuvioNetworkGuard.WarpDnsResult resolveHostViaWarp(String host) throws Exception {
+        int p = port;
+        if (state != State.ON || p <= 0) throw new IOException("WARP tunnel is not ready for DNS");
+        Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p));
+        java.util.LinkedHashMap<String, java.net.InetAddress> found = new java.util.LinkedHashMap<>();
+        long[] minTtl = {Long.MAX_VALUE};
+        queryWarpDns(host, 1, proxy, found, minTtl);
+        queryWarpDns(host, 28, proxy, found, minTtl);
+        if (found.isEmpty()) throw new java.net.UnknownHostException(host + " has no A or AAAA records through WARP DNS");
+        long ttl = minTtl[0] == Long.MAX_VALUE ? 0L : minTtl[0];
+        return new NuvioNetworkGuard.WarpDnsResult(found.values().toArray(new java.net.InetAddress[0]), ttl);
+    }
+
+    private static void queryWarpDns(String host, int type, Proxy proxy,
+            java.util.Map<String, java.net.InetAddress> found, long[] minTtl) throws IOException {
+        String encoded;
+        try { encoded = java.net.URLEncoder.encode(host, java.nio.charset.StandardCharsets.UTF_8.name()); }
+        catch (java.io.UnsupportedEncodingException impossible) { throw new IOException(impossible); }
+        URL endpoint = new URL("https://cloudflare-dns.com/dns-query?name=" + encoded + "&type=" + type);
+        HttpURLConnection connection = (HttpURLConnection) endpoint.openConnection(proxy);
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(8000);
+        connection.setReadTimeout(8000);
+        connection.setRequestProperty("Accept", "application/dns-json");
+        connection.setRequestProperty("User-Agent", "StreamHub-WARP-DNS/1.0");
+        try {
+            int http = connection.getResponseCode();
+            if (http != HttpURLConnection.HTTP_OK) throw new IOException("WARP DNS HTTP " + http);
+            byte[] body;
+            try (InputStream input = connection.getInputStream();
+                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int n;
+                int total = 0;
+                while ((n = input.read(buffer)) != -1) {
+                    total += n;
+                    if (total > 32768) throw new IOException("WARP DNS response exceeds 32 KB");
+                    output.write(buffer, 0, n);
+                }
+                body = output.toByteArray();
+            }
+            org.json.JSONObject json = new org.json.JSONObject(
+                new String(body, java.nio.charset.StandardCharsets.UTF_8));
+            int dnsStatus = json.optInt("Status", -1);
+            if (dnsStatus == 3) return; // NXDOMAIN for this record family/query
+            if (dnsStatus != 0) throw new IOException("WARP DNS resolver status " + dnsStatus);
+            org.json.JSONArray answers = json.optJSONArray("Answer");
+            if (answers == null) return;
+            for (int i = 0; i < answers.length(); i++) {
+                org.json.JSONObject answer = answers.optJSONObject(i);
+                if (answer == null || answer.optInt("type", -1) != type) continue;
+                String data = answer.optString("data", "").trim();
+                if (data.isEmpty() || data.indexOf('%') >= 0) continue;
+                java.net.InetAddress address;
+                try { address = java.net.InetAddress.getByName(data); }
+                catch (java.net.UnknownHostException invalidRecord) { throw new IOException("Invalid WARP DNS address record", invalidRecord); }
+                found.put(address.getHostAddress(), address);
+                long recordTtl = answer.optLong("TTL", 0L);
+                minTtl[0] = Math.min(minTtl[0], Math.max(0L, recordTtl));
+            }
+        } catch (org.json.JSONException malformed) {
+            throw new IOException("Malformed WARP DNS response", malformed);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     /** Plain HTTP for the app's own fetches (site list, blocklist, icons), through WARP when it's on. */
     static HttpURLConnection open(String url) throws IOException {
-        try { NuvioNetworkGuard.validate(new URL(url)); }
-        catch (Exception blocked) { throw new IOException("Blocked unsafe public request destination", blocked); }
         URL target = new URL(url);
-        return connect(url, proxyFor(target.getHost()), 15000, 30000);
+        Proxy proxy = proxyFor(target.getHost());
+        try {
+            if (proxy.type() == Proxy.Type.DIRECT) NuvioNetworkGuard.validate(target);
+            else NuvioNetworkGuard.validateForWarp(target);
+        } catch (Exception blocked) {
+            throw new IOException("Blocked unsafe public request destination", blocked);
+        }
+        return connect(url, proxy, 15000, 30000);
     }
 
     static HttpURLConnection connect(String url, Proxy proxy, int connectMs, int readMs) throws IOException {
@@ -270,7 +348,7 @@ final class Warp {
         final URL target;
         try {
             target = new URL(url);
-            NuvioNetworkGuard.validate(target);
+            NuvioNetworkGuard.validateForWarp(target);
         } catch (Exception blockedOrInvalid) {
             throw directError;
         }
@@ -298,8 +376,10 @@ final class Warp {
                     || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null
                     || current.toExternalForm().length() > 8192)
                 throw new IOException("unsafe public resource URL");
-            try { NuvioNetworkGuard.validate(current); }
-            catch (Exception blocked) {
+            try {
+                if (proxy.type() == Proxy.Type.DIRECT) NuvioNetworkGuard.validate(current);
+                else NuvioNetworkGuard.validateForWarp(current);
+            } catch (Exception blocked) {
                 throw new IOException("Blocked public resource destination", blocked);
             }
             HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);
