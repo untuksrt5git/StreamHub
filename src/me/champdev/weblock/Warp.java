@@ -185,8 +185,7 @@ final class Warp {
 
     static void set(State s, String d) {
         log("state " + s + (d.isEmpty() ? "" : ": " + d));
-        if (s == State.ON) NuvioNetworkGuard.setWarpDnsResolver(Warp::resolveHostViaWarp);
-        else NuvioNetworkGuard.setWarpDnsResolver(null);
+        NuvioNetworkGuard.setWarpProxyAvailable(s == State.ON);
         state = s;
         detail = d;
         App.main.post(() -> { for (Runnable r : new ArrayList<>(listeners)) r.run(); });
@@ -233,97 +232,6 @@ final class Warp {
         int p = port;
         return state == State.ON && p > 0 && isPublicProxyHost(host)
             ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p)) : Proxy.NO_PROXY;
-    }
-
-    /**
-     * Resolves a public host using Cloudflare DNS-over-HTTPS through the active
-     * local WARP proxy. The resolver endpoint itself is a fixed trusted service;
-     * answers are re-checked by NuvioNetworkGuard before a target is proxied.
-     */
-    static NuvioNetworkGuard.WarpDnsResult resolveHostViaWarp(String host) throws Exception {
-        int p = port;
-        if (state != State.ON || p <= 0) throw new IOException("WARP tunnel is not ready for DNS");
-        Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", p));
-        java.util.LinkedHashMap<String, java.net.InetAddress> found = new java.util.LinkedHashMap<>();
-        long[] minTtl = {Long.MAX_VALUE};
-        queryWarpDns(host, 1, proxy, found, minTtl);
-        queryWarpDns(host, 28, proxy, found, minTtl);
-        if (found.isEmpty()) throw new java.net.UnknownHostException(host + " has no A or AAAA records through WARP DNS");
-        long ttl = minTtl[0] == Long.MAX_VALUE ? 0L : minTtl[0];
-        return new NuvioNetworkGuard.WarpDnsResult(found.values().toArray(new java.net.InetAddress[0]), ttl);
-    }
-
-    private static void queryWarpDns(String host, int type, Proxy proxy,
-            java.util.Map<String, java.net.InetAddress> found, long[] minTtl) throws IOException {
-        String encoded;
-        try { encoded = java.net.URLEncoder.encode(host, java.nio.charset.StandardCharsets.UTF_8.name()); }
-        catch (java.io.UnsupportedEncodingException impossible) { throw new IOException(impossible); }
-        URL endpoint = new URL("https://cloudflare-dns.com/dns-query?name=" + encoded + "&type=" + type);
-        HttpURLConnection connection = (HttpURLConnection) endpoint.openConnection(proxy);
-        connection.setInstanceFollowRedirects(false);
-        connection.setConnectTimeout(8000);
-        connection.setReadTimeout(8000);
-        connection.setRequestProperty("Accept", "application/dns-json");
-        connection.setRequestProperty("User-Agent", "StreamHub-WARP-DNS/1.0");
-        try {
-            int http = connection.getResponseCode();
-            if (http != HttpURLConnection.HTTP_OK) throw new IOException("WARP DNS HTTP " + http);
-            byte[] body;
-            try (InputStream input = connection.getInputStream();
-                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
-                byte[] buffer = new byte[4096];
-                int n;
-                int total = 0;
-                while ((n = input.read(buffer)) != -1) {
-                    total += n;
-                    if (total > 32768) throw new IOException("WARP DNS response exceeds 32 KB");
-                    output.write(buffer, 0, n);
-                }
-                body = output.toByteArray();
-            }
-            org.json.JSONObject json = new org.json.JSONObject(
-                new String(body, java.nio.charset.StandardCharsets.UTF_8));
-            int dnsStatus = json.optInt("Status", -1);
-            if (dnsStatus == 3) return; // NXDOMAIN for this record family/query
-            if (dnsStatus != 0) throw new IOException("WARP DNS resolver status " + dnsStatus);
-            org.json.JSONArray answers = json.optJSONArray("Answer");
-            if (answers == null) return;
-            for (int i = 0; i < answers.length(); i++) {
-                org.json.JSONObject answer = answers.optJSONObject(i);
-                if (answer == null || answer.optInt("type", -1) != type) continue;
-                String data = answer.optString("data", "").trim();
-                if (type == 1 && !isCanonicalIpv4Address(data))
-                    throw new IOException("Invalid IPv4 answer from WARP DNS");
-                if (type == 28 && (!data.contains(":") || !data.matches("[0-9A-Fa-f:.]+")))
-                    throw new IOException("Invalid IPv6 answer from WARP DNS");
-                java.net.InetAddress address;
-                try { address = java.net.InetAddress.getByName(data); }
-                catch (java.net.UnknownHostException invalidRecord) { throw new IOException("Invalid WARP DNS address record", invalidRecord); }
-                found.put(address.getHostAddress(), address);
-                long recordTtl = answer.optLong("TTL", 0L);
-                minTtl[0] = Math.min(minTtl[0], Math.max(0L, recordTtl));
-            }
-        } catch (org.json.JSONException malformed) {
-            throw new IOException("Malformed WARP DNS response", malformed);
-        } finally {
-            connection.disconnect();
-        }
-    }
-
-    private static boolean isCanonicalIpv4Address(String value) {
-        if (value == null) return false;
-        String[] parts = value.split("\\.", -1);
-        if (parts.length != 4) return false;
-        for (String part : parts) {
-            if (part.isEmpty() || (part.length() > 1 && part.charAt(0) == '0')) return false;
-            try {
-                int octet = Integer.parseInt(part);
-                if (octet < 0 || octet > 255) return false;
-            } catch (NumberFormatException invalid) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /** Plain HTTP for the app's own fetches (site list, blocklist, icons), through WARP when it's on. */
