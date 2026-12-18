@@ -184,7 +184,8 @@ public class Home extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
-        col.removeCallbacks(heroTick);   // the picture stops changing while another screen is up (onResume draws Home again)
+        col.removeCallbacks(heroTick);
+        heroGeneration = -1;   // invalidate a tick already leaving the queue
         View f = getCurrentFocus();
         focusKey = null;
         focusPath = null;
@@ -200,7 +201,7 @@ public class Home extends Activity {
      * place is put back until it has held for 3 looks in a row, for 2.5 seconds at most; a touch ends it.
      */
     void restoreScroll(int y, int at, int tries, int held) {
-        if (at != built + touches || tries <= 0) return;
+        if (!uiAlive() || !page.isAttachedToWindow() || at != built + touches || tries <= 0) return;
         boolean there = page.getScrollY() == y;
         if (!there) page.scrollTo(0, y);
         if (!there || held < 3) col.postDelayed(() -> restoreScroll(y, at, tries - 1, there ? held + 1 : 0), 100);
@@ -247,7 +248,10 @@ public class Home extends Activity {
         build();
         skipFocus = false;
         if (keep) restoreFocus(15);
-        else page.post(() -> page.scrollTo(0, y));
+        else {
+            final int expectedBuild = built;
+            page.post(() -> { if (uiAlive() && expectedBuild == built && page.isAttachedToWindow()) page.scrollTo(0, y); });
+        }
     }
 
     // ---- Infinite scroll: the next page of a long list arrives when the page is scrolled to within a screen of its end ----
@@ -266,7 +270,7 @@ public class Home extends Activity {
     /** TV: when a list arrives, the remote opens on its first card (or the Retry button) unless it already moved into the page. */
     void focusContent(View first) {
         if (firstCard == null) firstCard = first;
-        if (!focusFirst) return;
+        if (!uiAlive() || !first.isAttachedToWindow() || !inside(first, col) || !focusFirst) return;
         focusFirst = false;
         if (!inside(getCurrentFocus(), col)) { firstCard.requestFocus(); autoFocus = firstCard; col.setFocusable(false); }
     }
@@ -288,18 +292,22 @@ public class Home extends Activity {
 
     /** The card at the remembered place if it is the same card, else the first card with its key, else whatever sits at the place. Rows that fill in late are waited for. */
     void restoreFocus(int tries) {
-        if (focusKey == null && focusPath == null) return;
+        restoreFocus(tries, built);
+    }
+
+    void restoreFocus(int tries, int expectedBuild) {
+        if (!uiAlive() || expectedBuild != built || focusKey == null && focusPath == null) return;
         View at = col;
         for (int i = 0; focusPath != null && at != null && i < focusPath.length; i++)
             at = at instanceof android.view.ViewGroup && focusPath[i] < ((android.view.ViewGroup) at).getChildCount() ? ((android.view.ViewGroup) at).getChildAt(focusPath[i]) : null;
         if (at == col || (at != null && !at.isFocusable())) at = null;
         View pick = at != null && (focusKey == null || focusKey.equals(at.getTag())) ? at : focusKey != null ? keyed(col, focusKey) : null;
         if (pick == null && tries <= 0) pick = at;   // the card is gone (watched to the end, removed): the same spot
-        if (pick == null && tries > 0) { col.postDelayed(() -> restoreFocus(tries - 1), 100); return; }
+        if (pick == null && tries > 0) { col.postDelayed(() -> restoreFocus(tries - 1, expectedBuild), 100); return; }
         focusKey = null;
         focusPath = null;
         if (pick == null) pick = firstCard;
-        if (pick != null) {
+        if (pick != null && pick.isAttachedToWindow() && inside(pick, col)) {
             page.scrollTo(0, savedScroll);
             pick.requestFocus();
         }
@@ -422,6 +430,7 @@ public class Home extends Activity {
         stepCards = 0;
         focusFirst = false;
         col.removeCallbacks(heroTick);
+        heroGeneration = -1;
         heroBox = null;
         heroImg = heroPending = null;
         heroAt = 0;
@@ -447,7 +456,10 @@ public class Home extends Activity {
         View first = firstCard;
         // at once (a wait showed the focus on the rail for a moment), and again after layout in case it could not take it yet
         if (App.tv && first != null && !skipFocus) {
-            if (!first.requestFocus()) col.post(first::requestFocus);
+            final int expectedBuild = built, expectedTab = tab;
+            if (!first.requestFocus()) col.post(() -> {
+                if (uiAlive() && expectedBuild == built && expectedTab == tab && first.isAttachedToWindow() && inside(first, col)) first.requestFocus();
+            });
             col.setFocusable(false);   // it only held the focus while the page was empty (selectTab)
         }
     }
@@ -711,9 +723,14 @@ public class Home extends Activity {
     LinearLayout heroInfo, heroDots;
     TextView heroName, heroLine, heroAbout;
     ImageView heroPlay;
+    int heroGeneration = -1;
     final Runnable heroTick = new Runnable() {
         @Override public void run() {
-            if (heroItems.size() > 1 && heroBox != null && heroBox.getVisibility() == View.VISIBLE) showHero((heroAt + 1) % heroItems.size());
+            if (!uiAlive() || heroGeneration != built || tab != 0 || heroBox == null || !heroBox.isAttachedToWindow()) {
+                heroGeneration = -1;
+                return;
+            }
+            if (heroItems.size() > 1 && heroBox.getVisibility() == View.VISIBLE) showHero((heroAt + 1) % heroItems.size());
             col.postDelayed(this, HERO_MS);
         }
     };
@@ -737,7 +754,7 @@ public class Home extends Activity {
      * as soon as that has a picture; the rest join the rotation as their rows arrive. Shown once its picture is here.
      */
     void addHero(List<Catalog.Title> list, boolean film) {
-        if (heroBox == null) return;
+        if (!uiAlive() || tab != 0 || heroBox == null) return;
         List<Catalog.Title> into = film ? heroFilms : heroShows;
         for (Catalog.Title t : list) {
             if (into.size() >= 5) break;
@@ -753,6 +770,7 @@ public class Home extends Activity {
             buildHero();
             showHero(0);
             col.removeCallbacks(heroTick);
+            heroGeneration = built;
             col.postDelayed(heroTick, HERO_MS);
         } else {
             drawDots();
@@ -1166,8 +1184,9 @@ public class Home extends Activity {
             col.setDefaultFocusHighlightEnabled(false);
             col.requestFocus();
         }
+        final int requestBuild = built;
         col.post(() -> {
-            if (tab != n) return;
+            if (!uiAlive() || built != requestBuild || tab != n) return;
             col.setAlpha(0f);   // the new page fades in and rises a little
             col.setTranslationY(dp(14));
             Object[] place = places.remove(n);
@@ -1446,7 +1465,11 @@ public class Home extends Activity {
             c.setTextColor(g.equals(now) ? BG : TEXT);
             c.setBackground(rounded(g.equals(now) ? TEXT : CARD, dp(22)));
             focusable(c, dp(22));
-            if (App.tv && g.equals(focusGenre)) { focusGenre = null; c.post(c::requestFocus); }
+            if (App.tv && g.equals(focusGenre)) {
+                focusGenre = null;
+                final int expectedBuild = built;
+                c.post(() -> { if (uiAlive() && expectedBuild == built && c.isAttachedToWindow() && inside(c, col)) c.requestFocus(); });
+            }
             chips.addView(c);
         }
         HorizontalScrollView sc = new HorizontalScrollView(this);
@@ -1503,7 +1526,8 @@ public class Home extends Activity {
         Runnable next = () -> loadPage(type, genre, skip + (anime ? 20 : list.size()), holder, grid, id);
         if (stepCards < STEP_CARDS) { next.run(); return; }   // a source with pages of 20: several at once, the grid is compact
         nextPage = () -> { stepCards = 0; next.run(); };
-        page.postDelayed(this::nearEnd, 300);   // a first page shorter than the screen asks for the next one at once
+        final int expectedBuild = built, expectedTab = tab;
+        page.postDelayed(() -> { if (uiAlive() && expectedBuild == built && expectedTab == tab && page.isAttachedToWindow()) nearEnd(); }, 300);   // a first page shorter than the screen asks for the next one at once
     }
 
     static final int STEP_CARDS = 48;   // posters added per scroll step (a TV row is 8 across)
@@ -1593,7 +1617,7 @@ public class Home extends Activity {
         if (!country.isEmpty()) channelRow(Iptv.flag(country) + "  " + country, Iptv.list("country", country), cols, "country", 0, v -> openIptv("country", country, country, false));
         // Categories and countries (a few hundred cards) come a frame later, so the tab shows up at once
         final int id = built;
-        col.post(() -> { if (id == built && tab == 6) iptvGroups(country); });
+        col.post(() -> { if (uiAlive() && id == built && tab == 6) iptvGroups(country); });
     }
 
     /** A row of channel tiles under its name and count. The All tile shows from `allFrom` channels up (0: always), when there is somewhere to go. */
@@ -2772,7 +2796,11 @@ public class Home extends Activity {
             skipFocus = false;
         });
         if (firstCard == null) firstCard = row;
-        if (App.tv && title.equals(focusSection)) { focusSection = null; row.post(row::requestFocus); }
+        if (App.tv && title.equals(focusSection)) {
+            focusSection = null;
+            final int expectedBuild = built;
+            row.post(() -> { if (uiAlive() && expectedBuild == built && row.isAttachedToWindow() && inside(row, col)) row.requestFocus(); });
+        }
     }
 
     LinearLayout secBox;
@@ -3966,19 +3994,28 @@ public class Home extends Activity {
         states.addState(new int[]{android.R.attr.state_focused}, ring);
         v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x332368A8), states, rounded(ACCENT, radius)));
         v.setOnFocusChangeListener((view, has) -> {
+            if (!uiAlive() || !view.isAttachedToWindow()) return;
             // not a text box, and not a view focused before it has a size (width 0 passed as "small": the search box grew off the screen)
             // only cards on the page grow: the rail's buttons keep their size (grown, the rail cut their rings)
             boolean card = false;
             for (android.view.ViewParent q = view.getParent(); q != null && !card; q = q.getParent()) card = q == col;
             float s = has && card && !(view instanceof EditText) && view.getWidth() > 0 && view.getWidth() < dp(330) ? 1.05f : 1f;
             view.animate().scaleX(s).scaleY(s).translationZ(has ? dp(8) : 0).setDuration(120).start();
-            if (has) view.post(() -> reveal(view));
+            if (has && inside(view, col)) {
+                final int expectedBuild = built;
+                view.post(() -> { if (uiAlive() && expectedBuild == built && view.isAttachedToWindow() && inside(view, col)) reveal(view, expectedBuild); });
+            }
         });
         if (!(v.getBackground() instanceof GradientDrawable) && !(v instanceof FrameLayout)) v.setBackground(rounded(CARD, radius));
     }
 
     // Keep the focused card (grown + ring) fully on screen with a margin, and its row heading visible
     void reveal(View v) {
+        reveal(v, built);
+    }
+
+    void reveal(View v, int expectedBuild) {
+        if (!uiAlive() || expectedBuild != built || v == null || !v.isAttachedToWindow() || !inside(v, col)) return;
         // A delayed focus callback can outlive its card when the rows are rebuilt; the top bar is not part of the page
         View up = v;
         HorizontalScrollView hs = null;
