@@ -2685,7 +2685,10 @@ public class Home extends Activity {
                 value.setText(App.t(R.string.home_version_available, v));
                 whatsNew(v, () -> {
                     if (requestUiAlive(requestTab, requestBuild) && value.isAttachedToWindow())
-                        Update.install(value::setText);
+                        Update.install(status -> {
+                            if (requestUiAlive(requestTab, requestBuild) && value.isAttachedToWindow())
+                                value.setText(status);
+                        });
                 });
             });
         });
