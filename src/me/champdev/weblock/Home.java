@@ -1862,7 +1862,7 @@ public class Home extends Activity {
         if (value == null || value.isEmpty() || value.indexOf('%') >= 0) return false;
         boolean ipv6 = value.indexOf(':') >= 0;
         if (ipv6) {
-            if (!value.matches("[0-9a-fA-F:.]+") || value.indexOf(':') != value.lastIndexOf(':') && value.indexOf(':') < 0) return false;
+            if (!value.matches("[0-9a-fA-F:.]+")) return false;
         } else {
             String[] octets = value.split("\\.", -1);
             if (octets.length != 4) return false;
