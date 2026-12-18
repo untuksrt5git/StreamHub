@@ -1865,6 +1865,15 @@ public class PlayerActivity extends Activity {
         else player.setMediaItem(item.build());
         player.prepare();
         player.play();
+        // Establish this playback as the active history entry once, not on every progress tick.
+        // This clears a previous "completed" marker when the viewer deliberately replays it.
+        Intent historyIntent = getIntent();
+        String historySite = historyIntent.getStringExtra("site");
+        String historySiteUrl = historyIntent.getStringExtra("siteUrl");
+        String historyPageUrl = historyIntent.getStringExtra("pageUrl");
+        String historyTitle = historyIntent.getStringExtra("pageTitle");
+        if (historySite != null && historySiteUrl != null && historyPageUrl != null && historyTitle != null)
+            History.recordCatalogPlayback(historySite, historySiteUrl, historyPageUrl, historyTitle, historyIntent.getStringExtra("image"));
         episodeLine();
         loadSeries();
         showControls();
@@ -3435,7 +3444,7 @@ public class PlayerActivity extends Activity {
         if (player == null) return;
         if (!sessionEnding) {
             player.pause();
-            savePosition();
+            savePosition(true);
         }
     }
 
@@ -3443,7 +3452,9 @@ public class PlayerActivity extends Activity {
      * Remembers where this video is, for Continue watching and the next time it opens: on leaving and every 10 s while it plays.
      * Not a spot under 10 s of a video that was resumed (leaving right after opening must not wipe the saved place).
      */
-    void savePosition() {
+    void savePosition() { savePosition(false); }
+
+    void savePosition(boolean durable) {
         ExoPlayer expectedPlayer = player;
         String positionKey = base;
         if (expectedPlayer == null || positionKey == null || positionKey.isEmpty()) return;
@@ -3459,10 +3470,8 @@ public class PlayerActivity extends Activity {
             // Record only when the caller supplied the page identity, so IPTV/channel playback stays out.
             String site = in.getStringExtra("site"), siteUrl = in.getStringExtra("siteUrl");
             String pageUrl = in.getStringExtra("pageUrl"), pageTitle = in.getStringExtra("pageTitle");
-            if (site != null && siteUrl != null && pageUrl != null && pageTitle != null) {
-                History.recordCatalogPlayback(site, siteUrl, pageUrl, pageTitle, in.getStringExtra("image"));
-                History.savePosition(site, pageTitle, pageUrl, pos, dur);
-            }
+            if (site != null && siteUrl != null && pageUrl != null && pageTitle != null)
+                History.savePosition(site, pageTitle, pageUrl, pos, dur, durable);
         }
     }
 
@@ -3685,7 +3694,7 @@ public class PlayerActivity extends Activity {
     private void beginSessionTeardown() {
         if (sessionEnding) return;
         // Persist the current item before invalidating its generation or releasing ExoPlayer.
-        savePosition();
+        savePosition(true);
         scrobble("stop");
         sessionEnding = true;
         playbackGeneration++;
