@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * Settings, Sources: AnantPlay's index is always offered, added only on request, plus any index added by link. An added index lists
@@ -17,6 +19,7 @@ import java.util.Map;
 public class SourcesActivity extends Home {
     static final List<String> busy = new ArrayList<>();   // indexes and sources being downloaded right now
     static final Map<String, String> indexErrors = new HashMap<>();   // last index-specific diagnostic shown inline
+    final Set<String> tried = new HashSet<>();   // do not auto-retry a failed empty-cache index on every rebuild
 
     @Override boolean tabs() { return false; }
 
@@ -65,7 +68,7 @@ public class SourcesActivity extends Home {
         if (listed.isEmpty()) {
             boolean loading = busy.contains(index);
             secBox.addView(settingRow(R.drawable.ic_refresh, App.t(loading ? R.string.sources_loading : R.string.sources_unreachable), index, null, v -> fetchIndex(index)));
-            if (!loading && !Sources.indexFile(index).exists()) fetchIndex(index);
+            if (!loading && !Sources.indexFile(index).exists() && tried.add(index)) fetchIndex(index);
             return;
         }
         boolean adult = App.prefs.getBoolean("adult", false);
