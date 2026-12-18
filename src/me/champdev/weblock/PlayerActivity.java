@@ -401,6 +401,7 @@ public class PlayerActivity extends Activity {
     }
 
     void showCues(CueGroup group) {
+        if (!playerUiActive() || subtitle == null || group == null) return;
         StringBuilder sb = new StringBuilder();
         for (Cue c : group.cues) {
             if (c.text == null) continue;
@@ -411,6 +412,7 @@ public class PlayerActivity extends Activity {
             for (int i = at; i < sb.length() - 1; i++)
                 if (sb.charAt(i) == '\n' && sb.charAt(i + 1) != '-' && sb.charAt(i + 1) != '\u2013') sb.setCharAt(i, ' ');
         }
+        if (!playerUiActive() || subtitle == null) return;
         if (sb.length() != 0) {
             boolean sinhala = sb.chars().anyMatch(c -> c >= 0x0d80 && c <= 0x0dff);
             if (sinhala != styledSinhala) styleSubtitle(sinhala);
@@ -425,6 +427,10 @@ public class PlayerActivity extends Activity {
 
     private boolean playerUiActive() {
         return player != null && !isFinishing() && !isDestroyed() && !offScreen;
+    }
+
+    private boolean currentPlayerUi(ExoPlayer expected) {
+        return expected != null && player == expected && playerUiActive();
     }
 
     private void styleSubtitle(boolean sinhala) {
@@ -1562,13 +1568,16 @@ public class PlayerActivity extends Activity {
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .setPreferredAudioLanguages(audioLanguages()).setMaxVideoSize(Integer.MAX_VALUE, maxHeight(this)).build());
         player.addAnalyticsListener(stats);
+        final ExoPlayer listenerPlayer = player;
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
+                final int eventGeneration = playbackGeneration;
+                if (!currentPlayerUi(listenerPlayer) || eventGeneration != playbackGeneration) return;
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
-                spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+                if (spinner != null) spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (s == Player.STATE_READY && getIntent().hasExtra("mime")) Iptv.played(channel());
-                if (s == Player.STATE_READY && !scrobbled && player.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
-                if (s == Player.STATE_READY && !subsTried) { subsTried = true; autoSubs(); loadSkips(); }
+                if (s == Player.STATE_READY && !scrobbled && listenerPlayer.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
+                if (s == Player.STATE_READY && !subsTried) { subsTried = true; autoSubs(); loadSkips(listenerPlayer, eventGeneration); }
                 if (s == Player.STATE_ENDED) {
                     resume.remove(base);
                     scrobble("stop");
@@ -1580,16 +1589,19 @@ public class PlayerActivity extends Activity {
 
             // Play and pause by the user (not buffering) go to Simkl; leaving the player sends the stop
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
-                if (scrobbled && !isFinishing()) scrobble(play ? "start" : "pause");
+                if (!currentPlayerUi(listenerPlayer)) return;
+                if (scrobbled) scrobble(play ? "start" : "pause");
             }
 
             @Override public void onIsPlayingChanged(boolean playing) {
+                if (!currentPlayerUi(listenerPlayer)) return;
                 update();
                 updatePip();
                 if (playing) hideAt = System.currentTimeMillis() + 3500; else showControls();
             }
 
             @Override public void onVideoSizeChanged(VideoSize v) {
+                if (!currentPlayerUi(listenerPlayer)) return;
                 measuredFps = 0;
                 fpsMinGapUs = Long.MAX_VALUE;
                 fpsFrames = 0;
@@ -1604,15 +1616,22 @@ public class PlayerActivity extends Activity {
             }
 
             @Override public void onTracksChanged(Tracks t) {
+                if (!currentPlayerUi(listenerPlayer)) return;
                 refreshChips();
             }
 
-            @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) { refreshChips(); }
+            @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) {
+                if (!currentPlayerUi(listenerPlayer)) return;
+                refreshChips();
+            }
 
-            @Override public void onCues(CueGroup group) { showCues(group); }
+            @Override public void onCues(CueGroup group) {
+                if (!currentPlayerUi(listenerPlayer)) return;
+                showCues(group);
+            }
 
             @Override public void onPlayerError(PlaybackException e) {
-                if (player == null || isFinishing() || isDestroyed()) return;
+                if (!currentPlayerUi(listenerPlayer)) return;
                 if (reconnect(e)) return;
                 // Some Nuvio providers expose an extension-labeled endpoint whose bytes are not
                 // a valid MP4/known container. Fall back once to StreamHub's embedded WebView
@@ -1938,20 +1957,38 @@ public class PlayerActivity extends Activity {
             if (zoom == 0 || isFinishing()) return;
             App.main.postDelayed(this, 2000);
             if (player == null || !player.isPlaying()) return;
+            if (!playerUiActive() || player == null || zoom == 0) return;
             if (onTexture) {   // the frame as the decoder gave it (the view's scaling is not in it)
                 android.graphics.Bitmap b = texture.isAvailable() ? texture.getBitmap(160, 90) : null;
-                if (b != null) bars(b);
+                if (b != null) {
+                    try { if (playerUiActive() && zoom != 0) bars(b); }
+                    finally { if (!b.isRecycled()) b.recycle(); }
+                }
                 return;
             }
             if (surface.getWidth() == 0 || !surface.getHolder().getSurface().isValid()) return;
+            final SurfaceView sampledSurface = surface;
+            final ExoPlayer sampledPlayer = player;
+            final int sampledGeneration = playbackGeneration;
             android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(160, 90, android.graphics.Bitmap.Config.ARGB_8888);
             try {
-                android.view.PixelCopy.request(surface, bmp, res -> { if (res == android.view.PixelCopy.SUCCESS) bars(bmp); }, App.main);
-            } catch (RuntimeException ignored) { }   // a protected video cannot be copied: nothing to measure
+                android.view.PixelCopy.request(sampledSurface, bmp, res -> {
+                    try {
+                        if (res == android.view.PixelCopy.SUCCESS && currentPlayerUi(sampledPlayer)
+                                && playbackGeneration == sampledGeneration && zoom != 0 && surface == sampledSurface)
+                            bars(bmp);
+                    } finally {
+                        if (!bmp.isRecycled()) bmp.recycle();
+                    }
+                }, App.main);
+            } catch (RuntimeException ignored) {
+                if (!bmp.isRecycled()) bmp.recycle();
+            }   // a protected video cannot be copied: nothing to measure
         }
     };
 
     void bars(android.graphics.Bitmap b) {
+        if (!playerUiActive() || zoom == 0 || b == null || b.isRecycled()) return;
         int w = b.getWidth(), h = b.getHeight();
         int[] px = new int[w * h], rows = new int[h], cols = new int[w];
         b.getPixels(px, 0, w, 0, 0, w, h);
@@ -2055,6 +2092,7 @@ public class PlayerActivity extends Activity {
 
     /** A notice for `ms`: a reason (why a download is not started) needs time to be read. */
     void say(String s, long ms) {
+        if (!playerUiActive() || notice == null) return;
         notice.setText(s);
         notice.setVisibility(View.VISIBLE);
         App.main.removeCallbacks(hideNotice);
@@ -2064,7 +2102,7 @@ public class PlayerActivity extends Activity {
     final Runnable hideNotice = () -> notice.setVisibility(View.GONE);
 
     void showControls() {
-        if (inPip) return;
+        if (!playerUiActive() || inPip || controls == null) return;
         controls.setVisibility(View.VISIBLE);
         hideAt = System.currentTimeMillis() + (inRow() ? 8000 : 3500);
         refreshChips();
@@ -2072,13 +2110,14 @@ public class PlayerActivity extends Activity {
     }
 
     void hideControls() {
+        if (!playerUiActive() || controls == null || tip == null) return;
         tip.setVisibility(View.GONE);
         rowFocus(false);
         controls.setVisibility(View.GONE);
     }
 
     void update() {
-        if (player == null) return;
+        if (!playerUiActive()) return;
         boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
         playPause.setImageResource(playing ? R.drawable.ic_p_pause : R.drawable.ic_p_play);
         long dur = player.getDuration(), pos = pending >= 0 ? pending : player.getCurrentPosition();
@@ -2577,6 +2616,12 @@ public class PlayerActivity extends Activity {
 
     /** Where the intro, recap and credits are (TheIntroDB, AniSkip), once the title is known. */
     void loadSkips() {
+        if (!playerUiActive()) return;
+        loadSkips(player, playbackGeneration);
+    }
+
+    private void loadSkips(ExoPlayer expectedPlayer, int expectedGeneration) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
         WebActivity page = WebActivity.active;
         Catalog.Title t = seriesInfo != null ? seriesInfo : page != null ? page.show : null;
         if (t == null || skipsAsked || !getIntent().hasExtra("pageTitle")) return;
@@ -2586,7 +2631,10 @@ public class PlayerActivity extends Activity {
         App.io.execute(() -> {
             if (t.tmdb.isEmpty() && t.id.startsWith("tt")) Catalog.fill(t);   // the catalog's detail page has the TMDB id
             List<Skips.Part> found = Skips.find(t, pe == null ? 0 : pe[0], pe == null ? 0 : pe[1]);
-            runOnUiThread(() -> skips = found);
+            runOnUiThread(() -> {
+                if (currentPlayerUi(expectedPlayer) && playbackGeneration == expectedGeneration)
+                    skips = found;
+            });
         });
     }
 
@@ -3353,6 +3401,9 @@ public class PlayerActivity extends Activity {
         // A stopped Activity may be retained (for example while another Activity is on top),
         // so restart them here rather than letting their Runnables keep the old Activity alive.
         if (player != null) {
+            if (spinner != null) spinner.setVisibility(player.getPlaybackState() == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+            if (subtitle != null) showCues(player.getCurrentCues());
+            update();
             App.main.removeCallbacks(tick);
             App.main.post(tick);
             if (zoom != 0) {
@@ -3372,6 +3423,8 @@ public class PlayerActivity extends Activity {
 
     @Override protected void onStop() {
         offScreen = true;
+        if (spinner != null) spinner.setVisibility(View.GONE);
+        if (subtitle != null) subtitle.setVisibility(View.GONE);
         App.main.removeCallbacks(tick);
         App.main.removeCallbacks(barLoop);
         App.main.removeCallbacks(debugTick);
