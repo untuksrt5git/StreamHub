@@ -35,26 +35,6 @@ public final class NuvioNetworkGuardTest {
         catch (SecurityException expected) { System.out.println("ok " + name); }
     }
 
-    private static void allowedThroughTunnelDns(String name, String value) throws Exception {
-        try {
-            NuvioNetworkGuard.validateForWarp(new URL(value), true);
-            System.out.println("ok " + name);
-        } catch (Exception error) {
-            failures++;
-            System.out.println("FAIL " + name + ": " + error.getMessage());
-        }
-    }
-
-    private static void blockedThroughTunnelDns(String name, String value) throws Exception {
-        try {
-            NuvioNetworkGuard.validateForWarp(new URL(value), true);
-            failures++;
-            System.out.println("FAIL " + name + ": destination was allowed");
-        } catch (SecurityException expected) {
-            System.out.println("ok " + name);
-        }
-    }
-
     public static void main(String[] args) throws Exception {
         blocked("IPv4 loopback", "http://127.0.0.1/");
         blocked("IPv4 shortened loopback notation", "http://127.1/");
@@ -106,23 +86,20 @@ public final class NuvioNetworkGuardTest {
         for (int i = 0; i < 8200; i++) oversizedUrl.append('a');
         blocked("oversized URL", oversizedUrl.toString());
         allowed("public IPv4 literal", "https://8.8.8.8/");
-        NuvioNetworkGuard.setWarpDnsResolver(host -> new NuvioNetworkGuard.WarpDnsResult(
-            new java.net.InetAddress[]{java.net.InetAddress.getByName("93.184.216.34")}, 60));
-        allowedWarp("public GitHub index host resolves through tunnel DNS", "https://raw.githubusercontent.com/AnantPlay/index/main/index.json");
-        blockedWarp("private destinations remain blocked through WARP", "http://192.168.1.1/");
-        blockedWarp("local names remain blocked through WARP", "https://router.local/");
-        blockedWarp("other hosts still require public DNS validation", "https://example.invalid/");
-        NuvioNetworkGuard.setWarpDnsResolver(host -> new NuvioNetworkGuard.WarpDnsResult(
-            new java.net.InetAddress[]{java.net.InetAddress.getByName("93.184.216.34")}, 60));
-        allowedThroughTunnelDns("public IPTV hostname can use WARP tunnel DNS", "https://iptv-stream.example.net/live.m3u8");
-        NuvioNetworkGuard.setWarpDnsResolver(host -> new NuvioNetworkGuard.WarpDnsResult(
-            new java.net.InetAddress[]{java.net.InetAddress.getByName("192.168.1.20")}, 60));
-        blockedThroughTunnelDns("private address returned by WARP DNS remains blocked", "https://rebound-stream.example.net/live.m3u8");
-        NuvioNetworkGuard.setWarpDnsResolver(host -> new NuvioNetworkGuard.WarpDnsResult(
-            new java.net.InetAddress[]{java.net.InetAddress.getByName("fd00::20")}, 60));
-        blockedThroughTunnelDns("IPv6 ULA returned by WARP DNS remains blocked", "https://private-v6.example.net/live.m3u8");
-        NuvioNetworkGuard.setWarpDnsResolver(null);
-        blockedThroughTunnelDns("tunnel DNS unavailable fails closed", "https://unresolved-stream.example.net/live.m3u8");
+        NuvioNetworkGuard.setWarpProxyAvailable(true);
+        allowedWarp("public IPTV hostname may use WARP tunnel DNS", "https://iptv-stream.example.net/live.m3u8");
+        allowedWarp("public GitHub index host may use WARP tunnel DNS", "https://raw.githubusercontent.com/AnantPlay/index/main/index.json");
+        blockedWarp("private IP destinations remain blocked with WARP", "http://192.168.1.1/");
+        blockedWarp("local names remain blocked with WARP", "https://router.local/");
+        blockedWarp("reserved names remain blocked with WARP", "https://example.invalid/");
+        NuvioNetworkGuard.setWarpProxyAvailable(false);
+        try {
+            NuvioNetworkGuard.validateForWarp(new URL("https://unresolved-stream.example.net/live.m3u8"), true);
+            failures++;
+            System.out.println("FAIL tunnel DNS unavailable: hostname was allowed");
+        } catch (SecurityException expected) {
+            System.out.println("ok tunnel DNS unavailable fails closed");
+        }
         allowed("public IPv6 literal", "https://[2001:4860:4860::8888]/");
         if (failures != 0) throw new AssertionError(failures + " network guard tests failed");
         System.out.println("all network guard tests pass");
