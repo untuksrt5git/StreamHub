@@ -2284,10 +2284,16 @@ public class PlayerActivity extends Activity {
 
     void pickFromPage(Map<String, String[]> list, String title, String none) {
         WebActivity page = WebActivity.active;
-        if (page == null || list == null || list.isEmpty()) { say(none); return; }
+        if (!playerUiActive() || page == null || page.isFinishing() || page.isDestroyed()
+                || list == null || list.isEmpty()) { say(none); return; }
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         List<String> keys = new ArrayList<>(list.keySet()), labels = new ArrayList<>();
         for (String k : keys) labels.add(list.get(k)[0] + (list.get(k)[1].isEmpty() ? "" : "  \u2713"));
         sheet(title, labels.toArray(new String[0]), (d, i) -> {
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration
+                    || WebActivity.active != page || page.isFinishing() || page.isDestroyed()
+                    || i < 0 || i >= keys.size()) return;
             carryMs = player.getCurrentPosition();
             carryAt = SystemClock.elapsedRealtime();
             carryIdentity = historyIdentityKey();
@@ -2310,6 +2316,9 @@ public class PlayerActivity extends Activity {
 
     // Quality: the best track of each height, plus Auto
     void pickVideo(Tracks tracks) {
+        if (!playerUiActive()) return;
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         // key = height * 1000 + frame rate, so 1080p30 and 1080p60 are two entries; the best bitrate of each is kept
         TreeMap<Integer, TrackSelectionOverride> byKey = new TreeMap<>(Collections.reverseOrder());
         TreeMap<Integer, Integer> bitrate = new TreeMap<>();
@@ -2339,6 +2348,7 @@ public class PlayerActivity extends Activity {
             picks.add(en.getValue());
         }
         sheet(App.t(R.string.player_quality), labels.toArray(new String[0]), (d, i) -> {
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration || i < 0 || i >= picks.size()) return;
             androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO);
             if (picks.get(i) != null) b.addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
@@ -2347,6 +2357,9 @@ public class PlayerActivity extends Activity {
     }
 
     void pickTrack(Tracks tracks, int type, String name, boolean canOff) {
+        if (!playerUiActive()) return;
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         List<String> labels = new ArrayList<>(), plain = new ArrayList<>(), langs = new ArrayList<>();   // plain, langs: the same rows without the check mark, for remembering the pick
         List<Integer> nums = new ArrayList<>();
         List<TrackSelectionOverride> picks = new ArrayList<>();
@@ -2377,9 +2390,11 @@ public class PlayerActivity extends Activity {
         int positionAt = type == C.TRACK_TYPE_TEXT ? labels.size() : -1;
         if (positionAt >= 0) labels.add(App.t(R.string.home_tab_settings));   // size, position, color, background, timing
         sheet(name, labels.toArray(new String[0]), (d, i) -> {
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
             if (i == uploadAt) { subtitleRequest++; subtitleRequestGeneration = playbackGeneration; chooseSubtitleFile(); return; }
             if (i == searchAt) { searchSubs(); return; }
             if (i == positionAt) { subtitleStyle(); return; }
+            if (i < 0 || i >= picks.size()) return;
             // Off keeps a file or track picked before from coming back; a track of the stream replaces a file; either way the next resume does the same
             if (type == C.TRACK_TYPE_TEXT) { subtitleRequest++; subtitleRequestGeneration = playbackGeneration; }
             if (type == C.TRACK_TYPE_TEXT) for (String k : subKeys(false)) {
@@ -2758,7 +2773,7 @@ public class PlayerActivity extends Activity {
     void playEpisode(int season, int episode) {
         if (sessionEnding || isFinishing() || isDestroyed() || season < 1 || episode < 1) return;
         WebActivity page = WebActivity.active;
-        if (page == null) { finish(); return; }
+        if (page == null || page.isFinishing() || page.isDestroyed()) { finish(); return; }
         page.pendingEpisode = new int[]{season, episode};
         Toast.makeText(this, App.t(R.string.player_season_episode, season, episode), Toast.LENGTH_SHORT).show();
         finish();
@@ -2884,9 +2899,14 @@ public class PlayerActivity extends Activity {
 
     /** Search: pick a language (the one picked last, the device's and English first), then a file in it. */
     void searchSubs() {
+        if (!playerUiActive()) return;
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         List<String> codes = Subs.languages(), names = new ArrayList<>();
         for (String c : codes) names.add(Subs.language(c));
         sheet(App.t(R.string.player_subs_language), names.toArray(new String[0]), (d, i) -> {
+                if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration
+                        || i < 0 || i >= codes.size()) return;
                 say(App.t(R.string.player_searching_subs));
                 findSubs(codes.get(i), found -> pickRelease(codes.get(i), found), true);
             });
