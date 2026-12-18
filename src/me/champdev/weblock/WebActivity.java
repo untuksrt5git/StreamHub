@@ -1097,8 +1097,8 @@ public class WebActivity extends Activity {
     }
 
     /** Resolve and validate page-discovered media URLs off the WebView UI thread. */
-    private void validateMediaUrlAsync(String value, Runnable accepted) {
-        if (!safeBridgeUrl(value)) return;
+    private void validateMediaUrlAsync(String value, Bridge context, Runnable accepted) {
+        if (!safeBridgeUrl(value) || context == null || !context.active()) return;
         App.io.execute(() -> {
             boolean allowed;
             try {
@@ -1108,7 +1108,7 @@ public class WebActivity extends Activity {
                 allowed = false;
             }
             if (allowed) App.main.post(() -> {
-                if (!isFinishing() && !isDestroyed()) accepted.run();
+                if (context.active()) accepted.run();
             });
         });
     }
@@ -1130,15 +1130,20 @@ public class WebActivity extends Activity {
         }
     }
 
-    private void handleWebBridgeMessage(String raw, boolean isMainFrame) {
-        if (!isMainFrame || raw == null || raw.length() > 65536) return;
+    private void handleWebBridgeMessage(String raw, boolean isMainFrame, WebView view) {
+        if (!isMainFrame || !webCallbackActive(view) || !resumed || raw == null || raw.length() > 65536) return;
         try {
             JSONObject message = new JSONObject(raw);
             if (message.optInt("__streamhubBridge", 0) != 1) return;
+            String token = message.optString("token", "");
+            if (token.isEmpty() || !token.equals(bridgeToken)) return;
+            int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+            String expectedUrl = view.getUrl();
+            Bridge bridge = new Bridge(view, expectedNavigation, expectedEpisode, expectedUrl, token);
+            if (!bridge.active()) return;
             String name = message.optString("name", "");
             JSONArray args = message.optJSONArray("args");
             if (args == null || args.length() > 4) return;
-            Bridge bridge = new Bridge();
             // Only media metadata can be forwarded from an iframe by WEB_BRIDGE_HOOK.
             // State-changing UI actions remain callable only by the top-level document.
             switch (name) {
@@ -1166,6 +1171,22 @@ public class WebActivity extends Activity {
     }
 
     public class Bridge {
+        private final WebView expectedWeb;
+        private final int expectedNavigation, expectedEpisode;
+        private final String expectedUrl, expectedToken;
+
+        Bridge(WebView view, int nav, int episode, String url, String token) {
+            expectedWeb = view;
+            expectedNavigation = nav;
+            expectedEpisode = episode;
+            expectedUrl = url;
+            expectedToken = token;
+        }
+
+        boolean active() {
+            return bridgeContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl, expectedToken);
+        }
+
         // A frame found server buttons: keep them for the native player's Servers list
         @JavascriptInterface public void servers(String json, int gen) {
             if (json == null || json.length() > 65536) return;
@@ -1173,7 +1194,7 @@ public class WebActivity extends Activity {
                 JSONArray a = new JSONArray(json);
                 App.main.post(() -> {
                     try {
-                        if (gen < listsGen) return;   // an answer to an older scan
+                        if (!active() || gen < listsGen) return;   // an answer to an older scan
                         if (gen > listsGen) { servers.clear(); qualities.clear(); listsGen = gen; }   // the first answer to a newer one starts the lists afresh
                         int limit = Math.min(a.length(), 100);
                         for (int i = 0; i < limit; i++) {
@@ -1198,7 +1219,7 @@ public class WebActivity extends Activity {
 
         // A frame's player exposes a subtitle file it has not downloaded yet (a <track> or its settings).
         @JavascriptInterface public void subtitle(String url, String label, String page) {
-            if (!safeBridgeUrl(url)) return;
+            if (!active() || !safeBridgeUrl(url)) return;
             if (label != null && label.length() > 160) label = label.substring(0, 160);
             final String subtitleLabel = label;
             Map<String, String> h = new HashMap<>();
@@ -1209,12 +1230,12 @@ public class WebActivity extends Activity {
                     h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 }
             } catch (Exception ignored) { }
-            validateMediaUrlAsync(url, () -> sniffer.subtitle(url, subtitleLabel, h));
+            validateMediaUrlAsync(url, this, () -> sniffer.subtitle(url, subtitleLabel, h));
         }
 
         // A real HTML5 <video> element selected this MP4 source. Preserve the signed URL and page origin.
         @JavascriptInterface public void html5(String url, String type, String page) {
-            if (!safeBridgeUrl(url)) return;
+            if (!active() || !safeBridgeUrl(url)) return;
             String clean = url.toLowerCase(java.util.Locale.ROOT);
             boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
@@ -1228,22 +1249,24 @@ public class WebActivity extends Activity {
                     if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 } catch (Exception ignored) { }
             }
-            validateMediaUrlAsync(url, () -> sniffer.html5(url, h));
+            validateMediaUrlAsync(url, this, () -> sniffer.html5(url, h));
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
-            if (!safeBridgeUrl(url)) return;
+            if (!active() || !safeBridgeUrl(url)) return;
             Map<String, String> h = new HashMap<>();
             if (safeBridgeUrl(referer)) h.put("Referer", referer);
             if (safeBridgeUrl(origin)) h.put("Origin", origin);
-            validateMediaUrlAsync(url, () -> sniffer.manifest(url, dash, h));
+            validateMediaUrlAsync(url, this, () -> sniffer.manifest(url, dash, h));
         }
 
         // The page's own frame has finished looking for servers
         @JavascriptInterface public void episodeFound() {
+            if (!active()) return;
             episodeFound = true;
             runOnUiThread(() -> {
+                if (!active()) return;
                 step(App.t(R.string.web_step_play), sorry());
                 if (!holdForEpisode) return;
                 holdForEpisode = false;
@@ -1252,7 +1275,9 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public void scanDone() {
+            if (!active()) return;
             App.main.postDelayed(() -> {
+                if (!active()) return;
                 scanDone = true;
                 if (tryPreferredAudio()) return;   // the page restarts in your language: the hand-off follows with that stream
                 if (handoffWaiting) { App.main.removeCallbacks(waitedHandoff); waitedHandoff.run(); }
@@ -1263,18 +1288,22 @@ public class WebActivity extends Activity {
         // It is deliberately not exposed as a JavascriptInterface callable by arbitrary iframes.
 
         @JavascriptInterface public void searched() {
-            pendingQuery = null;
+            if (active()) pendingQuery = null;
         }
 
         // The title was pressed among the results: its page is next (a single-page site shows it without a new load)
         @JavascriptInterface public void picked() {
+            if (!active()) return;
             pendingPick = null;
             runOnUiThread(() -> {
+                if (!active()) return;
                 int[] ep = episodeAfterLoad;
                 if (ep == null) { hideOpening(); return; }   // the title's page: the rest is yours
                 episodeAfterLoad = null;
                 step(App.t(R.string.web_opening_episode, ep[0], ep[1]), App.t(R.string.web_pick_episode, ep[0], ep[1]));
-                App.main.postDelayed(() -> pressEpisode(ep[0], ep[1]), 4000);
+                App.main.postDelayed(() -> {
+                    if (active()) pressEpisode(ep[0], ep[1]);
+                }, 4000);
             });
         }
 
@@ -1283,7 +1312,7 @@ public class WebActivity extends Activity {
         // and the user-visible WebView download flow.
 
         @JavascriptInterface public void poster(String src) {
-            if (!safeBridgeUrl(src)) return;
+            if (!active() || !safeBridgeUrl(src)) return;
             lastPoster = src;
             lastPosterAt = SystemClock.uptimeMillis();
         }
@@ -1291,7 +1320,7 @@ public class WebActivity extends Activity {
         // Clean video mode: hide page layers over a playing video (a big stutter fix for 4K on weak TV chips)
         /** Called every second while a big video plays on the page (any frame). */
         @JavascriptInterface public void videoPlaying() {
-            Pointer.videoAt = SystemClock.uptimeMillis();
+            if (active()) Pointer.videoAt = SystemClock.uptimeMillis();
         }
 
         @JavascriptInterface public boolean cleanVideo() {
@@ -1305,7 +1334,7 @@ public class WebActivity extends Activity {
 
         // Remote-control clicks aren't touches, so the page tells us which link was clicked
         @JavascriptInterface public void clicked(String href) {
-            if (!safeBridgeUrl(href)) return;
+            if (!active() || !safeBridgeUrl(href)) return;
             lastClicked = href;
             lastClickedAt = SystemClock.uptimeMillis();
         }
