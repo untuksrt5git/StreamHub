@@ -233,6 +233,7 @@ public class Home extends Activity {
      * row (a plain build() starts at the top and the remote lands on the first card, so every change meant scrolling back down).
      */
     void rebuild() {
+        if (!uiAlive()) return;
         View f = getCurrentFocus();
         int y = page.getScrollY();
         boolean keep = App.tv && f != null && inside(f, col);
@@ -414,6 +415,7 @@ public class Home extends Activity {
 
     /** Draws the selected tab. Subclasses (search, category, title) replace this whole method. */
     void build() {
+        if (!uiAlive()) return;
         col.removeAllViews();
         firstCard = null;
         nextPage = null;
@@ -898,7 +900,7 @@ public class Home extends Activity {
 
     void confirmClearFavorites(int n) {
         confirm(App.t(R.string.home_clear_favorites_title), App.t(n == 1 ? R.string.home_clear_favorites_msg_one : R.string.home_clear_favorites_msg_many, n),
-            App.t(R.string.home_clear_all), () -> { Sites.clearFavorites(); build(); toast(App.t(R.string.home_favorites_cleared)); });
+            App.t(R.string.home_clear_all), () -> { if (!uiAlive()) return; Sites.clearFavorites(); build(); toast(App.t(R.string.home_favorites_cleared)); });
     }
 
     // ---- voice input: the device's own speech recognizer (Google TV voice on a TV, the Google app on a phone) ----
@@ -960,7 +962,10 @@ public class Home extends Activity {
     }
 
     void confirm(String title, String message, String yes, Runnable then) {
-        Subs.ask(this, title, new int[]{R.drawable.ic_info}, new String[]{message}, R.drawable.ic_p_check, yes, then);
+        Subs.ask(this, title, new int[]{R.drawable.ic_info}, new String[]{message}, R.drawable.ic_p_check, yes, () -> {
+            if (!uiAlive()) return;
+            then.run();
+        });
     }
 
     /** The words without the symbol some translations put in front of them ("▶  Watch on X", "+  My list"): the icon says it. */
@@ -1093,6 +1098,7 @@ public class Home extends Activity {
 
     /** Every site's cookies (so logins), saved data and cached pages. */
     void clearWebData() {
+        if (!uiAlive()) return;
         android.webkit.CookieManager.getInstance().removeAllCookies(null);
         android.webkit.WebStorage.getInstance().deleteAllData();
         android.webkit.WebView w = new android.webkit.WebView(getApplicationContext());   // the cache is cleared through any WebView
@@ -1998,6 +2004,7 @@ public class Home extends Activity {
     }
 
     void selectWarpDnsProfile(WarpDnsProfile profile) {
+        if (!uiAlive()) return;
         App.prefs.edit().putString("warpDnsProfile", profile.name).putString("warpDns", profile.addresses).apply();
         if (App.prefs.getBoolean("warp", true)) { Warp.stop(); Warp.start(); }
         rebuild();
@@ -2010,8 +2017,8 @@ public class Home extends Activity {
         for (int i = 0; i < custom.size(); i++) labels[i] = custom.get(i).name + "  ·  " + custom.get(i).addresses;
         AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle("Kelola DNS manual");
         if (custom.isEmpty()) builder.setMessage("Belum ada profil DNS manual. Tambahkan profil dengan nama dan alamat IPv4/IPv6.");
-        else builder.setItems(labels, (dialog, which) -> editWarpDnsProfile(custom.get(which)));
-        builder.setPositiveButton("Tambah DNS", (dialog, which) -> editWarpDnsProfile(null))
+        else builder.setItems(labels, (dialog, which) -> { if (uiAlive()) editWarpDnsProfile(custom.get(which)); });
+        builder.setPositiveButton("Tambah DNS", (dialog, which) -> { if (uiAlive()) editWarpDnsProfile(null); })
             .setNegativeButton("Selesai", null).show();
     }
 
@@ -2028,6 +2035,7 @@ public class Home extends Activity {
         if (existing != null) builder.setNeutralButton("Hapus", (dialog, which) -> deleteWarpDnsProfile(existing));
         AlertDialog dialog = builder.create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!uiAlive()) { dialog.dismiss(); return; }
             String profileName = name.getText().toString().trim();
             String list = addresses.getText().toString().trim();
             if (profileName.isEmpty()) { name.setError("Nama profil wajib diisi"); name.requestFocus(); return; }
@@ -2044,6 +2052,7 @@ public class Home extends Activity {
     }
 
     void saveCustomWarpDnsProfiles(WarpDnsProfile old, String name, String addresses) {
+        if (!uiAlive()) return;
         org.json.JSONArray saved = new org.json.JSONArray();
         for (WarpDnsProfile profile : warpDnsProfiles()) {
             if (profile.builtin || (old != null && profile.name.equals(old.name))) continue;
@@ -2059,6 +2068,7 @@ public class Home extends Activity {
     }
 
     void deleteWarpDnsProfile(WarpDnsProfile profile) {
+        if (!uiAlive()) return;
         org.json.JSONArray saved = new org.json.JSONArray();
         for (WarpDnsProfile item : warpDnsProfiles()) {
             if (item.builtin || item.name.equals(profile.name)) continue;
@@ -2495,6 +2505,7 @@ public class Home extends Activity {
         codes.add(1, "-");
         for (String c : codes) names.add(c.isEmpty() ? App.t(R.string.warp_dns_auto) : c.equals("-") ? App.t(R.string.home_off) : new java.util.Locale("", c).getDisplayCountry());
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_region)).setItems(names.toArray(new String[0]), (d, i) -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putString("region", codes.get(i)).apply();
             rebuild();
         }).show();
@@ -2505,6 +2516,7 @@ public class Home extends Activity {
         String[] names = new String[caps.length];
         for (int i = 0; i < caps.length; i++) names[i] = caps[i] == 0 ? App.t(R.string.home_auto_value, PlayerActivity.heightLabel(PlayerActivity.autoMaxHeight(this))) : PlayerActivity.heightLabel(caps[i]);
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_max_quality)).setItems(names, (d, i) -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putInt("maxQuality", caps[i]).apply();
             rebuild();
         }).show();
@@ -2527,6 +2539,7 @@ public class Home extends Activity {
         String[] names = new String[codes.size()];
         for (int i = 0; i < names.length; i++) names[i] = audioLanguageName(codes.get(i)) + (codes.get(i).equals(now) ? "  \u2713" : "");
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_audio_language)).setItems(names, (d, i) -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putString("audioLang", codes.get(i)).apply();
             rebuild();
         }).show();
