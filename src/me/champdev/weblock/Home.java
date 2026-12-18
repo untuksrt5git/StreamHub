@@ -962,8 +962,9 @@ public class Home extends Activity {
     }
 
     void confirm(String title, String message, String yes, Runnable then) {
+        final int requestTab = tab, requestBuild = built;
         Subs.ask(this, title, new int[]{R.drawable.ic_info}, new String[]{message}, R.drawable.ic_p_check, yes, () -> {
-            if (!uiAlive()) return;
+            if (!requestUiAlive(requestTab, requestBuild)) return;
             then.run();
         });
     }
@@ -2498,6 +2499,7 @@ public class Home extends Activity {
 
     /** Whose movies and series lead Home: found by itself, picked from the countries we have lists for, or off. */
     void regionDialog() {
+        final int requestTab = tab, requestBuild = built;
         List<String> codes = new ArrayList<>(), names = new ArrayList<>();
         for (String row : Catalog.LOCAL) codes.add(row.substring(0, 2));
         codes.sort(java.util.Comparator.comparing(c -> new java.util.Locale("", c).getDisplayCountry()));
@@ -2505,18 +2507,19 @@ public class Home extends Activity {
         codes.add(1, "-");
         for (String c : codes) names.add(c.isEmpty() ? App.t(R.string.warp_dns_auto) : c.equals("-") ? App.t(R.string.home_off) : new java.util.Locale("", c).getDisplayCountry());
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_region)).setItems(names.toArray(new String[0]), (d, i) -> {
-            if (!uiAlive()) return;
+            if (!requestUiAlive(requestTab, requestBuild)) return;
             App.prefs.edit().putString("region", codes.get(i)).apply();
             rebuild();
         }).show();
     }
 
     void qualityDialog() {
+        final int requestTab = tab, requestBuild = built;
         int[] caps = PlayerActivity.QUALITY_CAPS;
         String[] names = new String[caps.length];
         for (int i = 0; i < caps.length; i++) names[i] = caps[i] == 0 ? App.t(R.string.home_auto_value, PlayerActivity.heightLabel(PlayerActivity.autoMaxHeight(this))) : PlayerActivity.heightLabel(caps[i]);
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_max_quality)).setItems(names, (d, i) -> {
-            if (!uiAlive()) return;
+            if (!requestUiAlive(requestTab, requestBuild)) return;
             App.prefs.edit().putInt("maxQuality", caps[i]).apply();
             rebuild();
         }).show();
@@ -2532,6 +2535,7 @@ public class Home extends Activity {
 
     /** The audio language every video starts in when it has it (the same choice the player's Audio button remembers). */
     void audioLanguageDialog() {
+        final int requestTab = tab, requestBuild = built;
         List<String> codes = new ArrayList<>(java.util.Arrays.asList("", PlayerActivity.ORIGINAL));
         codes.addAll(java.util.Arrays.asList(AUDIO_LANGS));
         String now = App.prefs.getString("audioLang", "");
@@ -2539,7 +2543,7 @@ public class Home extends Activity {
         String[] names = new String[codes.size()];
         for (int i = 0; i < names.length; i++) names[i] = audioLanguageName(codes.get(i)) + (codes.get(i).equals(now) ? "  \u2713" : "");
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_audio_language)).setItems(names, (d, i) -> {
-            if (!uiAlive()) return;
+            if (!requestUiAlive(requestTab, requestBuild)) return;
             App.prefs.edit().putString("audioLang", codes.get(i)).apply();
             rebuild();
         }).show();
