@@ -238,7 +238,7 @@ func tunnelDNS(raw string) []netip.Addr {
 			continue
 		}
 		ip = ip.Unmap()
-		if !isPublicDestinationIP(ip) {
+		if ip.Is4In6() || !isPublicDestinationIP(ip) {
 			log("WARP DNS profile rejected resolver " + value + ": resolver must be a public unicast IP")
 			continue
 		}
