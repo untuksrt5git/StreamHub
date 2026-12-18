@@ -123,6 +123,12 @@ final class History {
         return "";
     }
 
+    /** Add catalog episode coordinates when the page URL/title does not expose them. */
+    static String withEpisode(String rawTitle, int season, int number) {
+        if (rawTitle == null || number <= 0 || !episode("", rawTitle).isEmpty()) return rawTitle == null ? "" : rawTitle;
+        return rawTitle + (season > 0 ? " S" + season : "") + " E" + number;
+    }
+
     private static String sessionKey(String site, String title, String catalogId) {
         return catalogId != null && !catalogId.isEmpty() ? "id:" + catalogId : "site:" + site + "|title:" + same(title);
     }
