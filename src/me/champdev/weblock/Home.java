@@ -2415,7 +2415,7 @@ public class Home extends Activity {
                 runOnUiThread(() -> {
                     if (!uiAlive()) return;
                     toast(App.t(changed ? R.string.sources_updated : R.string.sources_current));
-                    if (changed && tab == 8) build();
+                    if (changed && tab == SETTINGS) build();
                 });
             });
         }));
