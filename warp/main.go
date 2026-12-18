@@ -113,6 +113,10 @@ func main() {
 	}
 	fmt.Printf("READY %d\n", ln.Addr().(*net.TCPAddr).Port)
 	px := &proxy{tnet: tnet, dns: tunnelDNS(os.Getenv("WARP_TUN_DNS"))}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WARP_TUN_DNS_MODE")), "ublockdns") {
+		px.userDNS = &userDNS{tnet: tnet, bootstrap: px.dns}
+		log("user DNS mode: uBlockDNS DoT primary, DoH fallback; bootstrap DNS is separate")
+	}
 	tr := &http.Transport{DialContext: px.dialPublic, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second}
 	px.rp = &httputil.ReverseProxy{
 		Director: func(*http.Request) {},
@@ -380,7 +384,7 @@ const warpTransportErrorHeader = "X-StreamHub-Warp-Error"
 type proxy struct {
 	tnet *netstack.Net
 	rp   *httputil.ReverseProxy
-	dns  []netip.Addr // the same explicit resolver list installed in the WARP netstack
+	dns  []netip.Addr // bootstrap resolvers for WARP endpoint discovery\n\tuserDNS *userDNS // optional encrypted resolver for user destination lookups
 }
 
 // stripWarpTransportMarker removes a header that an untrusted origin could
@@ -419,25 +423,29 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 		}
 		return conn, nil
 	}
-	ips, err := lookupWithDNSServers(ctx, host, p.dns, 8*time.Second, 2*time.Second,
-		func(dnsCtx context.Context, name string, server netip.Addr) ([]netip.Addr, error) {
-			resolver := &net.Resolver{PreferGo: true, Dial: func(dialCtx context.Context, dnsNetwork, _ string) (net.Conn, error) {
-				return p.tnet.DialContext(dialCtx, dnsNetwork, net.JoinHostPort(server.String(), "53"))
-			}}
-			started := time.Now()
-			answers, lookupErr := resolver.LookupNetIP(dnsCtx, "ip", name)
-			elapsed := time.Since(started).Milliseconds()
-			if lookupErr != nil {
-				log(fmt.Sprintf("destination DNS %s for %s failed (%d ms): %s", server, name, elapsed, short(lookupErr)))
-			} else {
-				values := make([]string, 0, len(answers))
-				for _, answer := range answers {
-					values = append(values, answer.String())
+	var ips []netip.Addr
+	var err error
+	if p.userDNS != nil {
+		ips, err = p.userDNS.lookup(ctx, host)
+	} else {
+		ips, err = lookupWithDNSServers(ctx, host, p.dns, 8*time.Second, 2*time.Second,
+			func(dnsCtx context.Context, name string, server netip.Addr) ([]netip.Addr, error) {
+				resolver := &net.Resolver{PreferGo: true, Dial: func(dialCtx context.Context, dnsNetwork, _ string) (net.Conn, error) {
+					return p.tnet.DialContext(dialCtx, dnsNetwork, net.JoinHostPort(server.String(), "53"))
+				}}
+				started := time.Now()
+				answers, lookupErr := resolver.LookupNetIP(dnsCtx, "ip", name)
+				elapsed := time.Since(started).Milliseconds()
+				if lookupErr != nil {
+					log(fmt.Sprintf("destination bootstrap DNS %s for %s failed (%d ms): %s", server, name, elapsed, short(lookupErr)))
+				} else {
+					values := make([]string, 0, len(answers))
+					for _, answer := range answers { values = append(values, answer.String()) }
+					log(fmt.Sprintf("destination DNS %s for %s: %s (%d ms)", server, name, strings.Join(values, " "), elapsed))
 				}
-				log(fmt.Sprintf("destination DNS %s for %s: %s (%d ms)", server, name, strings.Join(values, " "), elapsed))
-			}
-			return answers, lookupErr
-		})
+				return answers, lookupErr
+			})
+	}
 	if err != nil {
 		log("destination " + host + " DNS failed: " + short(err))
 		return nil, fmt.Errorf("DNS lookup for destination host %q failed: %w", host, err)
