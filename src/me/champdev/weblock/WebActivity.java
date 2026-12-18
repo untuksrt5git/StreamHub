@@ -188,7 +188,10 @@ public class WebActivity extends Activity {
             String name = getIntent().getStringExtra("name"), poster = getIntent().getStringExtra("poster");
             if (!History.isTmdb(image) && name != null && poster != null && poster.startsWith("http")
                 && History.same(History.titleOf(o.optString("title"), site)).equals(History.same(name))) image = poster;
-            History.record(site, siteUrl, web.getUrl(), o.optString("title"), image);
+            Intent pageIntent = getIntent();
+            String catalogId = History.catalogId(pageIntent.getStringExtra("imdb"), pageIntent.getStringExtra("tmdb"),
+                pageIntent.getStringExtra("historyCatalogId"));
+            History.record(site, siteUrl, web.getUrl(), o.optString("title"), image, catalogId);
         } catch (Exception ignored) { }
     });
 
@@ -761,7 +764,9 @@ public class WebActivity extends Activity {
             .putExtra("subHeaders", new JSONObject(sniffer.subHeaders).toString())
             .putExtra("pageTitle", String.valueOf(web.getTitle())).putExtra("pageUrl", String.valueOf(web.getUrl())).putExtra("site", site)
             .putExtra("siteUrl", siteUrl).putExtra("image", lastPoster)
-            .putExtra("imdb", in.getStringExtra("imdb")).putExtra("series", in.getBooleanExtra("series", false))
+            .putExtra("imdb", in.getStringExtra("imdb")).putExtra("tmdb", in.getStringExtra("tmdb"))
+            .putExtra("historyCatalogId", in.getStringExtra("historyCatalogId"))
+            .putExtra("series", in.getBooleanExtra("series", false))
             .putExtra("season", in.getIntExtra("season", 0)).putExtra("episode", in.getIntExtra("episode", 0)), REQ_PLAY);
     }
 
