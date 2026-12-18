@@ -146,7 +146,7 @@ public class WebActivity extends Activity {
     WebChromeClient.FileChooserParams fileParams;
     WebView fileWeb;
     String fileUrl;
-    int fileNavigationGeneration;
+    int fileNavigationGeneration, fileEpisodeGeneration, pageEpisodeGeneration;
     final List<PendingPageDialog> pageDialogs = new ArrayList<>();
     final List<WebView> popupProbes = new ArrayList<>();
     final List<Runnable> popupCallbacks = new ArrayList<>();
@@ -238,6 +238,7 @@ public class WebActivity extends Activity {
             fileWeb = v;
             fileUrl = v.getUrl();
             fileNavigationGeneration = navigationGeneration;
+            fileEpisodeGeneration = pageEpisodeGeneration;
             openChooser();
             return true;
         }
@@ -945,6 +946,7 @@ public class WebActivity extends Activity {
      */
     void openEpisode(int season, int episode, String fallback) {
         if (season < 1 || episode < 1 || !webCallbackActive(web) || !resumed) return;
+        pageEpisodeGeneration++;
         final WebView expectedWeb = web;
         final int expectedRequest = ++episodeRequestGeneration;
         sniffer.switching();
@@ -1461,6 +1463,7 @@ public class WebActivity extends Activity {
     boolean fileContextActive() {
         return fileCb != null && fileWeb != null && webCallbackActive(fileWeb)
             && fileNavigationGeneration == navigationGeneration
+            && fileEpisodeGeneration == pageEpisodeGeneration
             && java.util.Objects.equals(fileUrl, fileWeb.getUrl());
     }
 
