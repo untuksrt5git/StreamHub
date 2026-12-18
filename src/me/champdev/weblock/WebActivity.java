@@ -2048,9 +2048,7 @@ public class WebActivity extends Activity {
             deferredPageFinished = false;
             deferredPageFinishedUrl = null;
             if (navigation == navigationGeneration && samePage(web, url)) {
-                if (pendingEpisode != null || pendingServer != null || episodeResolutionResume)
-                    resumePendingEpisode();
-                else processPageFinished(web, url, navigation, episodeRequestGeneration);
+                processPageFinished(web, url, navigation, episodeRequestGeneration);
                 return;
             }
         }
@@ -2127,6 +2125,12 @@ public class WebActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (pageReady && (playAfterLoad || episodeAfterLoad != null) && web != null
+                && web.getUrl() != null) {
+            deferredPageFinished = true;
+            deferredPageFinishedUrl = web.getUrl();
+            deferredPageFinishedNavigation = navigationGeneration;
+        }
         if (episodeResolutionPending) episodeResolutionResume = true;
         episodeRequestGeneration++;
         pendingDownload = null;
