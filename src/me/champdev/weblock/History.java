@@ -249,7 +249,8 @@ final class History {
         Entry best = null;
         for (Entry e : list()) {
             boolean sameItem = catalogId != null && !catalogId.isEmpty()
-                ? catalogId.equals(e.catalogId) : same(e.title).equals(key);
+                ? catalogId.equals(e.catalogId) || (e.catalogId.isEmpty() && same(e.title).equals(key))
+                : same(e.title).equals(key);
             if (e.posAt > 0 && e.posEpisode.equals(ep) && sameItem && (best == null || e.posAt > best.posAt)) best = e;
         }
         return best == null ? 0 : best.pos;
@@ -265,7 +266,8 @@ final class History {
         String key = same(title);
         for (Entry e : list) {
             boolean sameItem = catalogId != null && !catalogId.isEmpty()
-                ? catalogId.equals(e.catalogId) : same(e.title).equals(key);
+                ? catalogId.equals(e.catalogId) || (e.catalogId.isEmpty() && same(e.title).equals(key))
+                : same(e.title).equals(key);
             if (e.episode == null || !sameItem) continue;
             Matcher m = SEASON_EP.matcher(e.episode);
             if (!m.find()) continue;
