@@ -693,6 +693,10 @@ public class WebActivity extends Activity {
                 if (!webCallbackActive(v)) return;
                 cancelCaptureCallbacks();
                 cancelPageActionCallbacks();
+                cancelOpeningGiveUp();
+                App.main.removeCallbacks(waitedHandoff);
+                handoffWaiting = false;
+                disposePopupProbes();
                 navigationGeneration++;
                 pageReady = false;
                 deferredPageFinished = false;
@@ -1078,6 +1082,8 @@ public class WebActivity extends Activity {
     void openEpisode(int season, int episode, String fallback) {
         if (season < 1 || episode < 1 || !webCallbackActive(web) || !resumed) return;
         pageEpisodeGeneration++;
+        App.main.removeCallbacks(waitedHandoff);
+        handoffWaiting = false;
         final WebView expectedWeb = web;
         final int expectedRequest = ++episodeRequestGeneration;
         sniffer.switching();
@@ -1833,6 +1839,11 @@ public class WebActivity extends Activity {
      * The backdrop goes up (or says the next thing the app is doing) and the 40 s wait starts over; if nothing moves on it comes down
      * by itself, with `giveUp` as a note. Not after you looked at the page, until the app starts something new.
      */
+    private void cancelOpeningGiveUp() {
+        App.main.removeCallbacks(openingGiveUp);
+        openingGiveUp = () -> { };
+    }
+
     void step(String text, String giveUp) {
         step("load", text, giveUp);
     }
@@ -2263,6 +2274,9 @@ public class WebActivity extends Activity {
         resumed = false;
         cancelCaptureCallbacks();
         cancelPageActionCallbacks();
+        cancelOpeningGiveUp();
+        App.main.removeCallbacks(waitedHandoff);
+        handoffWaiting = false;
         if (pageReady && (playAfterLoad || episodeAfterLoad != null) && web != null
                 && web.getUrl() != null) {
             deferredPageFinished = true;
@@ -2393,10 +2407,13 @@ public class WebActivity extends Activity {
     }
 
     private void postPopupCallback(Runnable action, long delay) {
+        final WebView expectedWeb = web;
+        final int nav = navigationGeneration, episode = episodeRequestGeneration;
+        final String url = expectedWeb == null ? null : expectedWeb.getUrl();
         final Runnable[] self = new Runnable[1];
         self[0] = () -> {
             popupCallbacks.remove(self[0]);
-            if (!destroying) action.run();
+            if (pageContextActive(expectedWeb, nav, episode, url)) action.run();
         };
         popupCallbacks.add(self[0]);
         App.main.postDelayed(self[0], Math.max(0L, delay));
@@ -2464,7 +2481,9 @@ public class WebActivity extends Activity {
         if (active == this) active = null;
         Warp.route(true);
         App.main.removeCallbacks(capture);
-        App.main.removeCallbacks(openingGiveUp);
+        cancelOpeningGiveUp();
+        App.main.removeCallbacks(waitedHandoff);
+        handoffWaiting = false;
         pendingDownload = null;
         storagePermissionRequestActive = false;
         storagePermissionResultReady = false;
