@@ -32,22 +32,32 @@ type userDNS struct {
 }
 
 func (d *userDNS) lookup(ctx context.Context, name string) ([]netip.Addr, error) {
-	ips, err := d.lookupDoT(ctx, name)
-	if err == nil && len(ips) > 0 {
+	return resolveWithProtocols(ctx, name,
+		func(c context.Context, n string) ([]netip.Addr,error) { return d.lookupDoT(c,n) },
+		func(c context.Context, n string) ([]netip.Addr,error) { return d.lookupDoH(c,n) })
+}
+
+// resolveWithProtocols makes the protocol order explicit and deliberately has
+// no third/general-resolver callback: DoT failure permits only the DoH fallback.
+func resolveWithProtocols(ctx context.Context, name string,
+	dot func(context.Context,string)([]netip.Addr,error),
+	doh func(context.Context,string)([]netip.Addr,error)) ([]netip.Addr,error) {
+	ips, err := dot(ctx,name)
+	if err == nil && len(ips)>0 {
 		log("uBlockDNS DoT answered " + name + ": " + addrStrings(ips))
-		return ips, nil
+		return ips,nil
 	}
-	dotErr := err
-	if dotErr == nil { dotErr = errors.New("DoT returned no A/AAAA addresses") }
+	dotErr:=err
+	if dotErr==nil { dotErr=errors.New("DoT returned no A/AAAA addresses") }
 	log("uBlockDNS DoT failed for " + name + ": " + short(dotErr) + "; trying DoH")
-	ips, dohErr := d.lookupDoH(ctx, name)
-	if dohErr == nil && len(ips) > 0 {
+	ips,dohErr:=doh(ctx,name)
+	if dohErr==nil && len(ips)>0 {
 		log("uBlockDNS DoH answered " + name + ": " + addrStrings(ips))
-		return ips, nil
+		return ips,nil
 	}
-	if dohErr == nil { dohErr = errors.New("DoH returned no A/AAAA addresses") }
+	if dohErr==nil { dohErr=errors.New("DoH returned no A/AAAA addresses") }
 	log("uBlockDNS DoT and DoH failed for " + name + ": DoT: " + short(dotErr) + "; DoH: " + short(dohErr))
-	return nil, fmt.Errorf("uBlockDNS lookup failed (DoT: %v; DoH: %v)", dotErr, dohErr)
+	return nil,fmt.Errorf("uBlockDNS lookup failed (DoT: %v; DoH: %v)",dotErr,dohErr)
 }
 
 func addrStrings(ips []netip.Addr) string {
@@ -58,13 +68,16 @@ func addrStrings(ips []netip.Addr) string {
 
 // endpointIPs uses only bootstrap resolvers and always sends their packets via tnet.
 func (d *userDNS) endpointIPs(ctx context.Context, host string) ([]netip.Addr, error) {
-	return lookupWithDNSServers(ctx, host, d.bootstrap, 5*time.Second, 2*time.Second,
+	ips, err := lookupWithDNSServers(ctx, host, d.bootstrap, 5*time.Second, 2*time.Second,
 		func(qctx context.Context, name string, server netip.Addr) ([]netip.Addr, error) {
 			r := &net.Resolver{PreferGo:true, Dial:func(c context.Context, network, _ string) (net.Conn,error) {
 				return d.tnet.DialContext(c, network, net.JoinHostPort(server.String(), "53"))
 			}}
 			return r.LookupNetIP(qctx, "ip", name)
 		})
+	if err != nil { return nil,err }
+	if err=validatePublicAnswers(ips); err != nil { return nil,fmt.Errorf("unsafe uBlockDNS endpoint bootstrap answers: %w",err) }
+	return ips,nil
 }
 
 func (d *userDNS) lookupDoT(ctx context.Context, name string) ([]netip.Addr, error) {
@@ -111,7 +124,7 @@ func (d *userDNS) lookupDoH(ctx context.Context, name string) ([]netip.Addr, err
 			if doErr != nil { failures = append(failures, server.String()+": "+short(doErr)); break }
 			body, readErr := io.ReadAll(io.LimitReader(resp.Body, 65537))
 			resp.Body.Close()
-			if resp.StatusCode != http.StatusOK || readErr != nil || len(body) > 65536 {
+			if resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "application/dns-message") || readErr != nil || len(body) > 65536 {
 				failures = append(failures, server.String()+": DoH HTTP "+resp.Status+" "+fmt.Sprint(readErr)); break
 			}
 			ips, parseErr := parseDNSResponse(body, binary.BigEndian.Uint16(packet[:2]), qtype)
@@ -144,7 +157,7 @@ func queryDNSStream(ctx context.Context, conn net.Conn, name string) ([]netip.Ad
 		packet,err:=makeDNSQuery(name,qtype); if err!=nil{return nil,err}
 		if deadline,ok:=ctx.Deadline(); ok { conn.SetDeadline(deadline) }
 		var size [2]byte; binary.BigEndian.PutUint16(size[:],uint16(len(packet)))
-		if _,err=conn.Write(append(size[:],packet...)); err!=nil{return nil,err}
+		if err=writeDNSAll(conn,append(size[:],packet...)); err!=nil{return nil,err}
 		if _,err=io.ReadFull(conn,size[:]); err!=nil{return nil,err}
 		n:=int(binary.BigEndian.Uint16(size[:])); if n<12 || n>65535{return nil,errors.New("invalid DoT DNS frame length")}
 		response:=make([]byte,n); if _,err=io.ReadFull(conn,response); err!=nil{return nil,err}
@@ -201,4 +214,14 @@ func readDNSName(msg []byte, start int) (string,int,error) {
 		labels=append(labels,string(msg[pos:pos+n])); pos+=n; hops++
 	}
 	return strings.Join(labels,"."),next,nil
+}
+
+func writeDNSAll(w io.Writer, b []byte) error {
+	for len(b)>0 {
+		n,err:=w.Write(b)
+		if err!=nil{return err}
+		if n<=0{return io.ErrShortWrite}
+		b=b[n:]
+	}
+	return nil
 }
