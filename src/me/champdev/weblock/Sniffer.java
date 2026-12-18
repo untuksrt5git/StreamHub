@@ -155,8 +155,12 @@ final class Sniffer {
     private final Map<String, Object> probeLocks = new java.util.concurrent.ConcurrentHashMap<>();
 
     void request(String url, Map<String, String> headers) {
-        final int expectedGeneration = generation;
+        request(url, headers, generation);
+    }
+
+    void request(String url, Map<String, String> headers, int expectedGeneration) {
         String p = path(url);
+        if (generation != expectedGeneration) return;
         if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
         boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
         if (hls || dash || flv) manifest(url, dash, headers, expectedGeneration);
