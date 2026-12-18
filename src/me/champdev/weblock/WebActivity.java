@@ -148,6 +148,7 @@ public class WebActivity extends Activity {
     String fileUrl;
     int fileNavigationGeneration, fileEpisodeGeneration, pageEpisodeGeneration;
     PendingDownload pendingDownload;
+    private boolean storagePermissionRequestActive, storagePermissionResultReady, storagePermissionGranted;
 
     final class PendingDownload {
         final WebView expectedWeb;
@@ -1245,11 +1246,15 @@ public class WebActivity extends Activity {
         if (!request.active()) return;
         if (Build.VERSION.SDK_INT < 29 && !granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
             pendingDownload = request;
+            storagePermissionRequestActive = true;
+            storagePermissionResultReady = false;
             try {
                 requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
                 toast(App.t(R.string.web_allow_storage));
             } catch (Exception e) {
                 pendingDownload = null;
+                storagePermissionRequestActive = false;
+                storagePermissionResultReady = false;
                 toast(App.t(R.string.web_download_failed, e.getMessage()));
             }
             return;
@@ -1310,12 +1315,24 @@ public class WebActivity extends Activity {
     @Override public void onRequestPermissionsResult(int req, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(req, permissions, results);
         if (req != REQ_STORAGE) return;
+        storagePermissionRequestActive = false;
+        storagePermissionResultReady = true;
+        storagePermissionGranted = results != null && results.length > 0
+            && results[0] == PackageManager.PERMISSION_GRANTED
+            && granted(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        finishStoragePermissionResult();
+    }
+
+    private void finishStoragePermissionResult() {
+        if (!storagePermissionResultReady || !resumed) return;
+        storagePermissionResultReady = false;
         PendingDownload request = pendingDownload;
         pendingDownload = null;
         if (request == null || !request.active()) return;
-        if (results != null && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED
-                && granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) startDownload(request);
+        if (storagePermissionGranted && granted(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+            startDownload(request);
         else toast(App.t(R.string.web_download_failed, "Izin penyimpanan ditolak"));
+        storagePermissionGranted = false;
     }
 
     /** Types the title into the site's search box (assets/autosearch.js); the page calls AnantPlay.searched() once it has. */
@@ -2190,7 +2207,7 @@ public class WebActivity extends Activity {
         }
         if (episodeResolutionPending) episodeResolutionResume = true;
         episodeRequestGeneration++;
-        pendingDownload = null;
+        if (!storagePermissionRequestActive) pendingDownload = null;
         cancelPageDialogs();
         disposePopupProbes();
         if (fullscreen != null) chrome.onHideCustomView();
@@ -2221,6 +2238,7 @@ public class WebActivity extends Activity {
             progress.setVisibility(web.getProgress() < 100 ? View.VISIBLE : View.GONE);
         }
         resumePageCallbacks();
+        finishStoragePermissionResult();
         if (pendingFileResultReady) {
             Uri[] result = pendingFileUris;
             pendingFileUris = null;
@@ -2374,6 +2392,9 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(capture);
         App.main.removeCallbacks(openingGiveUp);
         pendingDownload = null;
+        storagePermissionRequestActive = false;
+        storagePermissionResultReady = false;
+        storagePermissionGranted = false;
         cancelFileChooser();
         cancelPageDialogs();
         disposePopupProbes();
