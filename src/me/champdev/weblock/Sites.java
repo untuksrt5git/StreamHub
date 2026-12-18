@@ -88,12 +88,12 @@ final class Sites {
     static String hostOf(String url) {
         String host = Uri.parse(url).getHost();
         if (host == null) return "";
-        host = host.toLowerCase(java.util.Locale.ROOT).replaceFirst("^www\\\\.", "").replaceFirst("\\\\.$", "");
+        host = host.toLowerCase(java.util.Locale.ROOT).replaceFirst("^www\\.", "").replaceFirst("\\.$", "");
         org.json.JSONObject aliases = deeplinks().optJSONObject("@aliases");
         for (int i = 0; aliases != null && i < 4; i++) {
             String next = aliases.optString(host, "");
             if (next.isEmpty()) break;
-            host = next.toLowerCase(java.util.Locale.ROOT).replaceFirst("^www\\\\.", "").replaceFirst("\\\\.$", "");
+            host = next.toLowerCase(java.util.Locale.ROOT).replaceFirst("^www\\.", "").replaceFirst("\\.$", "");
         }
         return host;
     }
