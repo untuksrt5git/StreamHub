@@ -2,6 +2,7 @@ package me.champdev.weblock;
 
 import android.content.Context;
 import android.net.Uri;
+import android.util.Log;
 import android.webkit.CookieManager;
 import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
@@ -30,6 +31,7 @@ final class PublicMediaDataSource implements DataSource {
     private InputStream input;
     private Uri openedUri;
     private long bytesRemaining = C.LENGTH_UNSET;
+    private static final String TAG = "StreamHubMedia";
 
     PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers) {
         this.context = context.getApplicationContext();
@@ -57,6 +59,9 @@ final class PublicMediaDataSource implements DataSource {
         closeQuietly();
         URL original = new URL(spec.uri.toString());
         URL target = original;
+        String requestKind = requestKind(original);
+        Log.d(TAG, "open kind=" + requestKind + " initialHost=" + safeHost(original)
+            + " range=" + rangeLabel(spec));
         int method = spec.httpMethod;
         byte[] body = spec.httpBody;
         for (int hop = 0; ; hop++) {
@@ -78,10 +83,14 @@ final class PublicMediaDataSource implements DataSource {
                 // WebView cookies are session credentials. Keep them on the original
                 // media origin only; a redirect to a different host must not gain
                 // access to cookies already stored for that destination.
-                if (Downloads.shouldAttachWebViewCookies(original, target)) {
-                    String cookie = CookieManager.getInstance().getCookie(target.toExternalForm());
-                    if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
-                }
+                boolean cookieScopeEligible = Downloads.shouldAttachWebViewCookies(original, target);
+                String cookie = CookieManager.getInstance().getCookie(target.toExternalForm());
+                boolean cookieAvailable = cookie != null && !cookie.isEmpty();
+                boolean cookieAttached = cookieScopeEligible && cookieAvailable;
+                if (cookieAttached) connection.setRequestProperty("Cookie", cookie);
+                Log.d(TAG, "request kind=" + requestKind + " initialHost=" + safeHost(original)
+                    + " targetHost=" + safeHost(target) + " cookieScopeEligible=" + cookieScopeEligible
+                    + " cookieAvailable=" + cookieAvailable + " cookieAttached=" + cookieAttached);
                 if (spec.position > 0 || spec.length != C.LENGTH_UNSET) {
                     String range = "bytes=" + spec.position + "-";
                     if (spec.length != C.LENGTH_UNSET) {
@@ -100,6 +109,9 @@ final class PublicMediaDataSource implements DataSource {
                 int status = connection.getResponseCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String location = connection.getHeaderField("Location");
+                    URL nextForLog = location == null ? null : new URL(target, location);
+                    Log.d(TAG, "redirect kind=" + requestKind + " fromHost=" + safeHost(target)
+                        + " toHost=" + safeHost(nextForLog) + " status=" + status);
                     connection.disconnect();
                     connection = null;
                     if (location == null || location.trim().isEmpty() || hop >= 5)
@@ -117,6 +129,10 @@ final class PublicMediaDataSource implements DataSource {
                     continue;
                 }
                 if (status < 200 || status >= 300) {
+                    String retryAfter = connection.getHeaderField("Retry-After");
+                    Log.w(TAG, "httpFailure kind=" + requestKind + " initialHost=" + safeHost(original)
+                        + " effectiveHost=" + safeHost(target) + " status=" + status
+                        + " retryAfter=" + safeLogValue(retryAfter));
                     // Preserve Media3's structured HTTP failure so PlayerActivity can report
                     // the actual redirected host, status and Retry-After for playlists and segments.
                     Map<String, List<String>> responseHeaders = connection.getHeaderFields();
@@ -158,6 +174,28 @@ final class PublicMediaDataSource implements DataSource {
                 throw new IOException("Unable to open public media source", e);
             }
         }
+    }
+
+    private static String safeHost(URL url) {
+        return url == null || url.getHost() == null ? "unknown" : url.getHost().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String rangeLabel(DataSpec spec) {
+        return "position=" + spec.position + ",length=" + (spec.length == C.LENGTH_UNSET ? "unset" : Long.toString(spec.length));
+    }
+
+    private static String requestKind(URL url) {
+        String path = url == null ? "" : url.getPath().toLowerCase(java.util.Locale.ROOT);
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd")) return "manifest";
+        if (path.endsWith(".ts") || path.endsWith(".m4s") || path.endsWith(".mp4")
+                || path.endsWith(".m4v") || path.endsWith(".aac") || path.endsWith(".mp3")) return "media-segment";
+        return "media";
+    }
+
+    private static String safeLogValue(String value) {
+        if (value == null || value.trim().isEmpty()) return "absent";
+        String clean = value.replaceAll("[\\r\\n\\t]", " ").trim();
+        return clean.length() > 120 ? clean.substring(0, 120) : clean;
     }
 
     private static void applyHeaders(HttpURLConnection connection, Map<String, String> headers, boolean sameOrigin) {
