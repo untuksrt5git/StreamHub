@@ -6,7 +6,9 @@ import android.widget.EditText;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Settings, Sources: AnantPlay's index is always offered, added only on request, plus any index added by link. An added index lists
@@ -14,6 +16,7 @@ import java.util.List;
  */
 public class SourcesActivity extends Home {
     static final List<String> busy = new ArrayList<>();   // indexes and sources being downloaded right now
+    static final Map<String, String> indexErrors = new HashMap<>();   // last index-specific diagnostic shown inline
 
     @Override boolean tabs() { return false; }
 
@@ -54,6 +57,9 @@ public class SourcesActivity extends Home {
         }));
         if (!added) return;
 
+        String lastError = indexErrors.get(index);
+        if (lastError != null && !lastError.isEmpty()) secBox.addView(note(lastError));
+
         List<Sources.Source> listed = Sources.listed(index);
         if (listed.isEmpty()) {
             boolean loading = busy.contains(index);
@@ -89,7 +95,12 @@ public class SourcesActivity extends Home {
             Sources.IndexFetchResult result = Sources.fetchIndexDetailed(index);
             runOnUiThread(() -> {
                 busy.remove(index);
-                if (!result.message.isEmpty()) toast(result.message);
+                if (!result.message.isEmpty()) {
+                    indexErrors.put(index, result.message);
+                    toast(result.message);
+                } else {
+                    indexErrors.remove(index);
+                }
                 if (!isFinishing()) build();
             });
         }));
