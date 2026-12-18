@@ -412,7 +412,6 @@ public class PlayerActivity extends Activity {
             for (int i = at; i < sb.length() - 1; i++)
                 if (sb.charAt(i) == '\n' && sb.charAt(i + 1) != '-' && sb.charAt(i + 1) != '\u2013') sb.setCharAt(i, ' ');
         }
-        if (!playerUiActive() || subtitle == null) return;
         if (sb.length() != 0) {
             boolean sinhala = sb.chars().anyMatch(c -> c >= 0x0d80 && c <= 0x0dff);
             if (sinhala != styledSinhala) styleSubtitle(sinhala);
@@ -1571,8 +1570,8 @@ public class PlayerActivity extends Activity {
         final ExoPlayer listenerPlayer = player;
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
+                if (!currentPlayerUi(listenerPlayer)) return;
                 final int eventGeneration = playbackGeneration;
-                if (!currentPlayerUi(listenerPlayer) || eventGeneration != playbackGeneration) return;
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
                 if (spinner != null) spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (s == Player.STATE_READY && getIntent().hasExtra("mime")) Iptv.played(channel());
@@ -1954,10 +1953,8 @@ public class PlayerActivity extends Activity {
     /** While Fill or Stretch is on: a small copy of the frame every 2 s, to find those bars. The smallest seen is kept, since a dark scene shows more black than there is. */
     final Runnable barLoop = new Runnable() {
         @Override public void run() {
-            if (zoom == 0 || isFinishing()) return;
+            if (!playerUiActive() || zoom == 0 || !player.isPlaying()) return;
             App.main.postDelayed(this, 2000);
-            if (player == null || !player.isPlaying()) return;
-            if (!playerUiActive() || player == null || zoom == 0) return;
             if (onTexture) {   // the frame as the decoder gave it (the view's scaling is not in it)
                 android.graphics.Bitmap b = texture.isAvailable() ? texture.getBitmap(160, 90) : null;
                 if (b != null) {
