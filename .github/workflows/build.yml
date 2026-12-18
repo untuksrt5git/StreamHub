@@ -108,10 +108,13 @@ jobs:
           javac -cp "$JSON_JAR" -d build/index-test \
             src/me/champdev/weblock/IndexManifest.java \
             src/me/champdev/weblock/IndexFetchError.java \
+            src/me/champdev/weblock/SourcePayloadValidator.java \
             test/IndexManifestTest.java \
-            test/IndexFetchErrorTest.java
+            test/IndexFetchErrorTest.java \
+            test/SourcePayloadValidatorTest.java
           java -cp "build/index-test:$JSON_JAR" me.champdev.weblock.IndexManifestTest
           java -cp "build/index-test:$JSON_JAR" me.champdev.weblock.IndexFetchErrorTest
+          java -cp "build/index-test:$JSON_JAR" me.champdev.weblock.SourcePayloadValidatorTest
 
       - name: Test download header policy
         run: |

@@ -36,8 +36,7 @@ final class Iptv {
                 ? (Warp.state == Warp.State.ON ? "langsung (Warp.proxyFor memilih direct)" : "langsung")
                 : "WARP";
             try {
-                if (proxy.type() == java.net.Proxy.Type.DIRECT) NuvioNetworkGuard.validate(current);
-                else NuvioNetworkGuard.validateForWarp(current);
+                NuvioNetworkGuard.validateForProxy(current, proxy);
             } catch (Exception blocked) { throw IndexFetchError.from(blocked, route, current.getHost()); }
 
             java.net.HttpURLConnection connection = openConnection(current, proxy, connectMs, readMs, userAgent, referer, initial);

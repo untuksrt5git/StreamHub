@@ -55,6 +55,16 @@ final class NuvioNetworkGuard {
         return checked;
     }
 
+    /**
+     * Validate against the exact route that will open the socket. Device DNS is
+     * mandatory for direct requests; only a selected WARP proxy may use tunnel DNS.
+     */
+    static URL validateForProxy(URL url, java.net.Proxy proxy) throws Exception {
+        if (proxy != null && proxy.type() != java.net.Proxy.Type.DIRECT)
+            return validateForWarp(url);
+        return validate(url);
+    }
+
     static URL validate(URL url) throws Exception {
         URL checked = validateBasics(url);
         final InetAddress[] addresses;

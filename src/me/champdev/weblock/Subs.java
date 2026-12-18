@@ -560,10 +560,7 @@ final class Subs {
             // the WARP proxy resolves and pins the public destination itself.
             java.net.Proxy subtitleProxy = Warp.proxyFor(current.getHost());
             try {
-                if (subtitleProxy.type() == java.net.Proxy.Type.DIRECT)
-                    NuvioNetworkGuard.validate(current);
-                else
-                    NuvioNetworkGuard.validateForWarp(current);
+                NuvioNetworkGuard.validateForProxy(current, subtitleProxy);
             } catch (Exception blocked) {
                 throw new java.io.IOException("Blocked unsafe subtitle destination", blocked);
             }

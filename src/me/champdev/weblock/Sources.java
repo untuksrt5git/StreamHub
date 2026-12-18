@@ -222,12 +222,14 @@ final class Sources {
     /** Downloads into f when the answer looks like the type it should be (a site's error page never replaces a good copy); true if it changed. */
     static boolean fetch(String url, File f, String type) {
         try {
-            String text = Iptv.download(url), t = text.trim();
-            boolean ok = type.equals(PLAYLIST) ? t.startsWith("#EXTM3U") || t.startsWith("#EXTINF") : type.equals("index") ? t.startsWith("{") || t.contains("|http") : t.startsWith("{");
-            if (!ok || text.equals(read(f))) { if (ok) f.setLastModified(System.currentTimeMillis()); return false; }
-            File tmp = new File(f.getPath() + ".tmp");
-            try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(text.getBytes(StandardCharsets.UTF_8)); }
-            return tmp.renameTo(f);
+            String text = SourcePayloadValidator.normalize(Iptv.download(url));
+            if (!SourcePayloadValidator.isValid(type, text)) return false;
+            if (text.equals(read(f))) {
+                f.setLastModified(System.currentTimeMillis());
+                return false;
+            }
+            replaceCacheSafely(f, text);
+            return true;
         } catch (IOException e) {
             return false;
         }
@@ -248,13 +250,13 @@ final class Sources {
         String host = indexHost(url);
         List<Source> listed;
         try {
-            String downloaded = Iptv.download(url);
+            String downloaded = SourcePayloadValidator.normalize(Iptv.download(url));
             IndexManifest.Document document = IndexManifest.parse(downloaded);
             if (!document.valid()) {
                 throw IndexFetchError.parse(document.errorCode, document.errorDetail, host);
             }
             try {
-                replaceIndexSafely(target, downloaded);
+                replaceCacheSafely(target, downloaded);
             } catch (IOException storage) {
                 throw IndexFetchError.storage(storage, host);
             }
@@ -300,7 +302,7 @@ final class Sources {
     }
 
     /** Preserve the previous valid cache unless the complete new document is already validated. */
-    private static void replaceIndexSafely(File target, String value) throws IOException {
+    private static void replaceCacheSafely(File target, String value) throws IOException {
         File parent = target.getParentFile();
         if (parent != null && !parent.exists() && !parent.mkdirs()) throw new IOException("index cache directory unavailable");
         File temporary = new File(target.getPath() + ".tmp");

@@ -79,14 +79,21 @@ final class IndexManifest {
             out.scriptsBase = safeScriptsBase(root.optString("scripts", ""));
             JSONArray array = (JSONArray) rawSources;
             Set<String> seen = new LinkedHashSet<>();
+            Set<String> seenIds = new LinkedHashSet<>();
             for (int i = 0; i < array.length(); i++) {
                 JSONObject object = array.optJSONObject(i);
                 if (object == null) continue;
                 Entry entry = new Entry();
                 entry.url = object.optString("url", "").trim();
                 if (!isHttpUrl(entry.url) || !seen.add(entry.url)) continue;
-                entry.id = object.optString("id", entry.url);
-                if (entry.id == null || entry.id.trim().isEmpty()) entry.id = entry.url;
+                String id = object.optString("id", entry.url);
+                if (id == null || id.trim().isEmpty()) id = entry.url;
+                entry.id = id.trim();
+                if (!seenIds.add(entry.id)) {
+                    fail(out, "DUPLICATE_SOURCE_ID",
+                        "JSON index contains duplicate source IDs; each source ID must identify one URL");
+                    return;
+                }
                 entry.name = object.optString("name", "");
                 entry.description = object.optString("description", "");
                 entry.type = object.optString("type", "");

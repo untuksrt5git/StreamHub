@@ -1384,8 +1384,7 @@ public class PlayerActivity extends Activity {
     static URL validateMediaDestination(URL target) throws Exception {
         if (target == null) throw new SecurityException("Missing media URL");
         Proxy mediaProxy = Warp.proxyFor(target.getHost());
-        if (mediaProxy.type() == Proxy.Type.DIRECT) return NuvioNetworkGuard.validate(target);
-        return NuvioNetworkGuard.validateForWarp(target);
+        return NuvioNetworkGuard.validateForProxy(target, mediaProxy);
     }
 
     /** Log only stage, host and exception metadata; never the full URL or query. */
@@ -3029,10 +3028,12 @@ public class PlayerActivity extends Activity {
             if ("https".equalsIgnoreCase(original.getProtocol()) && !"https".equalsIgnoreCase(current.getProtocol()))
                 throw new SecurityException("Subtitle redirect from HTTPS to HTTP is blocked");
             // Site/add-on subtitles are public resources, not a LAN exception.
-            // Validate DNS and the destination on every hop before selecting a proxy.
-            NuvioNetworkGuard.validate(current);
+            // Validate each redirect against the route used for the connection;
+            // WARP may resolve a public hostname when Android DNS cannot.
+            Proxy subtitleProxy = Warp.proxyFor(current.getHost());
+            NuvioNetworkGuard.validateForProxy(current, subtitleProxy);
             HttpURLConnection connection = Warp.connect(current.toString(),
-                Warp.proxyFor(current.getHost()), 12000, 20000);
+                subtitleProxy, 12000, 20000);
             connection.setConnectTimeout(12000);
             connection.setReadTimeout(20000);
             connection.setInstanceFollowRedirects(false);

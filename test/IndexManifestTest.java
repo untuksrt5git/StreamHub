@@ -34,6 +34,14 @@ public final class IndexManifestTest {
         check("events remains unsupported", parsed.sources.get(3).supported(), false);
         check("events type preserved", parsed.sources.get(3).type, IndexManifest.EVENTS);
 
+        String duplicateIds = "{\"sources\":["
+            + "{\"id\":\"shared\",\"type\":\"sites\",\"url\":\"https://e.example/one.json\"},"
+            + "{\"id\":\"shared\",\"type\":\"playlist\",\"url\":\"https://e.example/two.m3u\"}]}";
+        IndexManifest.Document duplicateIdDocument = IndexManifest.parse(duplicateIds);
+        check("duplicate IDs invalidate the entire index", duplicateIdDocument.valid(), false);
+        check("duplicate ID diagnostic", duplicateIdDocument.errorCode, "DUPLICATE_SOURCE_ID");
+        check("duplicate ID document exposes no partial sources", duplicateIdDocument.sources.size(), 0);
+
         String oldFormat = "{\"name\":\"legacy JSON\",\"sources\":["
             + "{\"id\":\"sites\",\"type\":\"sites\",\"url\":\"https://e.example/sites.json\"}]}";
         IndexManifest.Document old = IndexManifest.parse(oldFormat);
