@@ -323,7 +323,6 @@ public class WebActivity extends Activity {
                     try { probe.stopLoading(); probe.setWebViewClient(null); probe.destroy(); } catch (Exception ignored) { }
                 }
             };
-            Runnable popupContext = () -> { };
             java.util.function.BooleanSupplier currentPopup = () ->
                 pageContextActive(v, expectedNavigation, expectedEpisode, expectedPage);
             probe.setWebViewClient(new WebViewClient() {
@@ -1576,8 +1575,13 @@ public class WebActivity extends Activity {
         acts.add(() -> { App.prefs.edit().putBoolean("cleanvideo", !clean).apply(); toast(App.t(clean ? R.string.web_smooth_off_toast : R.string.web_smooth_on_toast)); });
         items.add(App.t(R.string.web_back_home));
         acts.add(() -> Home.goHome(this));
-        new AlertDialog.Builder(this).setTitle(site)
-            .setItems(items.toArray(new String[0]), (d, i) -> acts.get(i).run()).show();
+        final PendingPageDialog[] pendingRef = new PendingPageDialog[1];
+        AlertDialog menu = new AlertDialog.Builder(this).setTitle(site)
+            .setItems(items.toArray(new String[0]), (d, i) -> {
+                if (pendingRef[0] != null && pendingRef[0].resolve()) acts.get(i).run();
+            }).create();
+        pendingRef[0] = newPageDialog(web, web.getUrl(), () -> { }, menu);
+        if (pendingRef[0] != null) pendingRef[0].show();
         return true;
     }
 
@@ -1704,16 +1708,24 @@ public class WebActivity extends Activity {
             input.setSingleLine(true);
             input.setSelectAllOnFocus(true);
             input.requestFocus();
-            new AlertDialog.Builder(this)
+            String expectedUrl = web.getUrl();
+            int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+            AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Tambah halaman ke website")
                 .setMessage("Simpan halaman film yang sedang dibuka sebagai sumber katalog website? StreamHub akan mencoba mengambil judul, poster, dan tautan video.")
-                .setView(box(this, input))
-                .setPositiveButton("Tambah", (d, w) -> {
-                    String address = input.getText().toString().trim();
-                    CustomSites.add(this, address, message -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
-                })
-                .setNegativeButton("Batal", null)
-                .show();
+                .setView(box(this, input)).create();
+            PendingPageDialog pending = newPageDialog(web, expectedUrl, () -> { }, dialog);
+            if (pending == null) return;
+            dialog.setButton(DialogInterface.BUTTON_POSITIVE, "Tambah", (d, w) -> {
+                if (!pending.resolve()) return;
+                String address = input.getText().toString().trim();
+                CustomSites.add(this, address, message -> {
+                    if (pageContextActive(web, expectedNavigation, expectedEpisode, expectedUrl))
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                });
+            });
+            dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), (d, w) -> pending.cancel());
+            pending.show();
         });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
         lp.setMargins(0, Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height), Home.dp(this, 108), 0);
@@ -1997,14 +2009,19 @@ public class WebActivity extends Activity {
         EditText in = field(this, App.t(R.string.web_address), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         in.setText(web.getUrl());
         in.selectAll();
-        new AlertDialog.Builder(this).setTitle(App.t(R.string.web_go_to)).setView(box(this, in))
-            .setPositiveButton(App.t(R.string.web_go), (d, w) -> {
-                String s = in.getText().toString().trim();
-                if (s.isEmpty()) return;
-                if (!s.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) s = s.contains(".") && !s.contains(" ") ? "https://" + s : "https://duckduckgo.com/?q=" + Uri.encode(s);
-                web.loadUrl(s);
-            })
-            .setNegativeButton(android.R.string.cancel, null).show();
+        String expectedUrl = web.getUrl();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(App.t(R.string.web_go_to)).setView(box(this, in)).create();
+        PendingPageDialog pending = newPageDialog(web, expectedUrl, () -> { }, dialog);
+        if (pending == null) return;
+        dialog.setButton(DialogInterface.BUTTON_POSITIVE, App.t(R.string.web_go), (d, w) -> {
+            if (!pending.resolve()) return;
+            String s = in.getText().toString().trim();
+            if (s.isEmpty()) return;
+            if (!s.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) s = s.contains(".") && !s.contains(" ") ? "https://" + s : "https://duckduckgo.com/?q=" + Uri.encode(s);
+            if (webCallbackActive(web)) web.loadUrl(s);
+        });
+        dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), (d, w) -> pending.cancel());
+        pending.show();
         in.requestFocus();
     }
 
