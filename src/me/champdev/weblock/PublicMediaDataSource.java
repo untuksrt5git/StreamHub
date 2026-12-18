@@ -61,8 +61,10 @@ final class PublicMediaDataSource implements DataSource {
         byte[] body = spec.httpBody;
         for (int hop = 0; ; hop++) {
             try {
-                NuvioNetworkGuard.validate(target);
-                connection = Warp.connect(target.toExternalForm(), Warp.proxyFor(target.getHost()), 15000, 30000);
+                java.net.Proxy mediaProxy = Warp.proxyFor(target.getHost());
+                if (mediaProxy.type() == java.net.Proxy.Type.DIRECT) NuvioNetworkGuard.validate(target);
+                else NuvioNetworkGuard.validateForWarp(target);
+                connection = Warp.connect(target.toExternalForm(), mediaProxy, 15000, 30000);
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(30000);
