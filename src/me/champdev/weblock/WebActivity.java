@@ -692,6 +692,9 @@ public class WebActivity extends Activity {
                 deferredPageFinished = false;
                 deferredPageFinishedUrl = null;
                 pendingDownload = null;
+                storagePermissionRequestActive = false;
+                storagePermissionResultReady = false;
+                storagePermissionGranted = false;
                 sniffer.navigate(url);
                 if (fullscreen != null) chrome.onHideCustomView();
                 cancelFileChooser();
@@ -2206,8 +2209,16 @@ public class WebActivity extends Activity {
             deferredPageFinishedNavigation = navigationGeneration;
         }
         if (episodeResolutionPending) episodeResolutionResume = true;
+        PendingDownload permissionDownload = storagePermissionRequestActive ? pendingDownload : null;
         episodeRequestGeneration++;
-        if (!storagePermissionRequestActive) pendingDownload = null;
+        if (permissionDownload != null && permissionDownload.expectedWeb == web
+                && java.util.Objects.equals(permissionDownload.pageUrl, web.getUrl())) {
+            pendingDownload = new PendingDownload(web, navigationGeneration, episodeRequestGeneration,
+                permissionDownload.pageUrl, permissionDownload.url, permissionDownload.ua,
+                permissionDownload.disposition, permissionDownload.mime, permissionDownload.length);
+        } else if (!storagePermissionRequestActive) {
+            pendingDownload = null;
+        }
         cancelPageDialogs();
         disposePopupProbes();
         if (fullscreen != null) chrome.onHideCustomView();
