@@ -1857,19 +1857,43 @@ public class Home extends Activity {
         return false;
     }
 
-    /** Accept literal IPv4/IPv6 resolver addresses only; never accept hostnames or malformed numeric strings. */
+    /** Only globally routable unicast literal IPs may be used as custom DNS resolvers. */
     static boolean validDnsIp(String value) {
-        if (value == null || value.isEmpty()) return false;
-        if (value.indexOf(':') >= 0) {
-            try { return java.net.InetAddress.getByName(value) instanceof java.net.Inet6Address; }
-            catch (Exception e) { return false; }
-        }
-        String[] octets = value.split("\\.", -1);
-        if (octets.length != 4) return false;
-        for (String part : octets) {
-            if (part.isEmpty() || part.length() > 3) return false;
-            try { int n = Integer.parseInt(part); if (n < 0 || n > 255) return false; }
-            catch (NumberFormatException e) { return false; }
+        if (value == null || value.isEmpty() || value.indexOf('%') >= 0) return false;
+        try {
+            java.net.InetAddress address = java.net.InetAddress.getByName(value);
+            byte[] bytes = address.getAddress();
+            if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                    || address.isSiteLocalAddress() || address.isMulticastAddress()) return false;
+            if (bytes.length == 4) {
+                String[] blocked = {"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24",
+                    "192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24", "192.175.48.0/24",
+                    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4"};
+                for (String prefix : blocked) if (matchesDnsPrefix(bytes, prefix)) return false;
+                return true;
+            }
+            if (bytes.length == 16) {
+                String[] blocked = {"fc00::/7", "2001::/23", "2001:db8::/32", "2002::/16",
+                    "3fff::/20", "5f00::/16", "2620:4f:8000::/48"};
+                for (String prefix : blocked) if (matchesDnsPrefix(bytes, prefix)) return false;
+                // IPv6 link-local, site-local, unique-local and multicast are never public resolvers.
+                return !(matchesDnsPrefix(bytes, "fe80::/10") || matchesDnsPrefix(bytes, "fec0::/10")
+                    || matchesDnsPrefix(bytes, "ff00::/8") || matchesDnsPrefix(bytes, "::/128"));
+            }
+            return false;
+        } catch (Exception e) { return false; }
+    }
+
+    static boolean matchesDnsPrefix(byte[] address, String cidr) throws Exception {
+        String[] parts = cidr.split("/");
+        byte[] network = java.net.InetAddress.getByName(parts[0]).getAddress();
+        if (network.length != address.length) return false;
+        int bits = Integer.parseInt(parts[1]);
+        for (int i = 0; i < address.length; i++) {
+            int remaining = bits - i * 8;
+            if (remaining <= 0) break;
+            int mask = remaining >= 8 ? 255 : (255 << (8 - remaining)) & 255;
+            if ((address[i] & mask) != (network[i] & mask)) return false;
         }
         return true;
     }
