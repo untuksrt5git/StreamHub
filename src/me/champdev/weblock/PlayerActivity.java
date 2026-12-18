@@ -3316,12 +3316,29 @@ public class PlayerActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         offScreen = false;
-        if (debugOn && player != null) debugTick.run();
+        // These UI/decoder sampling loops are only useful while the player is visible.
+        // A stopped Activity may be retained (for example while another Activity is on top),
+        // so restart them here rather than letting their Runnables keep the old Activity alive.
+        if (player != null) {
+            App.main.removeCallbacks(tick);
+            App.main.post(tick);
+            if (zoom != 0) {
+                App.main.removeCallbacks(barLoop);
+                App.main.post(barLoop);
+            }
+        }
+        if (debugOn && player != null) {
+            App.main.removeCallbacks(debugTick);
+            debugTick.run();
+        }
     }
 
     @Override protected void onStop() {
-        super.onStop();
         offScreen = true;
+        App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(barLoop);
+        App.main.removeCallbacks(debugTick);
+        super.onStop();
         if (player == null) return;
         player.pause();
         savePosition();
@@ -3539,6 +3556,10 @@ public class PlayerActivity extends Activity {
         if (getIntent().hasExtra("mime")) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
         App.main.removeCallbacks(debugTick);
+        App.main.removeCallbacks(barLoop);
+        App.main.removeCallbacks(backStep);
+        App.main.removeCallbacks(commit);
+        App.main.removeCallbacks(syncCheck);
         App.main.removeCallbacks(hideNotice);
         if (booster != null) { booster.release(); booster = null; }
         if (voices != null) { voices.release(); voices = null; }
