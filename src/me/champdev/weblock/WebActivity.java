@@ -1845,13 +1845,6 @@ public class WebActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        if (pendingFileResultReady) {
-            Uri[] result = pendingFileUris;
-            pendingFileUris = null;
-            pendingFileResultReady = false;
-            if (pendingEpisode == null && pendingServer == null && fileContextActive()) finishFile(result);
-            else cancelFileChooser();
-        }
         // the player asked for another server or episode: the page's own player may play again (it was held while the app's played)
         if (pendingEpisode != null || pendingServer != null) web.evaluateJavascript("postMessage({fp:'release'},'*')", null);
         if (pendingEpisode != null) {
@@ -1873,6 +1866,13 @@ public class WebActivity extends Activity {
         web.onResume();
         web.resumeTimers();
         rotateBridgeToken(web, web.getUrl());
+        if (pendingFileResultReady) {
+            Uri[] result = pendingFileUris;
+            pendingFileUris = null;
+            pendingFileResultReady = false;
+            if (pendingEpisode == null && pendingServer == null && fileContextActive()) finishFile(result);
+            else cancelFileChooser();
+        }
     }
 
     private void rotateBridgeToken(WebView expected, String url) {
