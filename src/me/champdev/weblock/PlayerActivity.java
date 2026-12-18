@@ -2774,7 +2774,7 @@ public class PlayerActivity extends Activity {
         if (sessionEnding || isFinishing() || isDestroyed() || season < 1 || episode < 1) return;
         WebActivity page = WebActivity.active;
         if (page == null || page.isFinishing() || page.isDestroyed()) { finish(); return; }
-        page.pendingEpisode = new int[]{season, episode};
+        if (!page.queueEpisode(season, episode)) return;
         Toast.makeText(this, App.t(R.string.player_season_episode, season, episode), Toast.LENGTH_SHORT).show();
         finish();
     }
@@ -2884,7 +2884,7 @@ public class PlayerActivity extends Activity {
         }
         else {
             int[] pe = pageEpisode();
-            page.pendingEpisode = new int[]{Math.max(1, pe[0]), pe[1]};
+            page.queueEpisode(Math.max(1, pe[0]), pe[1]);
         }
         say(label);
         finish();
