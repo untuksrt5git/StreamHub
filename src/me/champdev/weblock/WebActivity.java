@@ -146,7 +146,7 @@ public class WebActivity extends Activity {
     WebChromeClient.FileChooserParams fileParams;
     WebView fileWeb;
     String fileUrl;
-    int fileNavigationGeneration, fileRequestGeneration;
+    int fileNavigationGeneration;
     final List<PendingPageDialog> pageDialogs = new ArrayList<>();
     final List<WebView> popupProbes = new ArrayList<>();
     View fullscreen;
@@ -237,7 +237,6 @@ public class WebActivity extends Activity {
             fileWeb = v;
             fileUrl = v.getUrl();
             fileNavigationGeneration = navigationGeneration;
-            fileRequestGeneration++;
             openChooser();
             return true;
         }
@@ -1045,6 +1044,7 @@ public class WebActivity extends Activity {
 
     /** Loads a pop-up's address or a tapped link here, once (the link's own new window may ask for it too). */
     void openHere(WebView v, String url) {
+        if (!webCallbackActive(v) || !resumed || url == null) return;
         if (url.equals(lastOpened) && SystemClock.uptimeMillis() - lastOpenedAt < 3000) return;
         lastOpened = url;
         lastOpenedAt = SystemClock.uptimeMillis();
@@ -1469,7 +1469,6 @@ public class WebActivity extends Activity {
         fileParams = null;
         fileWeb = null;
         fileUrl = null;
-        fileRequestGeneration++;
         if (callback != null) {
             try { callback.onReceiveValue(null); } catch (Exception ignored) { }
         }
@@ -1719,10 +1718,10 @@ public class WebActivity extends Activity {
             dialog.setButton(DialogInterface.BUTTON_POSITIVE, "Tambah", (d, w) -> {
                 if (!pending.resolve()) return;
                 String address = input.getText().toString().trim();
-                CustomSites.add(this, address, message -> {
+                CustomSites.add(this, address, message -> App.main.post(() -> {
                     if (pageContextActive(web, expectedNavigation, expectedEpisode, expectedUrl))
                         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-                });
+                }));
             });
             dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), (d, w) -> pending.cancel());
             pending.show();
