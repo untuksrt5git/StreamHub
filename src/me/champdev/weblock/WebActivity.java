@@ -191,7 +191,9 @@ public class WebActivity extends Activity {
             Intent pageIntent = getIntent();
             String catalogId = History.catalogId(pageIntent.getStringExtra("imdb"), pageIntent.getStringExtra("tmdb"),
                 pageIntent.getStringExtra("historyCatalogId"));
-            History.record(site, siteUrl, web.getUrl(), o.optString("title"), image, catalogId);
+            String pageTitle = History.withEpisode(o.optString("title"), pageIntent.getIntExtra("season", 0),
+                pageIntent.getIntExtra("episode", 0));
+            History.record(site, siteUrl, web.getUrl(), pageTitle, image, catalogId);
         } catch (Exception ignored) { }
     });
 
