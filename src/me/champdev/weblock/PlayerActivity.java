@@ -82,6 +82,7 @@ public class PlayerActivity extends Activity {
     // Invalidates delayed work when the active media item is replaced or reconfigured.
     int playbackGeneration;
     boolean sessionEnding;
+    long historySessionToken;
     int subtitleRequestGeneration, syncGeneration = -1, castRequest;
     int remoteCastRequest, remotePlaybackGeneration;
     SurfaceView surface;
@@ -1852,7 +1853,8 @@ public class PlayerActivity extends Activity {
         // (Continue watching), else where this very stream was left
         Long at = null;
         if (at == null && !getIntent().hasExtra("mime")) {
-            long saved = History.position(getIntent().getStringExtra("site"), getIntent().getStringExtra("pageTitle"), getIntent().getStringExtra("pageUrl"));
+            long saved = History.position(getIntent().getStringExtra("site"), getIntent().getStringExtra("pageTitle"),
+                getIntent().getStringExtra("pageUrl"), historyCatalogId());
             if (saved > 0) at = saved;
         }
         if (at == null) at = resume.get(base);
@@ -1873,7 +1875,8 @@ public class PlayerActivity extends Activity {
         String historyPageUrl = historyIntent.getStringExtra("pageUrl");
         String historyTitle = historyIntent.getStringExtra("pageTitle");
         if (historySite != null && historySiteUrl != null && historyPageUrl != null && historyTitle != null)
-            History.recordCatalogPlayback(historySite, historySiteUrl, historyPageUrl, historyTitle, historyIntent.getStringExtra("image"));
+            historySessionToken = History.recordCatalogPlayback(historySite, historySiteUrl, historyPageUrl,
+                historyTitle, historyIntent.getStringExtra("image"), historyCatalogId());
         episodeLine();
         loadSeries();
         showControls();
@@ -3452,6 +3455,11 @@ public class PlayerActivity extends Activity {
      * Remembers where this video is, for Continue watching and the next time it opens: on leaving and every 10 s while it plays.
      * Not a spot under 10 s of a video that was resumed (leaving right after opening must not wipe the saved place).
      */
+    private String historyCatalogId() {
+        Intent in = getIntent();
+        return History.catalogId(in.getStringExtra("imdb"), in.getStringExtra("tmdb"), in.getStringExtra("historyCatalogId"));
+    }
+
     void savePosition() { savePosition(false); }
 
     void savePosition(boolean durable) {
@@ -3471,7 +3479,7 @@ public class PlayerActivity extends Activity {
             String site = in.getStringExtra("site"), siteUrl = in.getStringExtra("siteUrl");
             String pageUrl = in.getStringExtra("pageUrl"), pageTitle = in.getStringExtra("pageTitle");
             if (site != null && siteUrl != null && pageUrl != null && pageTitle != null)
-                History.savePosition(site, pageTitle, pageUrl, pos, dur, durable);
+                History.savePosition(site, pageTitle, pageUrl, historyCatalogId(), historySessionToken, pos, dur, durable);
         }
     }
 
@@ -3695,6 +3703,10 @@ public class PlayerActivity extends Activity {
         if (sessionEnding) return;
         // Persist the current item before invalidating its generation or releasing ExoPlayer.
         savePosition(true);
+        Intent historyIntent = getIntent();
+        History.endPlayback(historyIntent.getStringExtra("site"), historyIntent.getStringExtra("pageTitle"),
+            historyCatalogId(), historySessionToken);
+        historySessionToken = 0;
         scrobble("stop");
         sessionEnding = true;
         playbackGeneration++;
