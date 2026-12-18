@@ -58,11 +58,17 @@ var (
 // addDNS puts DNS servers (comma separated IP addresses) in front of the others: the user's own, such as their ISP's resolver.
 func addDNS(list string) {
 	var extra []source
-	for _, ip := range strings.Split(list, ",") {
-		ip = strings.TrimSpace(ip)
-		if net.ParseIP(ip) != nil {
-			extra = append(extra, source{"DNS " + ip + " (yours)", udpDNS(net.JoinHostPort(ip, "53"))})
+	for _, value := range strings.Split(list, ",") {
+		ip := strings.TrimSpace(value)
+		parsed, err := netip.ParseAddr(ip)
+		if err != nil || !isPublicDestinationIP(parsed.Unmap()) {
+			if ip != "" {
+				log("WARP bootstrap DNS rejected resolver " + ip + ": invalid or non-public IP address")
+			}
+			continue
 		}
+		ip = parsed.Unmap().String()
+		extra = append(extra, source{"DNS " + ip + " (custom profile)", udpDNS(net.JoinHostPort(ip, "53"))})
 	}
 	sources = append(extra, sources...)
 }
