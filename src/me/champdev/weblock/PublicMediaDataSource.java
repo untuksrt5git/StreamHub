@@ -159,6 +159,7 @@ final class PublicMediaDataSource implements DataSource {
                 bytesRemaining = spec.length != C.LENGTH_UNSET ? spec.length : responseLength;
                 return bytesRemaining;
             } catch (SecurityException e) {
+                PlayerActivity.networkFailure("DNS_VALIDATION", target, e);
                 closeQuietly();
                 throw new IOException("Media network policy blocked the request: " + e.getMessage(), e);
             } catch (IOException e) {
