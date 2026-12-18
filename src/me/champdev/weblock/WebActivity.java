@@ -722,9 +722,21 @@ public class WebActivity extends Activity {
                 if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
             }
 
+            @SuppressWarnings("deprecation")
+            @Override public void onReceivedError(WebView v, int errorCode, String description, String failingUrl) {
+                if (!webCallbackActive(v) || !resumed || failingUrl == null
+                        || !java.util.Objects.equals(failingUrl, v.getUrl())
+                        || "ERR_ABORTED".equals(description)) return;
+                final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+                final String expectedUrl = v.getUrl();
+                if (navigationGeneration != expectedNavigation || episodeRequestGeneration != expectedEpisode
+                        || !java.util.Objects.equals(expectedUrl, v.getUrl())) return;
+                pageError = true;
+                if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
+            }
+
             @Override public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String host, String realm) {
-                if (!webCallbackActive(v) || !resumed || host == null || v.getUrl() == null
-                        || !host.equalsIgnoreCase(Uri.parse(v.getUrl()).getHost())) { h.cancel(); return; }
+                if (!webCallbackActive(v) || !resumed || host == null || v.getUrl() == null) { h.cancel(); return; }
                 final int authNavigation = navigationGeneration, authEpisode = episodeRequestGeneration;
                 final String authUrl = v.getUrl();
                 httpAuth(v, h, host, realm, authNavigation, authEpisode, authUrl);
@@ -1152,7 +1164,7 @@ public class WebActivity extends Activity {
     void httpAuth(WebView expectedWeb, HttpAuthHandler h, String host, String realm,
             int expectedNavigation, int expectedEpisode, String expectedUrl) {
         if (!pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)
-                || host == null || !host.equalsIgnoreCase(Uri.parse(expectedUrl).getHost())) { h.cancel(); return; }
+                || host == null || Uri.parse(expectedUrl).getHost() == null) { h.cancel(); return; }
         WebViewDatabase db = WebViewDatabase.getInstance(this);
         String[] saved = db.getHttpAuthUsernamePassword(host, realm);
         if (saved != null && h.useHttpAuthUsernamePassword()) {
