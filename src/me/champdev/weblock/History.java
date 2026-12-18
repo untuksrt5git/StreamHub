@@ -176,9 +176,10 @@ final class History {
         } else {
             // Older versions kept "Verity" and "Verity (2026)" apart: fold every copy into this one
             String key = same(title);
+            list.remove(e);
             list.removeIf(x -> x.site.equals(site) && same(x.title).equals(key)
-                && (x == e || (catalogId == null || catalogId.isEmpty() ? x.catalogId.isEmpty()
-                    : x.catalogId.isEmpty() || catalogId.equals(x.catalogId))));
+                && (catalogId == null || catalogId.isEmpty() ? x.catalogId.isEmpty()
+                    : x.catalogId.isEmpty() || catalogId.equals(x.catalogId)));
         }
         if (catalogId != null && !catalogId.isEmpty()) e.catalogId = catalogId;
         // A different episode is a different resume point. Replaying an episode already marked
