@@ -8,69 +8,48 @@ import java.net.UnknownHostException;
 final class NuvioNetworkGuard {
     private NuvioNetworkGuard() { }
 
-    /** A DNS answer resolved through the active WARP tunnel. */
-    static final class WarpDnsResult {
-        final InetAddress[] addresses;
-        final long ttlSeconds;
-        WarpDnsResult(InetAddress[] addresses, long ttlSeconds) {
-            this.addresses = addresses == null ? new InetAddress[0] : addresses.clone();
-            this.ttlSeconds = ttlSeconds;
-        }
-    }
+    private static volatile boolean warpProxyAvailable;
 
-    interface WarpDnsResolver {
-        WarpDnsResult resolve(String host) throws Exception;
-    }
-
-    private static volatile WarpDnsResolver warpDnsResolver;
-    private static final Object WARP_DNS_LOCK = new Object();
-    private static final java.util.LinkedHashMap<String, CachedWarpDns> WARP_DNS_CACHE = new java.util.LinkedHashMap<>();
-
-    private static final class CachedWarpDns {
-        final InetAddress[] addresses;
-        final long expiresAt;
-        CachedWarpDns(InetAddress[] addresses, long expiresAt) {
-            this.addresses = addresses.clone();
-            this.expiresAt = expiresAt;
-        }
-    }
-
-    /** Installed only while the bundled WARP proxy is ready. Changing routes clears prior DNS answers. */
-    static void setWarpDnsResolver(WarpDnsResolver resolver) {
-        synchronized (WARP_DNS_LOCK) {
-            warpDnsResolver = resolver;
-            WARP_DNS_CACHE.clear();
-        }
+    /** The native WARP proxy validates and pins its own tunnel-DNS answers before connecting. */
+    static void setWarpProxyAvailable(boolean available) {
+        warpProxyAvailable = available;
     }
 
     /**
      * Validate a destination before sending it through WARP. Device DNS is
-     * preferred; only an UnknownHostException may fall back to DNS-over-HTTPS
-     * through the local WARP proxy. A device-resolved private address remains
-     * blocked and never gets a WARP retry.
+     * preferred. If it cannot resolve a hostname, the request may be delegated
+     * to the active WARP proxy, whose Go dialer resolves inside the tunnel,
+     * rejects every non-public answer, and pins the checked IP for the socket.
+     * Literal IPs and local/special-use names are always checked here.
      */
     static URL validateForWarp(URL url) throws Exception {
         return validateForWarp(url, false);
     }
 
-    /** forceTunnelDns is used by deterministic tests to exercise the tunnel-DNS path. */
+    /** forceTunnelDns is used by deterministic tests to exercise the proxy-DNS path. */
     static URL validateForWarp(URL url, boolean forceTunnelDns) throws Exception {
         URL checked = validateBasics(url);
         String host = checked.getHost();
-        InetAddress[] addresses;
         if (isIpLiteral(host)) {
-            try { addresses = InetAddress.getAllByName(host); }
+            final InetAddress[] literal;
+            try { literal = InetAddress.getAllByName(host); }
             catch (UnknownHostException unresolved) {
                 throw new SecurityException("URL IP destination is invalid", unresolved);
             }
-        } else if (forceTunnelDns) {
-            addresses = resolveWarpDns(host);
-        } else {
-            try {
-                addresses = InetAddress.getAllByName(host);
-            } catch (UnknownHostException unresolved) {
-                addresses = resolveWarpDns(host);
-            }
+            validateResolvedAddresses(literal);
+            return checked;
+        }
+        if (forceTunnelDns) {
+            if (!warpProxyAvailable)
+                throw new SecurityException("WARP proxy DNS validation is unavailable");
+            return checked;
+        }
+        final InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(host);
+        } catch (UnknownHostException unresolved) {
+            if (warpProxyAvailable) return checked;
+            throw new SecurityException("URL host did not resolve to a valid address", unresolved);
         }
         validateResolvedAddresses(addresses);
         return checked;
@@ -126,44 +105,6 @@ final class NuvioNetworkGuard {
             if (address == null || isNonPublic(address))
                 throw new SecurityException("Local or reserved network destinations are blocked");
         }
-    }
-
-    private static InetAddress[] resolveWarpDns(String host) {
-        String key = host.toLowerCase(java.util.Locale.ROOT);
-        while (key.endsWith(".")) key = key.substring(0, key.length() - 1);
-        WarpDnsResolver resolver;
-        synchronized (WARP_DNS_LOCK) {
-            long now = System.currentTimeMillis();
-            CachedWarpDns cached = WARP_DNS_CACHE.get(key);
-            if (cached != null && cached.expiresAt > now) return cached.addresses.clone();
-            if (cached != null) WARP_DNS_CACHE.remove(key);
-            resolver = warpDnsResolver;
-        }
-        if (resolver == null)
-            throw new SecurityException("Device DNS failed and WARP DNS is unavailable");
-        final WarpDnsResult result;
-        try {
-            result = resolver.resolve(key);
-        } catch (Exception failure) {
-            throw new SecurityException("Host could not be resolved through WARP DNS", failure);
-        }
-        if (result == null || result.addresses.length == 0)
-            throw new SecurityException("Host has no public A/AAAA records through WARP DNS");
-        // Validate before caching: private, loopback, link-local and reserved
-        // results are never made eligible for the WARP proxy.
-        validateResolvedAddresses(result.addresses);
-        long ttl = Math.max(0L, Math.min(300L, result.ttlSeconds));
-        if (ttl > 0) {
-            synchronized (WARP_DNS_LOCK) {
-                WARP_DNS_CACHE.put(key, new CachedWarpDns(result.addresses,
-                    System.currentTimeMillis() + ttl * 1000L));
-                while (WARP_DNS_CACHE.size() > 128) {
-                    String eldest = WARP_DNS_CACHE.keySet().iterator().next();
-                    WARP_DNS_CACHE.remove(eldest);
-                }
-            }
-        }
-        return result.addresses.clone();
     }
 
     // Browsers and URL parsers accept legacy IPv4 forms (octal, integer,
