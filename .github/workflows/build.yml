@@ -70,6 +70,12 @@ jobs:
       - name: Test website control classification
         run: node test/roles.test.mjs
 
+      - name: Test streaming-site adapters
+        run: |
+          mkdir -p build/site-adapter-test
+          javac -d build/site-adapter-test test/stubs/android/net/Uri.java src/me/champdev/weblock/SiteAdapters.java test/SiteAdaptersTest.java
+          java -cp build/site-adapter-test me.champdev.weblock.SiteAdaptersTest
+
       - name: Test Nuvio network guard
         run: |
           mkdir -p build/network-guard-test
