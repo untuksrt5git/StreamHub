@@ -209,6 +209,8 @@ public class WebActivity extends Activity {
     boolean okOnScreen;        // an OK press began while the backdrop was up: its release takes the backdrop down
     boolean dismissed;         // you looked at the page (or it gave up, or the player took over): the backdrop stays down until the app starts something new
     Runnable openingGiveUp = () -> { };   // never null: Handler.removeCallbacks(null) would drop every message without a callback
+    String openingGiveUpNote;
+    boolean openingFailurePending;
     int[] episodeAfterLoad;    // the episode to press on the page once it has loaded (a site without an episode address)
     boolean playAfterLoad;     // an episode page opened from the app: press its Play once it has loaded
     volatile boolean episodeFound;
@@ -694,6 +696,10 @@ public class WebActivity extends Activity {
                 cancelCaptureCallbacks();
                 cancelPageActionCallbacks();
                 cancelOpeningGiveUp();
+                if (opening != null && opening.getVisibility() == View.VISIBLE && !dismissed) {
+                    openingFailurePending = false;
+                    scheduleOpeningGiveUp(40000);
+                }
                 App.main.removeCallbacks(waitedHandoff);
                 handoffWaiting = false;
                 disposePopupProbes();
@@ -723,6 +729,10 @@ public class WebActivity extends Activity {
                     cancelCaptureCallbacks();
                     cancelPageActionCallbacks();
                     cancelOpeningGiveUp();
+                    if (opening != null && opening.getVisibility() == View.VISIBLE && !dismissed) {
+                        openingFailurePending = false;
+                        scheduleOpeningGiveUp(40000);
+                    }
                     App.main.removeCallbacks(waitedHandoff);
                     handoffWaiting = false;
                     disposePopupProbes();
@@ -1850,6 +1860,16 @@ public class WebActivity extends Activity {
         openingGiveUp = () -> { };
     }
 
+    private void scheduleOpeningGiveUp(long delayMillis) {
+        App.main.removeCallbacks(openingGiveUp);
+        openingGiveUp = () -> {
+            if (destroying || opening == null || dismissed) return;
+            if (openingFailurePending) hideOpening();
+            else fail(openingGiveUpNote);
+        };
+        App.main.postDelayed(openingGiveUp, Math.max(0L, delayMillis));
+    }
+
     void step(String text, String giveUp) {
         step("load", text, giveUp);
     }
@@ -1860,20 +1880,19 @@ public class WebActivity extends Activity {
         if (openingGif != null && !gif.equals(openingGif.want)) openingGif.play(gif);
         openingText.setText(text);
         opening.setVisibility(View.VISIBLE);
-        App.main.removeCallbacks(openingGiveUp);
-        openingGiveUp = () -> fail(giveUp);
-        App.main.postDelayed(openingGiveUp, 40000);
+        openingGiveUpNote = giveUp;
+        openingFailurePending = false;
+        scheduleOpeningGiveUp(40000);
     }
 
     /** Stuck: the backdrop says so for a few seconds, then the page is yours (the note is also a toast when no backdrop is up). */
     void fail(String note) {
-        if (isFinishing()) return;
+        if (isFinishing() || opening == null) return;
         if (opening.getVisibility() != View.VISIBLE) { if (note != null) toast(note); return; }
         if (openingGif != null) openingGif.play("fail");
         openingText.setText(note != null ? note : App.t(R.string.web_step_failed));
-        App.main.removeCallbacks(openingGiveUp);
-        openingGiveUp = this::hideOpening;
-        App.main.postDelayed(openingGiveUp, 4000);
+        openingFailurePending = true;
+        scheduleOpeningGiveUp(4000);
     }
 
     /** What to tell when playing never started: the episode to pick by hand, if one was asked for. */
@@ -1884,8 +1903,9 @@ public class WebActivity extends Activity {
 
     void hideOpening() {
         dismissed = true;
+        openingFailurePending = false;
         if (opening != null) opening.setVisibility(View.GONE);
-        App.main.removeCallbacks(openingGiveUp);
+        cancelOpeningGiveUp();
     }
 
     /** A round Home button over the page (phones), top right where the player has it too. */
@@ -2328,6 +2348,9 @@ public class WebActivity extends Activity {
         if (pageReady && progress != null) {
             progress.setProgress(web.getProgress());
             progress.setVisibility(web.getProgress() < 100 ? View.VISIBLE : View.GONE);
+        }
+        if (opening != null && opening.getVisibility() == View.VISIBLE && !dismissed) {
+            scheduleOpeningGiveUp(openingFailurePending ? 4000 : 40000);
         }
         resumePageCallbacks();
         finishStoragePermissionResult();
