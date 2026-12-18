@@ -66,7 +66,10 @@ final class History {
         return out;
     }
 
-    static void save(List<Entry> list) {
+    static void save(List<Entry> list) { save(list, false); }
+
+    /** apply() keeps the UI non-blocking during playback; lifecycle/low-memory checkpoints can wait for disk. */
+    static void save(List<Entry> list, boolean durable) {
         JSONArray a = new JSONArray();
         try {
             for (Entry e : list.subList(0, Math.min(MAX, list.size())))
@@ -74,7 +77,8 @@ final class History {
                     .put("image", e.image).put("episode", e.episode).put("time", e.time)
                     .put("pos", e.pos).put("dur", e.dur).put("posEp", e.posEpisode).put("posAt", e.posAt).put("done", e.done));
         } catch (JSONException ignored) { }
-        App.prefs.edit().putString("history", a.toString()).apply();
+        android.content.SharedPreferences.Editor editor = App.prefs.edit().putString("history", a.toString());
+        if (durable) editor.commit(); else editor.apply();
     }
 
     /** The name Continue watching shows for a page title: "Watch Verity (2026) S1 E2 | Site" -> "Verity". "" when it isn't one. */
@@ -128,6 +132,13 @@ final class History {
             String key = same(title);
             list.removeIf(x -> x.site.equals(site) && same(x.title).equals(key));
         }
+        // A different episode is a different resume point. Replaying an episode already marked
+        // complete must also clear that completion before the new session starts.
+        if (!episode.isEmpty() && e.episode != null && !e.episode.isEmpty() && !e.episode.equals(episode)) {
+            e.pos = 0; e.dur = 0; e.posAt = 0; e.posEpisode = ""; e.done = false;
+        } else if (knownVideo && e.done && e.posEpisode.equals(episode)) {
+            e.pos = 0; e.dur = 0; e.posAt = 0; e.done = false;
+        }
         e.title = title;   // the clean name, also for an entry an older version saved as "Verity (2026)"
         e.siteUrl = siteUrl;
         e.url = url;
@@ -143,17 +154,27 @@ final class History {
 
     /** Remembers where the player is in this page's title, so another stream of it (a new server, tomorrow) carries on there. */
     static void savePosition(String site, String rawTitle, String url, long pos, long dur) {
-        if (site == null || rawTitle == null) return;
+        savePosition(site, rawTitle, url, pos, dur, false);
+    }
+
+    static void savePosition(String site, String rawTitle, String url, long pos, long dur, boolean durable) {
+        if (site == null || rawTitle == null || pos < 0 || dur <= 0) return;
         List<Entry> list = list();
         Entry e = find(list, site, titleOf(rawTitle, site));
         if (e == null) return;
-        boolean done = dur > 0 && pos > dur - 120000;   // the credits: next time starts over
+        // Finish at the later of the final 10% or the final two minutes. The 90% floor
+        // prevents short videos from being marked complete at position zero.
+        long threshold = Math.max(dur - 120000L, dur * 9L / 10L);
+        boolean done = pos >= threshold;
         e.pos = done || pos < 10000 ? 0 : pos;
         e.done = done;
         e.dur = dur;
         e.posEpisode = episode(String.valueOf(url), rawTitle);
         e.posAt = System.currentTimeMillis();
-        save(list);
+        e.time = e.posAt;
+        list.remove(e);
+        list.add(0, e);
+        save(list, durable);
     }
 
     /**
