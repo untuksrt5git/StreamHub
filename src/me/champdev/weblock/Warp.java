@@ -312,7 +312,7 @@ final class Warp {
 
     private static boolean isCanonicalIpv4Address(String value) {
         if (value == null) return false;
-        String[] parts = value.split("\\\\.", -1);
+        String[] parts = value.split("\\.", -1);
         if (parts.length != 4) return false;
         for (String part : parts) {
             if (part.isEmpty() || (part.length() > 1 && part.charAt(0) == '0')) return false;
