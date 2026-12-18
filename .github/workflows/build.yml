@@ -81,9 +81,22 @@ jobs:
           set -e
           mkdir -p build/index-test
           JSON_JAR=build/index-test/json-20240303.jar
-          JSON_URL=https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar
-          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "$JSON_URL" -o "$JSON_JAR"
-          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "$JSON_URL.sha1" -o "$JSON_JAR.sha1"
+          JSON_PATH=org/json/json/20240303/json-20240303.jar
+          download_maven_file() {
+            local path="$1" output="$2" base
+            for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+              if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL \
+                --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 45 \
+                "$base/$path" -o "$output"; then
+                return 0
+              fi
+              echo "Maven mirror failed for $path: $base" >&2
+            done
+            echo "::error::Unable to download Maven dependency from either Central mirror: $path"
+            return 1
+          }
+          download_maven_file "$JSON_PATH" "$JSON_JAR"
+          download_maven_file "$JSON_PATH.sha1" "$JSON_JAR.sha1"
           EXPECTED_SHA1="$(tr -d '[:space:]' < "$JSON_JAR.sha1")"
           printf '%s  %s\n' "$EXPECTED_SHA1" "$JSON_JAR" | sha1sum -c -
           javac -cp "$JSON_JAR" -d build/index-test \
