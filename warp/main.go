@@ -228,7 +228,7 @@ func register(timeout time.Duration) (*account, error) {
 	}, nil
 }
 
-// tunnelDNS applies custom IPv4/IPv6 DNS addresses inside WARP, falling back to Cloudflare defaults.
+// tunnelDNS builds the WARP bootstrap resolver list. In uBlockDNS mode this list is used only to discover the encrypted resolver endpoints; user destination lookups never fall back to it.
 func tunnelDNS(raw string) []netip.Addr {
 	seen := map[netip.Addr]bool{}
 	var out []netip.Addr
@@ -384,7 +384,7 @@ const warpTransportErrorHeader = "X-StreamHub-Warp-Error"
 type proxy struct {
 	tnet *netstack.Net
 	rp   *httputil.ReverseProxy
-	dns  []netip.Addr // bootstrap resolvers for WARP endpoint discovery\n\tuserDNS *userDNS // optional encrypted resolver for user destination lookups
+	dns  []netip.Addr // bootstrap resolvers for WARP/uBlockDNS endpoint discovery\n\tuserDNS *userDNS // optional encrypted resolver for user destination lookups
 }
 
 // stripWarpTransportMarker removes a header that an untrusted origin could
