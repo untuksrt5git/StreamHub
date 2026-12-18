@@ -171,6 +171,8 @@ public class WebActivity extends Activity {
     final List<Runnable> popupCallbacks = new ArrayList<>();
     // Delayed page-capture work belongs to this Activity and is canceled when its page/lifecycle changes.
     final List<Runnable> captureCallbacks = new ArrayList<>();
+    // Page actions are shorter-lived than capture work: cancel them on navigation, pause and teardown.
+    final List<PageAction> pageActionCallbacks = new ArrayList<>();
     View fullscreen;
     WebChromeClient.CustomViewCallback fullscreenCb;
     String spatnav;
@@ -690,6 +692,7 @@ public class WebActivity extends Activity {
             @Override public void onPageStarted(WebView v, String url, Bitmap f) {
                 if (!webCallbackActive(v)) return;
                 cancelCaptureCallbacks();
+                cancelPageActionCallbacks();
                 navigationGeneration++;
                 pageReady = false;
                 deferredPageFinished = false;
@@ -857,6 +860,43 @@ public class WebActivity extends Activity {
         captureCallbacks.clear();
     }
 
+    private final class PageAction implements Runnable {
+        final WebView expectedWeb;
+        final int navigation, episode;
+        final String url;
+        final Runnable action, onCancel;
+        boolean finished;
+        PageAction(WebView view, int nav, int ep, String page, Runnable run, Runnable cancel) {
+            expectedWeb = view; navigation = nav; episode = ep; url = page; action = run; onCancel = cancel;
+        }
+        @Override public void run() {
+            if (finished) return;
+            finished = true;
+            pageActionCallbacks.remove(this);
+            if (pageContextActive(expectedWeb, navigation, episode, url)) action.run();
+            else if (onCancel != null) onCancel.run();
+        }
+        void cancel() {
+            if (finished) return;
+            finished = true;
+            App.main.removeCallbacks(this);
+            pageActionCallbacks.remove(this);
+            if (onCancel != null) onCancel.run();
+        }
+    }
+
+    private void postPageAction(WebView expectedWeb, int nav, int episode, String url,
+            long delay, Runnable action, Runnable onCancel) {
+        PageAction callback = new PageAction(expectedWeb, nav, episode, url, action, onCancel);
+        pageActionCallbacks.add(callback);
+        App.main.postDelayed(callback, Math.max(0L, delay));
+    }
+
+    private void cancelPageActionCallbacks() {
+        for (PageAction callback : new ArrayList<>(pageActionCallbacks)) callback.cancel();
+        pageActionCallbacks.clear();
+    }
+
     // A stream started on the page: hand it to the native player unless the user turned that off
     // A stream just appeared: look for the page's server list now, while the page is still awake
     boolean isLuluCdn(Sniffer.Hit hit) {
@@ -1018,17 +1058,15 @@ public class WebActivity extends Activity {
         final int expectedNavigation = navigationGeneration;
         final int expectedEpisode = episodeRequestGeneration;
         final int expectedSnifferGeneration = sniffer.generation();
-        App.main.postDelayed(() -> {
-            if (!webCallbackActive(web) || !resumed || navigationGeneration != expectedNavigation
-                    || episodeRequestGeneration != expectedEpisode || sniffer.generation() != expectedSnifferGeneration
-                    || !java.util.Objects.equals(expectedUrl, web.getUrl()) || sniffer.has()) return;
+        postPageAction(web, expectedNavigation, expectedEpisode, expectedUrl, 3500, () -> {
+            if (sniffer.generation() != expectedSnifferGeneration || sniffer.has()) return;
             // no new stream: it was playing already (a site whose buttons don't say which is on), the episode has no such
             // audio, or the press missed. Go back when we know where back is, and hand over what plays
             if (back != null) web.evaluateJavascript(clickJs(back), null);
             else audioNoop = want;
             sniffer.unswitch();
             rotateBridgeToken(web, expectedUrl);
-        }, 3500);   // a real switch brings its stream in about a second; a press that changes nothing (the page was in that language already) is not worth more waiting
+        }, () -> { if (sniffer.generation() == expectedSnifferGeneration) sniffer.unswitch(); });   // a real switch brings its stream in about a second; a press that changes nothing (the page was in that language already) is not worth more waiting
         return true;
     }
 
@@ -1105,13 +1143,12 @@ public class WebActivity extends Activity {
         episodeFound = false;
         expectedWeb.evaluateJavascript("postMessage({fp:'episode',s:" + season + ",e:" + episode
             + ",g:" + expectedRequest + "},'*')", null);
-        App.main.postDelayed(() -> {
-            if (episodeFound || episodeRequestGeneration != expectedRequest || navigationGeneration != expectedNavigation
-                    || !resumed || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(expectedUrl, expectedWeb.getUrl())) return;
+        postPageAction(expectedWeb, expectedNavigation, expectedRequest, expectedUrl, 30000, () -> {
+            if (episodeFound) return;
             fail(App.t(R.string.web_pick_episode, season, episode));
             holdForEpisode = false;
             if (sniffer.has()) onStream(sniffer.generation());   // hand over only the current scan window
-        }, 30000);   // a player that first looks for a source (P-Stream) shows its Episodes button late
+        }, null);   // a player that first looks for a source (P-Stream) shows its Episodes button late
     }
 
     /** Press a listed choice on the page; its name and kind go along, so frame.js can find it again if the page was redrawn. */
@@ -1557,12 +1594,15 @@ public class WebActivity extends Activity {
 
         @JavascriptInterface public void scanDone(int requestGeneration) {
             if (!active() || requestGeneration != scanGen) return;
-            App.main.postDelayed(() -> {
-                if (!active() || requestGeneration != scanGen) return;
+            final WebView expectedWeb = web;
+            final int nav = navigationGeneration, episode = episodeRequestGeneration;
+            final String url = expectedWeb == null ? null : expectedWeb.getUrl();
+            postPageAction(expectedWeb, nav, episode, url, 250, () -> {
+                if (requestGeneration != scanGen) return;
                 scanDone = true;
                 if (tryPreferredAudio()) return;   // the page restarts in your language: the hand-off follows with that stream
                 if (handoffWaiting) { App.main.removeCallbacks(waitedHandoff); waitedHandoff.run(); }
-            }, 250);
+            }, null);
         }
 
         // Native player hand-off uses a main-frame-only custom URL handled by WebViewClient.
@@ -1581,12 +1621,15 @@ public class WebActivity extends Activity {
                 int[] ep = episodeAfterLoad;
                 if (ep == null) { hideOpening(); return; }
                 step(App.t(R.string.web_opening_episode, ep[0], ep[1]), App.t(R.string.web_pick_episode, ep[0], ep[1]));
-                App.main.postDelayed(() -> {
-                    if (active() && episodeAfterLoad == ep) {
+                final WebView expectedWeb = web;
+                final int nav = navigationGeneration, episode = episodeRequestGeneration;
+                final String url = expectedWeb == null ? null : expectedWeb.getUrl();
+                postPageAction(expectedWeb, nav, episode, url, 4000, () -> {
+                    if (episodeAfterLoad == ep) {
                         episodeAfterLoad = null;
                         pressEpisode(ep[0], ep[1]);
                     }
-                }, 4000);
+                }, null);
             });
         }
 
@@ -1978,7 +2021,7 @@ public class WebActivity extends Activity {
             answered[0] = true;
             if (!"true".equals(v)) goBackOrFinish();
         });
-        App.main.postDelayed(finishBack, 400);
+        postPageAction(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl, 400, finishBack, () -> answered[0] = true);
     }
 
     void goBackOrFinish() {
@@ -2106,26 +2149,25 @@ public class WebActivity extends Activity {
         }
         if (playAfterLoad) {
             step(App.t(R.string.web_step_play), sorry());
-            for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> {
-                if (!sniffer.has() && playAfterLoad && episodeRequestGeneration == expectedEpisodeRequest
-                        && webCallbackActive(expectedWeb) && resumed && isCurrentPage(expectedWeb, url, expectedNavigation)) {
+            for (long at : new long[]{2500, 6000}) postPageAction(expectedWeb, expectedNavigation,
+                    expectedEpisodeRequest, url, at, () -> {
+                if (!sniffer.has() && playAfterLoad) {
                     expectedWeb.evaluateJavascript("postMessage({fp:'play'},'*')", null);
                     if (at == 6000) {
                         playAfterLoad = false;
                         getIntent().removeExtra("play");
                     }
                 }
-            }, at);
+            }, null);
         }
         if (episodeAfterLoad != null && pendingPick == null) {
             int[] ep = episodeAfterLoad;
-            App.main.postDelayed(() -> {
-                if (episodeAfterLoad == ep && episodeRequestGeneration == expectedEpisodeRequest
-                        && webCallbackActive(expectedWeb) && resumed && isCurrentPage(expectedWeb, url, expectedNavigation)) {
+            postPageAction(expectedWeb, expectedNavigation, expectedEpisodeRequest, url, 2500, () -> {
+                if (episodeAfterLoad == ep) {
                     episodeAfterLoad = null;
                     pressEpisode(ep[0], ep[1]);
                 }
-            }, 2500);
+            }, null);
         }
         scheduleCapture(expectedWeb);
         resumePendingEpisode();
@@ -2219,6 +2261,7 @@ public class WebActivity extends Activity {
     @Override protected void onPause() {
         resumed = false;
         cancelCaptureCallbacks();
+        cancelPageActionCallbacks();
         if (pageReady && (playAfterLoad || episodeAfterLoad != null) && web != null
                 && web.getUrl() != null) {
             deferredPageFinished = true;
@@ -2410,6 +2453,7 @@ public class WebActivity extends Activity {
         destroying = true;
         resumed = false;
         cancelCaptureCallbacks();
+        cancelPageActionCallbacks();
         episodeRequestGeneration++;
         navigationGeneration++;
         sniffer.invalidateCallbacks();
