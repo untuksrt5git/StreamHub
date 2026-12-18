@@ -31,9 +31,19 @@ final class Iptv {
     private static java.net.HttpURLConnection openPublic(java.net.URL initial, int connectMs, int readMs, String userAgent, String referer) throws IOException {
         java.net.URL current = initial;
         for (int hop = 0; hop <= 5; hop++) {
+            java.net.Proxy proxy = Warp.proxyFor(current.getHost());
+            String route = proxy.type() == java.net.Proxy.Type.DIRECT
+                ? (Warp.state == Warp.State.ON ? "langsung (Warp.proxyFor memilih direct)" : "langsung")
+                : "WARP";
             try { NuvioNetworkGuard.validate(current); }
-            catch (Exception blocked) { throw new IOException("Blocked private or unsafe IPTV destination", blocked); }
-            java.net.HttpURLConnection connection = (java.net.HttpURLConnection) current.openConnection(Warp.proxyFor(current.getHost()));
+            catch (Exception blocked) { throw IndexFetchError.from(blocked, route, current.getHost()); }
+
+            java.net.HttpURLConnection connection;
+            try {
+                connection = (java.net.HttpURLConnection) current.openConnection(proxy);
+            } catch (IOException error) {
+                throw IndexFetchError.from(error, route, current.getHost());
+            }
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(connectMs);
             connection.setReadTimeout(readMs);
@@ -45,20 +55,39 @@ final class Iptv {
                 connection.setRequestProperty("Referer", referer);
             int code;
             try { code = connection.getResponseCode(); }
-            catch (IOException error) { connection.disconnect(); throw error; }
+            catch (IOException error) {
+                connection.disconnect();
+                throw IndexFetchError.from(error, route, current.getHost());
+            }
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String location = connection.getHeaderField("Location");
                 connection.disconnect();
-                if (location == null || location.trim().isEmpty() || hop == 5) throw new IOException("Invalid or excessive IPTV redirect");
-                java.net.URL next = new java.net.URL(current, location);
+                if (location == null || location.trim().isEmpty() || hop == 5)
+                    throw IndexFetchError.redirect("redirect kosong atau melebihi batas 5 hop", route, current.getHost());
+                java.net.URL next;
+                try { next = new java.net.URL(current, location); }
+                catch (Exception invalid) { throw IndexFetchError.redirect("alamat redirect tidak valid", route, current.getHost()); }
                 if ("https".equalsIgnoreCase(current.getProtocol()) && !"https".equalsIgnoreCase(next.getProtocol()))
-                    throw new IOException("Blocked IPTV HTTPS downgrade");
+                    throw IndexFetchError.redirect("redirect HTTPS ke HTTP ditolak", route, current.getHost());
                 current = next;
                 continue;
             }
+            if (code < 200 || code >= 300) {
+                String reason = "";
+                try { reason = connection.getResponseMessage(); } catch (IOException ignored) { }
+                connection.disconnect();
+                throw IndexFetchError.http(code, reason, route, current.getHost());
+            }
             return connection;
         }
-        throw new IOException("Too many IPTV redirects");
+        throw IndexFetchError.redirect("terlalu banyak redirect IPTV", "unknown route", initial.getHost());
+    }
+
+    private static String routeFor(String host) {
+        java.net.Proxy proxy = Warp.proxyFor(host);
+        return proxy.type() == java.net.Proxy.Type.DIRECT
+            ? (Warp.state == Warp.State.ON ? "langsung (Warp.proxyFor memilih direct)" : "langsung")
+            : "WARP";
     }
 
     private static boolean sameOrigin(java.net.URL a, java.net.URL b) {
@@ -69,10 +98,18 @@ final class Iptv {
     }
 
     static String download(String url) throws IOException {
-        java.net.URL u = new java.net.URL(url);
+        final java.net.URL u;
+        try { u = new java.net.URL(url); }
+        catch (Exception invalid) { throw IndexFetchError.redirect("URL sumber tidak valid", "belum dipilih", ""); }
         java.net.HttpURLConnection c = openPublic(u, 15000, 30000, null, null);
-        try { return Sites.readAll(c.getInputStream()); }
-        finally { c.disconnect(); }
+        try {
+            return Sites.readAll(c.getInputStream());
+        } catch (IOException error) {
+            String host = c.getURL() == null ? u.getHost() : c.getURL().getHost();
+            throw IndexFetchError.from(error, routeFor(host), host);
+        } finally {
+            c.disconnect();
+        }
     }
 
     static final java.util.regex.Pattern VOD = java.util.regex.Pattern.compile("(?i)\\.(mp4|mkv|avi|mov|wmv|flv|mpg|mpeg|webm|m4v)(\\?|$)");
