@@ -1792,7 +1792,7 @@ public class Home extends Activity {
                 String url = in.getText().toString().trim(), label = name.getText().toString();
                 if (url.isEmpty() || !requestUiAlive(requestTab, requestBuild)) return;
                 toast(App.t(R.string.home_downloading_playlist));
-                Warp.whenSettled(() -> {
+                Warp.whenSettled(() -> runOnUiThread(() -> {
                     if (!requestUiAlive(requestTab, requestBuild)) return;
                     App.io.execute(() -> {
                         String err = Iptv.addPlaylist(url, label);
@@ -1803,7 +1803,7 @@ public class Home extends Activity {
                             if (err == null) Iptv.sweep();
                         });
                     });
-                });
+                }));
             })
             .setNeutralButton(App.t(R.string.home_xtream_login), (d, w) -> xtreamDialog())
             .setNegativeButton(android.R.string.cancel, null)
@@ -1831,7 +1831,7 @@ public class Home extends Activity {
             if (!requestUiAlive(requestTab, requestBuild)) { dlg.dismiss(); return; }
             dlg.dismiss();
             toast(App.t(R.string.home_signing_in));
-            Warp.whenSettled(() -> {
+            Warp.whenSettled(() -> runOnUiThread(() -> {
                 if (!requestUiAlive(requestTab, requestBuild)) return;
                 App.io.execute(() -> {
                     String err = Iptv.addPlaylist(url, name.getText().toString());
@@ -1841,7 +1841,7 @@ public class Home extends Activity {
                         build();
                     });
                 });
-            });
+            }));
         });
     }
 
@@ -2069,7 +2069,7 @@ public class Home extends Activity {
                         || !requestUiAlive(requestTab, requestBuild)) return;
                 String url = Iptv.xtreamUrl(server.getText().toString(), user.getText().toString(), pass.getText().toString());
                 toast(App.t(R.string.home_signing_in));
-                Warp.whenSettled(() -> {
+                Warp.whenSettled(() -> runOnUiThread(() -> {
                     if (!requestUiAlive(requestTab, requestBuild)) return;
                     App.io.execute(() -> {
                         String err = Iptv.addPlaylist(url, name.getText().toString());
@@ -2079,7 +2079,7 @@ public class Home extends Activity {
                             build();
                         });
                     });
-                });
+                }));
             })
             .setNegativeButton(android.R.string.cancel, null)
             .show();
