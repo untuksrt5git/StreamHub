@@ -362,10 +362,7 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 		return nil, err
 	}
 	if literal, parseErr := netip.ParseAddr(strings.Trim(host, "[]")); parseErr == nil {
-		if err := validatePublicAnswers([]netip.Addr{literal}); err != nil {
-			return nil, err
-		}
-		return p.tnet.DialContext(ctx, network, net.JoinHostPort(literal.String(), port))
+		return dialValidatedPublicAddresses(ctx, network, port, []netip.Addr{literal}, p.tnet.DialContext)
 	}
 	resolver := &net.Resolver{PreferGo: true, Dial: func(dnsCtx context.Context, dnsNetwork, dnsAddress string) (net.Conn, error) {
 		return p.tnet.DialContext(dnsCtx, dnsNetwork, dnsAddress)
@@ -374,12 +371,40 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 	if err != nil {
 		return nil, err
 	}
+	// Check the complete answer set before trying any address. This avoids
+	// accepting a mixed public/private DNS response and pins each attempted
+	// socket to one of the already-validated numeric addresses.
+	return dialValidatedPublicAddresses(ctx, network, port, ips, p.tnet.DialContext)
+}
+
+// dialValidatedPublicAddresses tries every validated DNS answer. A CDN may
+// return both IPv6 and IPv4, or several edge addresses; one unreachable answer
+// must not make the whole stream fail when another public answer is reachable.
+func dialValidatedPublicAddresses(ctx context.Context, network, port string, ips []netip.Addr,
+	dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	if err := validatePublicAnswers(ips); err != nil {
 		return nil, err
 	}
-	// Pin the actual socket to the checked address: no second hostname lookup
-	// occurs between validation and connect.
-	return p.tnet.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+	var failures []string
+	for _, ip := range ips {
+		attemptCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		conn, err := dial(attemptCtx, network, net.JoinHostPort(ip.String(), port))
+		cancel()
+		if err == nil && conn != nil {
+			return conn, nil
+		}
+		if err == nil {
+			err = errors.New("dial returned a nil connection")
+		}
+		failures = append(failures, ip.String()+": "+short(err))
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if len(failures) == 0 {
+		return nil, errors.New("no public DNS address could be dialled")
+	}
+	return nil, fmt.Errorf("all public addresses failed: %s", strings.Join(failures, "; "))
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
