@@ -339,6 +339,8 @@ public class Home extends Activity {
 
     @Override protected void onDestroy() {
         Warp.listeners.remove(warpChanged);
+        for (android.os.Handler handler : new java.util.ArrayList<>(pollingHandlers)) handler.removeCallbacksAndMessages(null);
+        pollingHandlers.clear();
         super.onDestroy();
     }
 
@@ -983,6 +985,7 @@ public class Home extends Activity {
     ImageView gear;
     int built;
     boolean skipFocus;
+    final java.util.Set<android.os.Handler> pollingHandlers = new java.util.HashSet<>();
 
     /** Search, category and title screens are pages on top of the tabs and have no tab bar. */
     boolean tabs() { return true; }
@@ -1779,6 +1782,7 @@ public class Home extends Activity {
 
     /** Ask for an M3U link and a name, download it, and give its channels their own row on the IPTV tab. */
     void addPlaylistDialog() {
+        final int requestTab = tab, requestBuild = built;
         EditText in = WebActivity.field(this, "https://example.com/playlist.m3u", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText name = WebActivity.field(this, App.t(R.string.home_playlist_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         TextView stalker = chip(null);   // the dialog's three buttons are taken: Stalker sits under the fields
@@ -1786,16 +1790,20 @@ public class Home extends Activity {
         AlertDialog dlg = new AlertDialog.Builder(this).setTitle(App.t(R.string.home_add_playlist_title)).setMessage(App.t(R.string.home_add_playlist_msg)).setView(WebActivity.box(this, in, name, stalker))
             .setPositiveButton(App.t(R.string.home_add), (d, w) -> {
                 String url = in.getText().toString().trim(), label = name.getText().toString();
-                if (url.isEmpty()) return;
+                if (url.isEmpty() || !requestUiAlive(requestTab, requestBuild)) return;
                 toast(App.t(R.string.home_downloading_playlist));
-                Warp.whenSettled(() -> App.io.execute(() -> {
-                    String err = Iptv.addPlaylist(url, label);
-                    runOnUiThread(() -> {
-                        toast(err == null ? App.t(R.string.home_added_iptv) : err);
-                        build();
+                Warp.whenSettled(() -> {
+                    if (!requestUiAlive(requestTab, requestBuild)) return;
+                    App.io.execute(() -> {
+                        String err = Iptv.addPlaylist(url, label);
+                        runOnUiThread(() -> {
+                            if (!requestUiAlive(requestTab, requestBuild)) return;
+                            toast(err == null ? App.t(R.string.home_added_iptv) : err);
+                            build();
+                            if (err == null) Iptv.sweep();
+                        });
                     });
-                    if (err == null) Iptv.sweep();
-                }));
+                });
             })
             .setNeutralButton(App.t(R.string.home_xtream_login), (d, w) -> xtreamDialog())
             .setNegativeButton(android.R.string.cancel, null)
@@ -1805,6 +1813,7 @@ public class Home extends Activity {
 
     /** A Stalker (Ministra) portal: its address and the MAC address the provider registered. Its live channels get their own row. */
     void stalkerDialog() {
+        final int requestTab = tab, requestBuild = built;
         EditText name = WebActivity.field(this, App.t(R.string.home_xtream_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         EditText portal = WebActivity.field(this, App.t(R.string.stalker_portal_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText mac = WebActivity.field(this, App.t(R.string.stalker_mac_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
@@ -1819,15 +1828,20 @@ public class Home extends Activity {
             if (portal.getText().toString().trim().isEmpty()) { portal.requestFocus(); return; }
             String url = Stalker.account(portal.getText().toString(), mac.getText().toString());
             if (url == null) { mac.setError(App.t(R.string.stalker_bad_mac)); mac.requestFocus(); return; }
+            if (!requestUiAlive(requestTab, requestBuild)) { dlg.dismiss(); return; }
             dlg.dismiss();
             toast(App.t(R.string.home_signing_in));
-            Warp.whenSettled(() -> App.io.execute(() -> {
-                String err = Iptv.addPlaylist(url, name.getText().toString());
-                runOnUiThread(() -> {
-                    toast(err == null ? App.t(R.string.home_channels_added) : err);
-                    build();
+            Warp.whenSettled(() -> {
+                if (!requestUiAlive(requestTab, requestBuild)) return;
+                App.io.execute(() -> {
+                    String err = Iptv.addPlaylist(url, name.getText().toString());
+                    runOnUiThread(() -> {
+                        if (!requestUiAlive(requestTab, requestBuild)) return;
+                        toast(err == null ? App.t(R.string.home_channels_added) : err);
+                        build();
+                    });
                 });
-            }));
+            });
         });
     }
 
@@ -2043,6 +2057,7 @@ public class Home extends Activity {
 
     /** An IPTV provider's Xtream Codes login (server, username, password): its live channels get their own row. */
     void xtreamDialog() {
+        final int requestTab = tab, requestBuild = built;
         EditText name = WebActivity.field(this, App.t(R.string.home_xtream_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         EditText server = WebActivity.field(this, App.t(R.string.home_xtream_server_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText user = WebActivity.field(this, App.t(R.string.home_username), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -2050,16 +2065,21 @@ public class Home extends Activity {
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_xtream_login)).setMessage(App.t(R.string.home_xtream_msg))
             .setView(WebActivity.box(this, name, server, user, pass))
             .setPositiveButton(App.t(R.string.home_add), (d, w) -> {
-                if (server.getText().toString().trim().isEmpty() || user.getText().toString().trim().isEmpty()) return;
+                if (server.getText().toString().trim().isEmpty() || user.getText().toString().trim().isEmpty()
+                        || !requestUiAlive(requestTab, requestBuild)) return;
                 String url = Iptv.xtreamUrl(server.getText().toString(), user.getText().toString(), pass.getText().toString());
                 toast(App.t(R.string.home_signing_in));
-                Warp.whenSettled(() -> App.io.execute(() -> {
-                    String err = Iptv.addPlaylist(url, name.getText().toString());
-                    runOnUiThread(() -> {
-                        toast(err == null ? App.t(R.string.home_channels_added) : err);
-                        build();
+                Warp.whenSettled(() -> {
+                    if (!requestUiAlive(requestTab, requestBuild)) return;
+                    App.io.execute(() -> {
+                        String err = Iptv.addPlaylist(url, name.getText().toString());
+                        runOnUiThread(() -> {
+                            if (!requestUiAlive(requestTab, requestBuild)) return;
+                            toast(err == null ? App.t(R.string.home_channels_added) : err);
+                            build();
+                        });
                     });
-                }));
+                });
             })
             .setNegativeButton(android.R.string.cancel, null)
             .show();
@@ -2478,108 +2498,118 @@ public class Home extends Activity {
 
     /** Shows a code to enter at simkl.com/pin (where you can also make the free account) and waits for it. */
     void simklDialog() {
+        final android.os.Handler pollHandler = pollingHandler();
         TextView steps = text(App.t(R.string.home_getting_code), sp(17, 15), TEXT, false), code = text("", sp(40, 32), TEXT, true);
         code.setLetterSpacing(0.15f);
         code.setPadding(0, dp(14), 0, dp(6));
         AlertDialog d = new AlertDialog.Builder(this).setTitle(App.t(R.string.home_connect_simkl)).setView(WebActivity.box(this, steps, code)).setNegativeButton(android.R.string.cancel, null).create();
         boolean[] open = {true};
-        d.setOnDismissListener(x -> open[0] = false);
+        d.setOnDismissListener(x -> { open[0] = false; stopPolling(pollHandler); });
         d.show();
         App.io.execute(() -> {
             Simkl.Code c = Simkl.newCode();
             runOnUiThread(() -> {
-                if (!open[0]) return;
+                if (!uiAlive() || !open[0]) return;
                 if (c == null) { steps.setText(App.t(R.string.home_simkl_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
-                waitForSimkl(c, c.interval, d, open, steps);
+                waitForSimkl(c, safePollSeconds(c.interval), d, open, steps, pollHandler);
             });
         });
     }
 
-    void waitForSimkl(Simkl.Code c, int every, AlertDialog d, boolean[] open, TextView steps) {
-        App.main.postDelayed(() -> {
-            if (!open[0]) return;
+    void waitForSimkl(Simkl.Code c, int every, AlertDialog d, boolean[] open, TextView steps, android.os.Handler pollHandler) {
+        if (!uiAlive() || !open[0]) return;
+        pollHandler.postDelayed(() -> {
+            if (!uiAlive() || !open[0]) return;
             App.io.execute(() -> {
                 String r = Simkl.check(c);
                 runOnUiThread(() -> {
-                    if (!open[0]) return;
+                    if (!uiAlive() || !open[0]) return;
                     switch (r) {
                         case "ok": d.dismiss(); toast(App.t(R.string.home_simkl_connected)); rebuild(); break;
                         case "expired": steps.setText(App.t(R.string.home_simkl_expired)); break;
                         case "error": steps.setText(App.t(R.string.home_simkl_refused)); break;
-                        default: waitForSimkl(c, r.equals("slow") ? every + 5 : every, d, open, steps);
+                        default: waitForSimkl(c, safePollSeconds(r.equals("slow") ? every + 5 : every), d, open, steps, pollHandler);
                     }
                 });
             });
-        }, every * 1000L);
+        }, safePollSeconds(every) * 1000L);
     }
 
     /** Shows a code to enter at trakt.tv/activate (where you can also make the free account) and waits for it, as for Simkl. */
     void traktDialog() {
+        final android.os.Handler pollHandler = pollingHandler();
         TextView steps = text(App.t(R.string.home_getting_code), sp(17, 15), TEXT, false), code = text("", sp(40, 32), TEXT, true);
         code.setLetterSpacing(0.15f);
         code.setPadding(0, dp(14), 0, dp(6));
         AlertDialog d = new AlertDialog.Builder(this).setTitle(App.t(R.string.trakt_connect)).setView(WebActivity.box(this, steps, code)).setNegativeButton(android.R.string.cancel, null).create();
         boolean[] open = {true};
-        d.setOnDismissListener(x -> open[0] = false);
+        d.setOnDismissListener(x -> { open[0] = false; stopPolling(pollHandler); });
         d.show();
         App.io.execute(() -> {
             Trakt.Code c = Trakt.newCode();
             runOnUiThread(() -> {
-                if (!open[0]) return;
+                if (!uiAlive() || !open[0]) return;
                 if (c == null) { steps.setText(App.t(R.string.trakt_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
+                int[] every = {safePollSeconds(c.interval)};
                 Runnable[] poll = new Runnable[1];
-                int[] every = {c.interval};
-                poll[0] = () -> App.io.execute(() -> {
-                    String r = Trakt.check(c);
-                    runOnUiThread(() -> {
-                        if (!open[0]) return;
-                        switch (r) {
-                            case "ok": d.dismiss(); toast(App.t(R.string.trakt_connected)); rebuild(); break;
-                            case "expired": steps.setText(App.t(R.string.trakt_expired)); break;
-                            case "error": steps.setText(App.t(R.string.trakt_refused)); break;
-                            default: if (r.equals("slow")) every[0] += 5; App.main.postDelayed(poll[0], every[0] * 1000L);
-                        }
+                poll[0] = () -> {
+                    if (!uiAlive() || !open[0]) return;
+                    App.io.execute(() -> {
+                        String r = Trakt.check(c);
+                        runOnUiThread(() -> {
+                            if (!uiAlive() || !open[0]) return;
+                            switch (r) {
+                                case "ok": d.dismiss(); toast(App.t(R.string.trakt_connected)); rebuild(); break;
+                                case "expired": steps.setText(App.t(R.string.trakt_expired)); break;
+                                case "error": steps.setText(App.t(R.string.trakt_refused)); break;
+                                default: if (r.equals("slow")) every[0] = safePollSeconds(every[0] + 5); pollHandler.postDelayed(poll[0], every[0] * 1000L);
+                            }
+                        });
                     });
-                });
-                App.main.postDelayed(poll[0], every[0] * 1000L);
+                };
+                pollHandler.postDelayed(poll[0], every[0] * 1000L);
             });
         });
     }
 
     /** Shows a code to enter at punchplay.tv/link (where you can also make the free account) and waits for it, as for Simkl. */
     void punchPlayDialog() {
+        final android.os.Handler pollHandler = pollingHandler();
         TextView steps = text(App.t(R.string.home_getting_code), sp(17, 15), TEXT, false), code = text("", sp(40, 32), TEXT, true);
         code.setLetterSpacing(0.15f);
         code.setPadding(0, dp(14), 0, dp(6));
         AlertDialog d = new AlertDialog.Builder(this).setTitle(App.t(R.string.punchplay_connect)).setView(WebActivity.box(this, steps, code)).setNegativeButton(android.R.string.cancel, null).create();
         boolean[] open = {true};
-        d.setOnDismissListener(x -> open[0] = false);
+        d.setOnDismissListener(x -> { open[0] = false; stopPolling(pollHandler); });
         d.show();
         App.io.execute(() -> {
             PunchPlay.Code c = PunchPlay.newCode();
             runOnUiThread(() -> {
-                if (!open[0]) return;
+                if (!uiAlive() || !open[0]) return;
                 if (c == null) { steps.setText(App.t(R.string.punchplay_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
                 Runnable[] poll = new Runnable[1];
-                poll[0] = () -> App.io.execute(() -> {
-                    String r = PunchPlay.check(c);
-                    runOnUiThread(() -> {
-                        if (!open[0]) return;
-                        switch (r) {
-                            case "ok": d.dismiss(); toast(App.t(R.string.punchplay_connected)); rebuild(); break;
-                            case "expired": steps.setText(App.t(R.string.punchplay_expired)); break;
-                            case "error": steps.setText(App.t(R.string.punchplay_refused)); break;
-                            default: App.main.postDelayed(poll[0], c.interval * 1000L);
-                        }
+                poll[0] = () -> {
+                    if (!uiAlive() || !open[0]) return;
+                    App.io.execute(() -> {
+                        String r = PunchPlay.check(c);
+                        runOnUiThread(() -> {
+                            if (!uiAlive() || !open[0]) return;
+                            switch (r) {
+                                case "ok": d.dismiss(); toast(App.t(R.string.punchplay_connected)); rebuild(); break;
+                                case "expired": steps.setText(App.t(R.string.punchplay_expired)); break;
+                                case "error": steps.setText(App.t(R.string.punchplay_refused)); break;
+                                default: pollHandler.postDelayed(poll[0], safePollSeconds(c.interval) * 1000L);
+                            }
+                        });
                     });
-                });
-                App.main.postDelayed(poll[0], c.interval * 1000L);
+                };
+                pollHandler.postDelayed(poll[0], safePollSeconds(c.interval) * 1000L);
             });
         });
     }
@@ -2618,15 +2648,21 @@ public class Home extends Activity {
 
     /** Settings: ask GitHub now, then offer the install. */
     void checkUpdate(TextView value) {
+        if (!uiAlive() || value == null || !value.isAttachedToWindow()) return;
+        final int requestTab = tab, requestBuild = built;
         value.setText(App.t(R.string.home_checking));
         App.io.execute(() -> {
             boolean ok = Update.check();
             runOnUiThread(() -> {
+                if (!requestUiAlive(requestTab, requestBuild) || !value.isAttachedToWindow()) return;
                 String v = Update.latest();
                 if (!ok) { value.setText(App.t(R.string.home_github_offline)); toast(App.t(R.string.home_github_offline_warp)); return; }
                 if (v.isEmpty()) { value.setText(App.t(R.string.home_up_to_date)); toast(App.t(R.string.home_is_latest, Update.installed())); return; }
                 value.setText(App.t(R.string.home_version_available, v));
-                whatsNew(v, () -> Update.install(value::setText));
+                whatsNew(v, () -> {
+                    if (requestUiAlive(requestTab, requestBuild) && value.isAttachedToWindow())
+                        Update.install(value::setText);
+                });
             });
         });
     }
@@ -4123,6 +4159,25 @@ public class Home extends Activity {
 
     boolean uiAlive() {
         return !isFinishing() && !isDestroyed();
+    }
+
+    boolean requestUiAlive(int expectedTab, int expectedBuild) {
+        return uiAlive() && tab == expectedTab && built == expectedBuild;
+    }
+
+    android.os.Handler pollingHandler() {
+        android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        pollingHandlers.add(handler);
+        return handler;
+    }
+
+    void stopPolling(android.os.Handler handler) {
+        handler.removeCallbacksAndMessages(null);
+        pollingHandlers.remove(handler);
+    }
+
+    static int safePollSeconds(int seconds) {
+        return Math.max(5, Math.min(60, seconds));
     }
 
     void toast(String s) {
