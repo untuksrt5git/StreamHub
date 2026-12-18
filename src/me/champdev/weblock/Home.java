@@ -3022,9 +3022,18 @@ public class Home extends Activity {
         letter.setGravity(Gravity.CENTER);
         tile.addView(letter, new FrameLayout.LayoutParams(-1, -1));
         ImageView icon = new ImageView(this);
-        String host = String.valueOf(Uri.parse(s.url).getHost());
+        String siteUrl = s.url == null ? "" : s.url.trim();
+        String host = "";
+        try {
+            Uri siteUri = Uri.parse(siteUrl);
+            String scheme = siteUri.getScheme();
+            String parsedHost = siteUri.getHost();
+            if (("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && parsedHost != null && !parsedHost.trim().isEmpty()) host = parsedHost;
+        } catch (RuntimeException ignored) { }
         tile.addView(icon, new FrameLayout.LayoutParams(-1, -1));
-        loadImage(icon, "https://www.google.com/s2/favicons?domain=" + host + "&sz=64", letter);
+        if (!host.isEmpty())
+            loadImage(icon, "https://www.google.com/s2/favicons?domain=" + Uri.encode(host) + "&sz=64", letter);
         top.addView(tile, new LinearLayout.LayoutParams(compactSiteCard ? dp(22) : u(26, 22), compactSiteCard ? dp(22) : u(26, 22)));
         TextView name = text(s.name, compactSiteCard ? sp(13, 11) : sp(17, 15), TEXT, true);
         if (markFavorite && Sites.isFavorite(s.url)) {
@@ -3671,12 +3680,19 @@ public class Home extends Activity {
 
     /** Once, after an update from StreamHub: the new name, and where the sites and channels went. */
     void sourcesNotice() {
-        if (!App.prefs.getBoolean("sourcesNotice", false)) return;
-        App.prefs.edit().putBoolean("sourcesNotice", false).apply();
-        new AlertDialog.Builder(this).setTitle(App.t(R.string.sources_notice_title)).setMessage(App.t(R.string.sources_notice_msg))
+        if (!App.prefs.getBoolean("sourcesNotice", false) || !uiAlive()) return;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle(App.t(R.string.sources_notice_title)).setMessage(App.t(R.string.sources_notice_msg))
             .setPositiveButton(android.R.string.ok, null)
             .setNeutralButton(App.t(R.string.sources_notice_open), (d, w) -> openSources())
-            .show();
+            .create();
+        try {
+            dialog.show();
+            // Consume the one-time notice only after its window was successfully shown.
+            App.prefs.edit().putBoolean("sourcesNotice", false).apply();
+        } catch (android.view.WindowManager.BadTokenException | IllegalStateException ignored) {
+            dialog.dismiss();
+        }
     }
 
     void manageWebsites() {
