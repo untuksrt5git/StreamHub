@@ -82,7 +82,12 @@ func main() {
 		os.Setenv("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts")
 	}
 
-	addDNS(os.Getenv("WARP_DNS")) // DNS servers the user typed in Settings (their ISP's, from the router), asked first
+	profileName := strings.TrimSpace(os.Getenv("WARP_DNS_PROFILE"))
+	if profileName == "" {
+		profileName = "Automatic (WARP default)"
+	}
+	log("selected WARP DNS profile: " + profileName)
+	addDNS(os.Getenv("WARP_DNS")) // custom public resolvers are used first for bootstrap registration
 
 	path := filepath.Join(os.Args[1], "warp.json")
 	acc, err := load(path)
