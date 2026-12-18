@@ -148,7 +148,8 @@ public class WebActivity extends Activity {
     String spatnav;
     Pointer pointer;
     final Sniffer sniffer = new Sniffer(this::onSeen, this::onStream);
-    boolean resumed;
+    boolean resumed, destroying;
+    int episodeRequestGeneration, navigationGeneration;
     // The native player lists these (found on the page when a stream starts) and asks us to press one
     static WebActivity active;
     final java.util.Map<String, String[]> servers = new java.util.LinkedHashMap<>(), qualities = new java.util.LinkedHashMap<>(), audios = new java.util.LinkedHashMap<>();
@@ -549,7 +550,13 @@ public class WebActivity extends Activity {
                 return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
             }
 
-            @Override public void onPageStarted(WebView v, String url, Bitmap f) { mainNavAt = SystemClock.uptimeMillis(); pageError = false; if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE); }
+            @Override public void onPageStarted(WebView v, String url, Bitmap f) {
+                navigationGeneration++;
+                episodeFound = false;
+                mainNavAt = SystemClock.uptimeMillis();
+                pageError = false;
+                if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
+            }
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 mainNavAt = SystemClock.uptimeMillis();
@@ -561,7 +568,9 @@ public class WebActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView v, String url) {
-                if (pageError) return;
+                final int expectedNavigation = navigationGeneration;
+                final int expectedEpisodeRequest = episodeRequestGeneration;
+                if (!webCallbackActive(v) || !resumed || !isCurrentPage(v, url, expectedNavigation) || pageError) return;
                 cloudflareCheck(v);
                 v.evaluateJavascript(DL_HOOK, null);
                 if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) v.evaluateJavascript(spatnav, null);
@@ -573,12 +582,20 @@ public class WebActivity extends Activity {
                     playAfterLoad = false;
                     step(App.t(R.string.web_step_play), sorry());
                     // twice: single-page players set themselves up a few seconds after the load; never once a stream is found
-                    for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> { if (!sniffer.has() && !isFinishing()) v.evaluateJavascript("postMessage({fp:'play'},'*')", null); }, at);
+                    for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> {
+                        if (!sniffer.has() && episodeRequestGeneration == expectedEpisodeRequest
+                                && webCallbackActive(v) && resumed && isCurrentPage(v, url, expectedNavigation))
+                            v.evaluateJavascript("postMessage({fp:'play'},'*')", null);
+                    }, at);
                 }
                 if (episodeAfterLoad != null && pendingPick == null) {   // on the show's page, not the search
                     int[] ep = episodeAfterLoad;
                     episodeAfterLoad = null;
-                    App.main.postDelayed(() -> pressEpisode(ep[0], ep[1]), 2500);   // single-page sites draw their episode list after the load
+                    App.main.postDelayed(() -> {
+                        if (episodeRequestGeneration == expectedEpisodeRequest && webCallbackActive(v)
+                                && resumed && isCurrentPage(v, url, expectedNavigation))
+                            pressEpisode(ep[0], ep[1]);
+                    }, 2500);   // single-page sites draw their episode list after the load
                 }
                 scheduleCapture();
             }
@@ -816,11 +833,14 @@ public class WebActivity extends Activity {
      * else the page it is on (or `fallback`) and the episode pressed in its list. The stream that starts goes to the player as usual.
      */
     void openEpisode(int season, int episode, String fallback) {
+        if (season < 1 || episode < 1 || !webCallbackActive(web) || !resumed) return;
+        final WebView expectedWeb = web;
+        final int expectedRequest = ++episodeRequestGeneration;
         getIntent().putExtra("season", season).putExtra("episode", episode);
         dismissed = false;   // a new episode: the backdrop again
         step(App.t(R.string.web_opening_episode, season, episode), App.t(R.string.web_pick_episode, season, episode));
         Catalog.Title t = show;
-        String here = web.getUrl(), hereTitle = String.valueOf(web.getTitle());   // read here: the lookup below runs off the main thread
+        String here = expectedWeb.getUrl(), hereTitle = String.valueOf(expectedWeb.getTitle());   // read here: the lookup below runs off the main thread
         String audio = App.prefs.getString("siteAudio:" + siteKey(), "").toLowerCase(java.util.Locale.ROOT).contains("dub") ? "dub" : "sub";
         App.io.execute(() -> {
             String link = null;
@@ -842,14 +862,15 @@ public class WebActivity extends Activity {
             if (link == null) link = History.episodeUrl(here, History.episodeNumber(here, hereTitle), episode);
             String go = link;
             runOnUiThread(() -> {
-                if (isFinishing()) return;
+                if (episodeRequestGeneration != expectedRequest || !resumed
+                        || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(here, expectedWeb.getUrl())) return;
                 sniffer.switching();
                 if (go != null) {
                     pendingQuery = pendingPick = null;   // the episode's own page: no search for the name on it
                     playAfterLoad = true;
-                    web.loadUrl(go);
+                    expectedWeb.loadUrl(go);
                 }
-                else if (fallback != null) { holdForEpisode = true; episodeAfterLoad = new int[]{season, episode}; web.loadUrl(fallback); }
+                else if (fallback != null) { holdForEpisode = true; episodeAfterLoad = new int[]{season, episode}; expectedWeb.loadUrl(fallback); }
                 else { holdForEpisode = true; pressEpisode(season, episode); }
             });
         });
@@ -857,11 +878,16 @@ public class WebActivity extends Activity {
 
     /** Press the episode in the page's own list (assets/frame.js); say so when no frame found it. */
     void pressEpisode(int season, int episode) {
-        if (isFinishing()) return;
+        if (!resumed || !webCallbackActive(web) || season < 1 || episode < 1) return;
+        final WebView expectedWeb = web;
+        final int expectedRequest = episodeRequestGeneration;
+        final int expectedNavigation = navigationGeneration;
+        final String expectedUrl = expectedWeb.getUrl();
         episodeFound = false;
-        web.evaluateJavascript("postMessage({fp:'episode',s:" + season + ",e:" + episode + "},'*')", null);
+        expectedWeb.evaluateJavascript("postMessage({fp:'episode',s:" + season + ",e:" + episode + "},'*')", null);
         App.main.postDelayed(() -> {
-            if (episodeFound || isFinishing()) return;
+            if (episodeFound || episodeRequestGeneration != expectedRequest || navigationGeneration != expectedNavigation
+                    || !resumed || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(expectedUrl, expectedWeb.getUrl())) return;
             fail(App.t(R.string.web_pick_episode, season, episode));
             holdForEpisode = false;
             if (sniffer.has()) onStream();   // hand over what plays now
@@ -1571,6 +1597,7 @@ public class WebActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        episodeRequestGeneration++;
         App.main.removeCallbacks(capture);
         capture.run();
         super.onPause();
@@ -1601,9 +1628,23 @@ public class WebActivity extends Activity {
         web.resumeTimers();
     }
 
+    private boolean webCallbackActive(WebView expected) {
+        return !destroying && !isFinishing() && !isDestroyed() && expected != null
+            && expected == web && !expected.isDestroyed() && expected.isAttachedToWindow();
+    }
+
+    private boolean isCurrentPage(WebView expected, String url, int generation) {
+        return navigationGeneration == generation && url != null
+            && java.util.Objects.equals(url, expected.getUrl());
+    }
+
     // A WebView still attached to the window can't be destroyed: Chromium keeps it, and with it this activity.
     // Detach first, drop every callback that points back here, then destroy.
     @Override protected void onDestroy() {
+        destroying = true;
+        resumed = false;
+        episodeRequestGeneration++;
+        navigationGeneration++;
         if (active == this) active = null;
         Warp.route(true);
         App.main.removeCallbacks(capture);
