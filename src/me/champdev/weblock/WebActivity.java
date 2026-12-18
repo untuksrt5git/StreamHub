@@ -148,6 +148,7 @@ public class WebActivity extends Activity {
     String fileUrl;
     int fileNavigationGeneration, fileRequestGeneration;
     final List<PendingPageDialog> pageDialogs = new ArrayList<>();
+    final List<WebView> popupProbes = new ArrayList<>();
     View fullscreen;
     WebChromeClient.CustomViewCallback fullscreenCb;
     String spatnav;
@@ -305,21 +306,35 @@ public class WebActivity extends Activity {
         // Pop-ups (sports sites open their channels this way): the new window's address is caught in a throwaway WebView,
         // then dropped when it looks like an ad (see popupIsAd) and otherwise opened in this view, so Back comes back here
         @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, Message msg) {
+            if (!webCallbackActive(v) || !resumed) return false;
+            final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+            final String expectedPage = v.getUrl();
             String link = clickedLink();
             if (gesture && link != null && sameSite(link, v.getUrl())) { openHere(v, link); return false; }
             if (!gesture) { toast(App.t(R.string.web_popup_blocked)); return false; }
             long asked = SystemClock.uptimeMillis();
             WebView probe = new WebView(WebActivity.this);
+            popupProbes.add(probe);
             boolean[] state = {false, false};   // decided, destroyed
-            Runnable dispose = () -> { if (!state[1]) { state[1] = true; probe.destroy(); } };
+            Runnable dispose = () -> {
+                if (!state[1]) {
+                    state[1] = true;
+                    popupProbes.remove(probe);
+                    try { probe.stopLoading(); probe.setWebViewClient(null); probe.destroy(); } catch (Exception ignored) { }
+                }
+            };
+            Runnable popupContext = () -> { };
+            java.util.function.BooleanSupplier currentPopup = () ->
+                pageContextActive(v, expectedNavigation, expectedEpisode, expectedPage);
             probe.setWebViewClient(new WebViewClient() {
                 void decide(String url) {
+                    if (!currentPopup.getAsBoolean()) { dispose.run(); return; }
                     if (state[0] || url == null || url.startsWith("about:")) return;   // window.open() then a later address
                     state[0] = true;
                     App.main.post(dispose);
                     // Wait a moment: if the same click also moves this page, the pop-up was the ad
                     App.main.postDelayed(() -> {
-                        if (isFinishing()) return;
+                        if (!currentPopup.getAsBoolean()) { dispose.run(); return; }
                         boolean ad = popupIsAd(url, asked, link);
                         android.util.Log.i("web", "pop-up " + (ad ? "dropped " : "opened here ") + url);
                         if (!ad) { openHere(v, url); return; }
@@ -338,7 +353,11 @@ public class WebActivity extends Activity {
                 @Override public void onPageStarted(WebView w, String url, Bitmap f) { decide(url); w.stopLoading(); }
             });
             // A window that never gets a real address (about:blank only) is dropped
-            App.main.postDelayed(() -> { if (!state[0]) { state[0] = true; toast(App.t(R.string.web_popup_blocked)); } dispose.run(); }, 4000);
+            App.main.postDelayed(() -> {
+                if (!currentPopup.getAsBoolean()) { dispose.run(); return; }
+                if (!state[0]) { state[0] = true; toast(App.t(R.string.web_popup_blocked)); }
+                dispose.run();
+            }, 4000);
             ((WebView.WebViewTransport) msg.obj).setWebView(probe);
             msg.sendToTarget();
             return true;
@@ -611,6 +630,7 @@ public class WebActivity extends Activity {
                 if (!webCallbackActive(v)) return;
                 navigationGeneration++;
                 sniffer.navigate(url);
+                if (fullscreen != null) chrome.onHideCustomView();
                 cancelFileChooser();
                 cancelPageDialogs();
                 episodeFound = false;
@@ -680,6 +700,7 @@ public class WebActivity extends Activity {
             }
 
             @Override public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String host, String realm) {
+                if (!webCallbackActive(v) || !resumed) { h.cancel(); return; }
                 httpAuth(h, host, realm);
             }
         });
@@ -1775,6 +1796,8 @@ public class WebActivity extends Activity {
         resumed = false;
         episodeRequestGeneration++;
         cancelPageDialogs();
+        disposePopupProbes();
+        if (fullscreen != null) chrome.onHideCustomView();
         bridgeToken = "";
         sniffer.invalidateCallbacks();
         App.main.removeCallbacks(capture);
@@ -1883,6 +1906,13 @@ public class WebActivity extends Activity {
         pageDialogs.clear();
     }
 
+    private void disposePopupProbes() {
+        for (WebView probe : new ArrayList<>(popupProbes)) {
+            try { probe.stopLoading(); probe.setWebViewClient(null); probe.destroy(); } catch (Exception ignored) { }
+        }
+        popupProbes.clear();
+    }
+
     private boolean pageContextActive(WebView expected, int nav, int episode, String url) {
         return resumed && webCallbackActive(expected) && navigationGeneration == nav
             && episodeRequestGeneration == episode && samePage(expected, url);
@@ -1937,6 +1967,7 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(openingGiveUp);
         cancelFileChooser();
         cancelPageDialogs();
+        disposePopupProbes();
         if (fullscreen != null) chrome.onHideCustomView();
         if (pointer != null) pointer.release();
         web.stopLoading();
