@@ -146,7 +146,7 @@ public class WebActivity extends Activity {
     WebChromeClient.FileChooserParams fileParams;
     WebView fileWeb;
     String fileUrl;
-    int fileNavigationGeneration, fileEpisodeGeneration, fileRequestGeneration;
+    int fileNavigationGeneration, fileRequestGeneration;
     final List<PendingPageDialog> pageDialogs = new ArrayList<>();
     View fullscreen;
     WebChromeClient.CustomViewCallback fullscreenCb;
@@ -236,7 +236,6 @@ public class WebActivity extends Activity {
             fileWeb = v;
             fileUrl = v.getUrl();
             fileNavigationGeneration = navigationGeneration;
-            fileEpisodeGeneration = episodeRequestGeneration;
             fileRequestGeneration++;
             openChooser();
             return true;
@@ -1441,7 +1440,6 @@ public class WebActivity extends Activity {
     boolean fileContextActive() {
         return fileCb != null && fileWeb != null && webCallbackActive(fileWeb)
             && fileNavigationGeneration == navigationGeneration
-            && fileEpisodeGeneration == episodeRequestGeneration
             && java.util.Objects.equals(fileUrl, fileWeb.getUrl());
     }
 
@@ -1820,6 +1818,88 @@ public class WebActivity extends Activity {
         if (expected != null && expected == web && !destroying && !isFinishing() && !isDestroyed())
             expected.evaluateJavascript("window.__streamhubNativeToken=" + JSONObject.quote(bridgeToken) + ";", null);
         bridgeUrl = url;
+    }
+
+    final class PendingPageDialog {
+        final AlertDialog dialog;
+        final WebView expectedWeb;
+        final String expectedUrl;
+        final int expectedNavigation, expectedEpisode;
+        final Runnable cancelAction;
+        boolean completed;
+
+        PendingPageDialog(AlertDialog dialog, WebView view, String url, int nav, int episode, Runnable cancel) {
+            this.dialog = dialog;
+            expectedWeb = view;
+            expectedUrl = url;
+            expectedNavigation = nav;
+            expectedEpisode = episode;
+            cancelAction = cancel;
+        }
+
+        boolean resolve() {
+            if (completed) return false;
+            if (!pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)) {
+                cancel();
+                return false;
+            }
+            completed = true;
+            pageDialogs.remove(this);
+            return true;
+        }
+
+        void cancel() {
+            if (completed) return;
+            completed = true;
+            pageDialogs.remove(this);
+            try { cancelAction.run(); } catch (Exception ignored) { }
+            try { if (dialog.isShowing()) dialog.dismiss(); } catch (Exception ignored) { }
+        }
+
+        void show() {
+            dialog.setOnCancelListener(d -> cancel());
+            dialog.setOnDismissListener(d -> {
+                if (!completed) cancel();
+                pageDialogs.remove(this);
+            });
+            try { dialog.show(); }
+            catch (android.view.WindowManager.BadTokenException | IllegalStateException e) { cancel(); }
+        }
+    }
+
+    private PendingPageDialog newPageDialog(WebView view, String url, Runnable cancel, AlertDialog dialog) {
+        if (!webCallbackActive(view) || !resumed || !samePage(view, url)) {
+            try { cancel.run(); } catch (Exception ignored) { }
+            return null;
+        }
+        PendingPageDialog pending = new PendingPageDialog(dialog, view, url,
+            navigationGeneration, episodeRequestGeneration, cancel);
+        pageDialogs.add(pending);
+        return pending;
+    }
+
+    private void cancelPageDialogs() {
+        for (PendingPageDialog pending : new ArrayList<>(pageDialogs)) pending.cancel();
+        pageDialogs.clear();
+    }
+
+    private boolean pageContextActive(WebView expected, int nav, int episode, String url) {
+        return resumed && webCallbackActive(expected) && navigationGeneration == nav
+            && episodeRequestGeneration == episode && samePage(expected, url);
+    }
+
+    private boolean samePage(WebView expected, String url) {
+        return expected != null && url != null && java.util.Objects.equals(url, expected.getUrl());
+    }
+
+    private boolean sameOrigin(String first, String second) {
+        try {
+            Uri a = Uri.parse(first), b = Uri.parse(second);
+            return a.getScheme() != null && b.getScheme() != null
+                && a.getScheme().equalsIgnoreCase(b.getScheme())
+                && a.getHost() != null && b.getHost() != null
+                && a.getHost().equalsIgnoreCase(b.getHost()) && a.getPort() == b.getPort();
+        } catch (Exception ignored) { return false; }
     }
 
     private boolean bridgeContextActive(WebView expected, int expectedNavigation, int expectedEpisode,
