@@ -159,8 +159,11 @@ public class Home extends Activity {
         });   // GitHub's API is open: no waiting for WARP
     }
 
+    boolean resumed;
+
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         boolean back = App.tv && (focusKey != null || focusPath != null) && savedTab == tab;   // coming back from a video or a page
         skipFocus = back;
         if (back) {   // the page holds the focus (unseen) while it is redrawn, so it never flashes on the rail's first button
@@ -183,8 +186,9 @@ public class Home extends Activity {
     final java.util.Map<Integer, Object[]> places = new java.util.HashMap<>();   // tab > {focusKey, focusPath, scroll}: where each tab was left
 
     @Override protected void onPause() {
-        super.onPause();
+        resumed = false;
         col.removeCallbacks(heroTick);
+        super.onPause();
         heroGeneration = -1;   // invalidate a tick already leaving the queue
         View f = getCurrentFocus();
         focusKey = null;
@@ -353,6 +357,9 @@ public class Home extends Activity {
     }
 
     @Override protected void onDestroy() {
+        resumed = false;
+        col.removeCallbacks(heroTick);
+        heroGeneration = -1;
         Warp.listeners.remove(warpChanged);
         for (android.os.Handler handler : new java.util.ArrayList<>(pollingHandlers)) handler.removeCallbacksAndMessages(null);
         pollingHandlers.clear();
@@ -726,7 +733,7 @@ public class Home extends Activity {
     int heroGeneration = -1;
     final Runnable heroTick = new Runnable() {
         @Override public void run() {
-            if (!uiAlive() || heroGeneration != built || tab != 0 || heroBox == null || !heroBox.isAttachedToWindow()) {
+            if (!uiActive() || heroGeneration != built || tab != 0 || heroBox == null || !heroBox.isAttachedToWindow()) {
                 heroGeneration = -1;
                 return;
             }
@@ -754,7 +761,7 @@ public class Home extends Activity {
      * as soon as that has a picture; the rest join the rotation as their rows arrive. Shown once its picture is here.
      */
     void addHero(List<Catalog.Title> list, boolean film) {
-        if (!uiAlive() || tab != 0 || heroBox == null) return;
+        if (!uiActive() || tab != 0 || heroBox == null) return;
         List<Catalog.Title> into = film ? heroFilms : heroShows;
         for (Catalog.Title t : list) {
             if (into.size() >= 5) break;
@@ -856,6 +863,8 @@ public class Home extends Activity {
 
     /** The picture and words of heroItems[i]: the new picture fades in over the old one once it is here, and the words change with it. */
     void showHero(int i) {
+        if (!uiActive() || tab != 0 || heroBox == null || !heroBox.isAttachedToWindow() || i < 0 || i >= heroItems.size()) return;
+        final int expectedBuild = built;
         Catalog.Title t = heroItems.get(i);
         String art = Catalog.backdrop(t);
         if (art.isEmpty()) return;
@@ -870,14 +879,20 @@ public class Home extends Activity {
         // shown once the picture is here (from memory at once): an empty band would only push the page down
         View arrived = new View(this) {
             @Override public void setVisibility(int v) {
-                if (heroPending != next) return;
+                if (!uiActive() || expectedBuild != built || tab != 0 || heroBox != box || !box.isAttachedToWindow() || heroPending != next) return;
                 heroPending = null;
                 box.setVisibility(View.VISIBLE);
                 heroImg = next;
                 heroAt = i;
                 if (old == null) { words(t); return; }
-                next.animate().alpha(1f).setDuration(600).withEndAction(() -> box.removeView(old)).start();
-                heroInfo.animate().alpha(0f).setDuration(220).withEndAction(() -> { words(t); heroInfo.animate().alpha(1f).setDuration(380).start(); }).start();
+                next.animate().alpha(1f).setDuration(600).withEndAction(() -> {
+                    if (uiActive() && expectedBuild == built && heroBox == box && box.isAttachedToWindow()) box.removeView(old);
+                }).start();
+                heroInfo.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+                    if (!uiActive() || expectedBuild != built || heroBox != box || !box.isAttachedToWindow()) return;
+                    words(t);
+                    heroInfo.animate().alpha(1f).setDuration(380).start();
+                }).start();
             }
         };
         // loaded at once, not when "near the screen": the box is hidden until this very picture is here
@@ -3994,7 +4009,7 @@ public class Home extends Activity {
         states.addState(new int[]{android.R.attr.state_focused}, ring);
         v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x332368A8), states, rounded(ACCENT, radius)));
         v.setOnFocusChangeListener((view, has) -> {
-            if (!uiAlive() || !view.isAttachedToWindow()) return;
+            if (!uiActive() || !view.isAttachedToWindow()) return;
             // not a text box, and not a view focused before it has a size (width 0 passed as "small": the search box grew off the screen)
             // only cards on the page grow: the rail's buttons keep their size (grown, the rail cut their rings)
             boolean card = false;
@@ -4003,7 +4018,7 @@ public class Home extends Activity {
             view.animate().scaleX(s).scaleY(s).translationZ(has ? dp(8) : 0).setDuration(120).start();
             if (has && inside(view, col)) {
                 final int expectedBuild = built;
-                view.post(() -> { if (uiAlive() && expectedBuild == built && view.isAttachedToWindow() && inside(view, col)) reveal(view, expectedBuild); });
+                view.post(() -> { if (uiActive() && expectedBuild == built && view.isAttachedToWindow() && inside(view, col)) reveal(view, expectedBuild); });
             }
         });
         if (!(v.getBackground() instanceof GradientDrawable) && !(v instanceof FrameLayout)) v.setBackground(rounded(CARD, radius));
@@ -4015,7 +4030,7 @@ public class Home extends Activity {
     }
 
     void reveal(View v, int expectedBuild) {
-        if (!uiAlive() || expectedBuild != built || v == null || !v.isAttachedToWindow() || !inside(v, col)) return;
+        if (!uiActive() || expectedBuild != built || v == null || !v.isAttachedToWindow() || !inside(v, col)) return;
         // A delayed focus callback can outlive its card when the rows are rebuilt; the top bar is not part of the page
         View up = v;
         HorizontalScrollView hs = null;
@@ -4261,6 +4276,10 @@ public class Home extends Activity {
 
     boolean uiAlive() {
         return !isFinishing() && !isDestroyed();
+    }
+
+    boolean uiActive() {
+        return uiAlive() && resumed;
     }
 
     boolean requestUiAlive(int expectedTab, int expectedBuild) {
