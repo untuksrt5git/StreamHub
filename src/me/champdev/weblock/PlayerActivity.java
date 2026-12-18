@@ -41,6 +41,9 @@ import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
+import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -1516,8 +1519,24 @@ public class PlayerActivity extends Activity {
                     .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{meter}).build();
             }
         };
+        LoadErrorHandlingPolicy mediaLoadPolicy = new DefaultLoadErrorHandlingPolicy() {
+            @Override public long getRetryDelayMsFor(LoadErrorHandlingPolicy.LoadErrorInfo loadErrorInfo) {
+                // HTTP 429 is an explicit server rate-limit response. Treat it as fatal for
+                // this load instead of letting Media3 immediately reopen the same URL.
+                for (Throwable cause = loadErrorInfo.exception; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof HttpDataSource.InvalidResponseCodeException
+                            && ((HttpDataSource.InvalidResponseCodeException) cause).responseCode == 429) {
+                        Log.w(TAG, "loadRetrySuppressed status=429");
+                        return C.TIME_UNSET;
+                    }
+                }
+                return super.getRetryDelayMsFor(loadErrorInfo);
+            }
+        };
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(data)
+            .setLoadErrorHandlingPolicy(mediaLoadPolicy);
         player = new ExoPlayer.Builder(this, renderers.setEnableDecoderFallback(true).setMediaCodecSelector(PlayerActivity::decoders))
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(data)).setHandleAudioBecomingNoisy(true)
+            .setMediaSourceFactory(mediaSourceFactory).setHandleAudioBecomingNoisy(true)
             .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder().setTargetBufferBytes(PlayerStats.bufferBytes(Runtime.getRuntime().maxMemory())).build()).build();
         player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
@@ -1991,6 +2010,14 @@ public class PlayerActivity extends Activity {
 
     /** Retry expiring IPTV/live links at the live edge. Site VOD errors are left to the page/player fallback. */
     boolean reconnect(PlaybackException e) {
+        // Never restart the same media URL after an explicit HTTP rate-limit response.
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException
+                    && ((HttpDataSource.InvalidResponseCodeException) cause).responseCode == 429) {
+                Log.w(TAG, "reconnectSuppressed status=429");
+                return false;
+            }
+        }
         // Nuvio VOD sources must go through the source failover path in onPlayerError.
         // Retrying the same expiring URL here would prevent trying the next provider URL.
         if (getIntent().getBooleanExtra("nuvio_stream", false)) return false;
