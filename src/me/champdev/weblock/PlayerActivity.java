@@ -3477,7 +3477,7 @@ public class PlayerActivity extends Activity {
         // An unknown duration is not evidence that the saved VOD position is invalid.
         // Keep the previous resume point rather than deleting it during preparation/buffering.
         if (dur == C.TIME_UNSET || dur <= 0 || expectedPlayer.isCurrentMediaItemLive()) return;
-        if (pos < dur - 30000) resume.put(positionKey, pos); else resume.remove(positionKey);
+        if (!History.isComplete(pos, dur)) resume.put(positionKey, pos); else resume.remove(positionKey);
         if (dur > 0) {
             Intent in = getIntent();
             // Indexed website videos can carry a MIME extra too; that does not make them live TV.
