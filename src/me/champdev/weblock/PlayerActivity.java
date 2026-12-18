@@ -2873,7 +2873,7 @@ public class PlayerActivity extends Activity {
 
     void switchSubDub(String label, String key) {
         WebActivity page = WebActivity.active;
-        if (page == null) return;
+        if (!playerUiActive() || page == null || page.isFinishing() || page.isDestroyed()) return;
         page.rememberAudio(label);
         carryMs = player.getCurrentPosition();   // the same episode in the other language: carry on from here
         carryAt = SystemClock.elapsedRealtime();
@@ -2884,7 +2884,7 @@ public class PlayerActivity extends Activity {
         }
         else {
             int[] pe = pageEpisode();
-            page.queueEpisode(Math.max(1, pe[0]), pe[1]);
+            if (pe == null || !page.queueEpisode(Math.max(1, pe[0]), pe[1])) return;
         }
         say(label);
         finish();
