@@ -169,6 +169,8 @@ public class WebActivity extends Activity {
     final List<PendingPageDialog> pageDialogs = new ArrayList<>();
     final List<WebView> popupProbes = new ArrayList<>();
     final List<Runnable> popupCallbacks = new ArrayList<>();
+    // Delayed page-capture work belongs to this Activity and is canceled when its page/lifecycle changes.
+    final List<Runnable> captureCallbacks = new ArrayList<>();
     View fullscreen;
     WebChromeClient.CustomViewCallback fullscreenCb;
     String spatnav;
@@ -687,6 +689,7 @@ public class WebActivity extends Activity {
 
             @Override public void onPageStarted(WebView v, String url, Bitmap f) {
                 if (!webCallbackActive(v)) return;
+                cancelCaptureCallbacks();
                 navigationGeneration++;
                 pageReady = false;
                 deferredPageFinished = false;
@@ -710,6 +713,7 @@ public class WebActivity extends Activity {
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
                 if (!java.util.Objects.equals(bridgeUrl, url)) {
+                    cancelCaptureCallbacks();
                     navigationGeneration++;
                     sniffer.navigate(url);
                     bridgeUrl = url;
@@ -832,14 +836,25 @@ public class WebActivity extends Activity {
         if (!webCallbackActive(expected) || !resumed) return;
         final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
         final String expectedUrl = expected.getUrl();
+        postCapture(expected, expectedNavigation, expectedEpisode, expectedUrl, 2500);
+        postCapture(expected, expectedNavigation, expectedEpisode, expectedUrl, 9000);
+    }
+
+    private void postCapture(WebView expected, int nav, int episode, String url, long delay) {
         Runnable delayed = new Runnable() {
             @Override public void run() {
-                if (!pageContextActive(expected, expectedNavigation, expectedEpisode, expectedUrl)) return;
+                captureCallbacks.remove(this);
+                if (!pageContextActive(expected, nav, episode, url)) return;
                 capture.run();
             }
         };
-        App.main.postDelayed(delayed, 2500);
-        App.main.postDelayed(delayed, 9000);
+        captureCallbacks.add(delayed);
+        App.main.postDelayed(delayed, delay);
+    }
+
+    private void cancelCaptureCallbacks() {
+        for (Runnable callback : new ArrayList<>(captureCallbacks)) App.main.removeCallbacks(callback);
+        captureCallbacks.clear();
     }
 
     // A stream started on the page: hand it to the native player unless the user turned that off
@@ -2203,6 +2218,7 @@ public class WebActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        cancelCaptureCallbacks();
         if (pageReady && (playAfterLoad || episodeAfterLoad != null) && web != null
                 && web.getUrl() != null) {
             deferredPageFinished = true;
@@ -2393,6 +2409,7 @@ public class WebActivity extends Activity {
     @Override protected void onDestroy() {
         destroying = true;
         resumed = false;
+        cancelCaptureCallbacks();
         episodeRequestGeneration++;
         navigationGeneration++;
         sniffer.invalidateCallbacks();
