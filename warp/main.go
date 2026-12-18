@@ -378,6 +378,10 @@ func stripWarpTransportMarker(response *http.Response) error {
 
 // writeWarpTransportFailure is the only code path that emits the private marker.
 func writeWarpTransportFailure(w http.ResponseWriter, target string, err error) {
+	// Warp.java forwards helper stdout to Android logcat (tag "warp").
+	// HttpURLConnection may hide this proxy-generated 502 body from index diagnostics,
+	// so retain the host and underlying transport reason in the helper log as well.
+	log("destination " + target + " transport failed: " + short(err))
 	w.Header().Set(warpTransportErrorHeader, "transport")
 	http.Error(w, "WARP proxy transport failure for "+target+": "+short(err), http.StatusBadGateway)
 }
@@ -391,6 +395,7 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 	if err != nil {
 		return nil, err
 	}
+	log("destination " + host + ":" + port + " via WARP")
 	if literal, parseErr := netip.ParseAddr(strings.Trim(host, "[]")); parseErr == nil {
 		conn, dialErr := dialValidatedPublicAddresses(ctx, network, port, []netip.Addr{literal}, p.tnet.DialContext)
 		if dialErr != nil {
@@ -403,6 +408,7 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 	}}
 	ips, err := resolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
+		log("destination " + host + " DNS failed: " + short(err))
 		return nil, fmt.Errorf("DNS lookup for destination host %q failed: %w", host, err)
 	}
 	// Check the complete answer set before trying any address. This avoids
@@ -410,6 +416,7 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 	// socket to one of the already-validated numeric addresses.
 	conn, dialErr := dialValidatedPublicAddresses(ctx, network, port, ips, p.tnet.DialContext)
 	if dialErr != nil {
+		log("destination " + host + " dial failed: " + short(dialErr))
 		return nil, fmt.Errorf("destination host %q: %w", host, dialErr)
 	}
 	return conn, nil
@@ -495,10 +502,12 @@ func dialValidatedPublicAddressesWithPolicy(ctx context.Context, network, port s
 			finished++
 			delete(active, result.ip.String())
 			if result.err == nil && result.conn != nil {
+				log("destination candidate " + result.ip.String() + " connected")
 				cancel()
 				closeLatePublicDialResults(results, launched-finished)
 				return result.conn, nil
 			}
+			log("destination candidate " + result.ip.String() + " failed: " + short(result.err))
 			failures = append(failures, result.ip.String()+": "+short(result.err))
 			if next < len(ips) {
 				// An immediate refusal advances early; otherwise the timer staggers the next dial.
