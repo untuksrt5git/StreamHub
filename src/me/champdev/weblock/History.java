@@ -247,10 +247,15 @@ final class History {
         if (site == null || rawTitle == null) return 0;
         String key = same(titleOf(rawTitle, site)), ep = episode(String.valueOf(url), rawTitle);
         if (key.isEmpty()) return 0;
+        List<Entry> entries = list();
+        boolean hasExactCatalogEntry = false;
+        if (catalogId != null && !catalogId.isEmpty())
+            for (Entry e : entries) if (catalogId.equals(e.catalogId)) { hasExactCatalogEntry = true; break; }
         Entry best = null;
-        for (Entry e : list()) {
+        for (Entry e : entries) {
             boolean sameItem = catalogId != null && !catalogId.isEmpty()
-                ? catalogId.equals(e.catalogId) || (e.catalogId.isEmpty() && same(e.title).equals(key))
+                ? hasExactCatalogEntry ? catalogId.equals(e.catalogId)
+                    : e.catalogId.isEmpty() && same(e.title).equals(key)
                 : same(e.title).equals(key);
             if (e.posAt > 0 && e.posEpisode.equals(ep) && sameItem && (best == null || e.posAt > best.posAt)) best = e;
         }
@@ -265,9 +270,13 @@ final class History {
 
     static int[] resume(List<Entry> list, String title, List<int[]> episodes, String catalogId) {
         String key = same(title);
+        boolean hasExactCatalogEntry = false;
+        if (catalogId != null && !catalogId.isEmpty())
+            for (Entry e : list) if (catalogId.equals(e.catalogId)) { hasExactCatalogEntry = true; break; }
         for (Entry e : list) {
             boolean sameItem = catalogId != null && !catalogId.isEmpty()
-                ? catalogId.equals(e.catalogId) || (e.catalogId.isEmpty() && same(e.title).equals(key))
+                ? hasExactCatalogEntry ? catalogId.equals(e.catalogId)
+                    : e.catalogId.isEmpty() && same(e.title).equals(key)
                 : same(e.title).equals(key);
             if (e.episode == null || !sameItem) continue;
             Matcher m = SEASON_EP.matcher(e.episode);
