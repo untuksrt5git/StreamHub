@@ -161,10 +161,6 @@ final class Sniffer {
      * Some servers give the page's player a plain MP4 (".../video.mp4"), so no playlist goes by to hand over. A whole movie
      * (over 100 MB, by the size its server reports) goes to the player; a short ad does not.
      */
-    static boolean wholeMovie(String url, Map<String, String> headers) {
-        return wholeMovie(url, headers, null);
-    }
-
     private boolean wholeMovie(String url, Map<String, String> headers) {
         Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
         synchronized (lock) {
