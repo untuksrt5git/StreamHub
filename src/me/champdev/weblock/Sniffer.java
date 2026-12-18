@@ -30,8 +30,9 @@ final class Sniffer {
     final Map<String, String> subLabels = new java.util.concurrent.ConcurrentHashMap<>();
     // Request headers are keyed by the exact subtitle URL; they stay scoped to that host/track.
     final Map<String, Map<String, String>> subHeaders = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Runnable onSeen, onFound;
+    private final java.util.function.IntConsumer onSeen, onFound;
     private volatile boolean armed = true, pending;
+    private volatile int generation;
     private volatile String handed = "";   // folder of the stream last given to the player
     private String key = "";
     // The stream being left behind when another episode is picked: its requests must not be mistaken for the new one
@@ -39,10 +40,12 @@ final class Sniffer {
     private volatile long staleAt;
 
     /** @param onSeen runs on the main thread when a stream first shows up; @param onFound runs there shortly after, to hand it over */
-    Sniffer(Runnable onSeen, Runnable onFound) {
+    Sniffer(java.util.function.IntConsumer onSeen, java.util.function.IntConsumer onFound) {
         this.onSeen = onSeen;
         this.onFound = onFound;
     }
+
+    int generation() { return generation; }
 
     /**
      * A new page (host or path changed) starts over; the same page keeps what it has. Main thread.
@@ -57,6 +60,7 @@ final class Sniffer {
 
     /** Forget what was seen and watch for the next stream (new page, or another server picked). */
     void fresh() {
+        generation++;
         manifests.clear();
         since = 0;
         last = null;
@@ -133,12 +137,14 @@ final class Sniffer {
     private final Map<String, Object> probeLocks = new java.util.concurrent.ConcurrentHashMap<>();
 
     void request(String url, Map<String, String> headers) {
+        final int expectedGeneration = generation;
         String p = path(url);
         if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
         boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
         if (hls || dash || flv) manifest(url, dash, headers);
         else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
-            if (wholeMovie(url, headers)) manifest(url, false, headers);
+            if (wholeMovie(url, headers) && generation == expectedGeneration)
+                manifest(url, false, headers, expectedGeneration);
         });
         else if (p.endsWith(".vtt") || p.endsWith(".srt")) subtitle(url, null, headers);
     }
@@ -149,7 +155,7 @@ final class Sniffer {
         Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
         synchronized (lock) {
             html5Confirmed.add(url);
-            manifest(url, false, headers);
+            manifest(url, false, headers, generation);
         }
     }
 
@@ -216,7 +222,11 @@ final class Sniffer {
 
     /** A playlist the page downloaded under a URL with no .m3u8 in it (found by its first bytes). Any thread. */
     void manifest(String url, boolean dash, Map<String, String> headers) {
-        if (PROMO.matcher(path(url)).find()) return;
+        manifest(url, dash, headers, generation);
+    }
+
+    private void manifest(String url, boolean dash, Map<String, String> headers, int expectedGeneration) {
+        if (generation != expectedGeneration || PROMO.matcher(path(url)).find()) return;
         String host = Uri.parse(url).getHost();
         if (host == null || AdBlock.blocked(host) || manifests.size() >= 20) return;
         if (isStale(url)) return;
@@ -233,10 +243,13 @@ final class Sniffer {
         // Wait a moment: a master playlist usually follows the variant that was asked for first
         if (armed && !pending) {
             pending = true;
-            App.main.post(onSeen);
+            App.main.post(() -> {
+                if (generation == expectedGeneration && armed) onSeen.accept(expectedGeneration);
+            });
             App.main.postDelayed(() -> {
+                if (generation != expectedGeneration) return;
                 pending = false;
-                if (armed) onFound.run();
+                if (armed) onFound.accept(expectedGeneration);
             }, 700);
         }
     }
@@ -260,7 +273,7 @@ final class Sniffer {
         stale.clear();
         Hit h = last;
         fresh();
-        if (h != null) manifest(h.url, h.dash, h.headers);
+        if (h != null) manifest(h.url, h.dash, h.headers, generation);
     }
 
     /** HLS before DASH; among HLS the newest master playlist, else the first one asked for. */
