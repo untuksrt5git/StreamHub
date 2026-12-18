@@ -18,7 +18,8 @@ final class NuvioNetworkGuard {
                 || url.getUserInfo() != null || url.toExternalForm().length() > 8192)
             return validate(url);
         String host = url.getHost();
-        if (host != null && "raw.githubusercontent.com".equalsIgnoreCase(host)) return url;
+        if (host != null && "raw.githubusercontent.com".equalsIgnoreCase(host)
+                && (url.getPort() == -1 || url.getPort() == 443)) return url;
         return validate(url);
     }
 
