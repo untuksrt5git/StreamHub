@@ -7,6 +7,7 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
+import android.content.DialogInterface;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -143,6 +144,10 @@ public class WebActivity extends Activity {
     volatile long userGestureAt;
     ValueCallback<Uri[]> fileCb;
     WebChromeClient.FileChooserParams fileParams;
+    WebView fileWeb;
+    String fileUrl;
+    int fileNavigationGeneration, fileEpisodeGeneration, fileRequestGeneration;
+    final List<PendingPageDialog> pageDialogs = new ArrayList<>();
     View fullscreen;
     WebChromeClient.CustomViewCallback fullscreenCb;
     String spatnav;
@@ -210,18 +215,29 @@ public class WebActivity extends Activity {
 
     final WebChromeClient chrome = new WebChromeClient() {
         @Override public void onProgressChanged(WebView v, int p) {
+            if (!webCallbackActive(v) || !resumed || progress == null) return;
             progress.setProgress(p);
             progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
         }
 
         @Override public void onReceivedTitle(WebView v, String title) {
-            scheduleCapture();
+            if (!webCallbackActive(v) || !resumed || !java.util.Objects.equals(v.getUrl(), web.getUrl())) return;
+            scheduleCapture(v);
         }
 
         @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-            if (fileCb != null) fileCb.onReceiveValue(null);
+            if (!webCallbackActive(v) || !resumed || cb == null || p == null) {
+                if (cb != null) cb.onReceiveValue(null);
+                return true;
+            }
+            cancelFileChooser();
             fileCb = cb;
             fileParams = p;
+            fileWeb = v;
+            fileUrl = v.getUrl();
+            fileNavigationGeneration = navigationGeneration;
+            fileEpisodeGeneration = episodeRequestGeneration;
+            fileRequestGeneration++;
             openChooser();
             return true;
         }
@@ -233,38 +249,57 @@ public class WebActivity extends Activity {
 
         @Override public void onPermissionRequest(PermissionRequest r) {
             // Streaming sites may need the protected-media identifier for DRM.
-            // Do not grant unknown future WebView capabilities by default.
+            // Deny stale requests and unknown future capabilities by default.
+            WebView v = web;
+            if (!webCallbackActive(v) || !resumed || !sameOrigin(r.getOrigin().toString(), v.getUrl())) {
+                r.deny();
+                return;
+            }
             List<String> ok = new ArrayList<>();
             for (String res : r.getResources())
                 if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) ok.add(res);
             if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
         }
 
-        // JS dialogs: with an application-context WebView the default ones can't show, so draw them here
+        // JS dialogs are bound to the exact page and are canceled on navigation/pause/teardown.
         @Override public boolean onJsAlert(WebView v, String url, String message, JsResult r) {
-            new AlertDialog.Builder(WebActivity.this).setMessage(message)
-                .setPositiveButton(android.R.string.ok, (d, w) -> r.confirm()).setOnCancelListener(d -> r.cancel()).show();
+            PendingPageDialog pending = newPageDialog(v, url, r::cancel,
+                new AlertDialog.Builder(WebActivity.this).setMessage(message).create());
+            if (pending == null) return true;
+            pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(android.R.string.ok),
+                (d, w) -> { if (pending.resolve()) r.confirm(); });
+            pending.show();
             return true;
         }
 
         @Override public boolean onJsConfirm(WebView v, String url, String message, JsResult r) {
-            new AlertDialog.Builder(WebActivity.this).setMessage(message)
-                .setPositiveButton(android.R.string.ok, (d, w) -> r.confirm()).setNegativeButton(android.R.string.cancel, (d, w) -> r.cancel())
-                .setOnCancelListener(d -> r.cancel()).show();
+            PendingPageDialog pending = newPageDialog(v, url, r::cancel,
+                new AlertDialog.Builder(WebActivity.this).setMessage(message).create());
+            if (pending == null) return true;
+            pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(android.R.string.ok),
+                (d, w) -> { if (pending.resolve()) r.confirm(); });
+            pending.dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel),
+                (d, w) -> pending.cancel());
+            pending.show();
             return true;
         }
 
         @Override public boolean onJsPrompt(WebView v, String url, String message, String def, JsPromptResult r) {
             EditText in = field(WebActivity.this, "", InputType.TYPE_CLASS_TEXT);
             in.setText(def);
-            new AlertDialog.Builder(WebActivity.this).setMessage(message).setView(box(WebActivity.this, in))
-                .setPositiveButton(android.R.string.ok, (d, w) -> r.confirm(in.getText().toString())).setNegativeButton(android.R.string.cancel, (d, w) -> r.cancel())
-                .setOnCancelListener(d -> r.cancel()).show();
+            PendingPageDialog pending = newPageDialog(v, url, r::cancel,
+                new AlertDialog.Builder(WebActivity.this).setMessage(message).setView(box(WebActivity.this, in)).create());
+            if (pending == null) return true;
+            pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(android.R.string.ok),
+                (d, w) -> { if (pending.resolve()) r.confirm(in.getText().toString()); });
+            pending.dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel),
+                (d, w) -> pending.cancel());
+            pending.show();
             return true;
         }
 
         @Override public boolean onJsBeforeUnload(WebView v, String url, String message, JsResult r) {
-            r.confirm();
+            if (webCallbackActive(v) && resumed && samePage(v, url)) r.confirm(); else r.cancel();
             return true;
         }
 
@@ -316,6 +351,7 @@ public class WebActivity extends Activity {
         }
 
         @Override public void onShowCustomView(View v, CustomViewCallback cb) {
+            if (!webCallbackActive(web) || !resumed) { cb.onCustomViewHidden(); return; }
             if (fullscreen != null) { cb.onCustomViewHidden(); return; }
             fullscreen = v;
             fullscreenCb = cb;
@@ -327,10 +363,13 @@ public class WebActivity extends Activity {
 
         @Override public void onHideCustomView() {
             if (fullscreen == null) return;
-            decor().removeView(fullscreen);
+            View old = fullscreen;
+            CustomViewCallback callback = fullscreenCb;
             fullscreen = null;
-            decor().setSystemUiVisibility(0);
-            fullscreenCb.onCustomViewHidden();
+            fullscreenCb = null;
+            try { decor().removeView(old); } catch (Exception ignored) { }
+            if (!isFinishing() && !isDestroyed()) decor().setSystemUiVisibility(0);
+            if (callback != null) callback.onCustomViewHidden();
         }
     };
 
