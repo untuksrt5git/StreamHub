@@ -717,6 +717,7 @@ public class WebActivity extends Activity {
                 if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
                 if (!java.util.Objects.equals(bridgeUrl, url)) {
                     cancelCaptureCallbacks();
+                    cancelPageActionCallbacks();
                     navigationGeneration++;
                     sniffer.navigate(url);
                     bridgeUrl = url;
