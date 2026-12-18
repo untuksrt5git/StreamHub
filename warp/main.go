@@ -249,7 +249,7 @@ func tunnelDNS(raw string) []netip.Addr {
 	}
 	// Keep public resolvers as last-resort entries so an unreachable custom DNS
 	// server does not leave the tunnel without a resolver at all.
-	for _, fallback := range []string{"1.1.1.1", "1.0.0.1"} {
+	for _, fallback := range []string{"1.1.1.1"} {
 		ip := netip.MustParseAddr(fallback)
 		if !seen[ip] {
 			seen[ip] = true
