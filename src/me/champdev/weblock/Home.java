@@ -725,7 +725,7 @@ public class Home extends Activity {
             if (hit != null && !hit.isEmpty()) { addHero(hit, film); continue; }
             App.io.execute(() -> {
                 List<Catalog.Title> list = Catalog.list(type, "");
-                runOnUiThread(() -> { if (id == built && list != null) addHero(list, film); });
+                runOnUiThread(() -> { if (uiAlive() && id == built && list != null) addHero(list, film); });
             });
         }
     }
@@ -1256,12 +1256,16 @@ public class Home extends Activity {
         App.io.execute(() -> {
             List<Catalog.Title> list = Catalog.list(type, extra);
             runOnUiThread(() -> {
-                if (id != built) return;
+                if (!uiAlive() || id != built) return;
                 row.removeAllViews();
                 if (list != null && !list.isEmpty()) fillPosters(row, list, extra, moreTab);
                 else if (local) {
                     col.removeView(h);
-                    col.removeView((View) row.getParent());
+                    View wrapper = row.getParent() instanceof View ? (View) row.getParent() : null;
+                    if (wrapper != null && wrapper.getParent() instanceof android.view.ViewGroup)
+                        ((android.view.ViewGroup) wrapper.getParent()).removeView(wrapper);
+                    else if (wrapper instanceof android.view.ViewGroup)
+                        ((android.view.ViewGroup) wrapper).removeView(row);
                 }
                 else row.addView(note(App.t(R.string.home_catalog_offline)));
             });
@@ -1294,8 +1298,16 @@ public class Home extends Activity {
             if (only == null) for (Catalog.Brand b : Catalog.brands(list)) tiles.add(new String[]{list, b.id, b.name, b.color});
             else for (String[] o : only) for (Catalog.Brand b : Catalog.brands(o[0])) if (b.id.equals(o[1])) tiles.add(new String[]{o[0], b.id, b.name, b.color});
             runOnUiThread(() -> {
-                if (id != built) return;
-                if (tiles.isEmpty()) { col.removeView(h); col.removeView((View) row.getParent()); return; }
+                if (!uiAlive() || id != built) return;
+                if (tiles.isEmpty()) {
+                    col.removeView(h);
+                    View wrapper = row.getParent() instanceof View ? (View) row.getParent() : null;
+                    if (wrapper != null && wrapper.getParent() instanceof android.view.ViewGroup)
+                        ((android.view.ViewGroup) wrapper.getParent()).removeView(wrapper);
+                    else if (wrapper instanceof android.view.ViewGroup)
+                        ((android.view.ViewGroup) wrapper).removeView(row);
+                    return;
+                }
                 for (String[] t : tiles)
                     row.addView(platformTile(t[2], t[3], v -> startActivity(new Intent(this, PlatformActivity.class).putExtra("platform", t[0]).putExtra("brand", t[1]))));
             });
@@ -1450,7 +1462,7 @@ public class Home extends Activity {
         App.io.execute(() -> {
             List<Catalog.Title> list = Catalog.list(type, extra);
             runOnUiThread(() -> {
-                if (id != built) return;
+                if (!uiAlive() || id != built) return;
                 grid.remove(loading);
                 if (list == null && genre.startsWith(Catalog.LANG) && !genres.containsKey(tab) && !localDown) {
                     localDown = true;   // the default list is down: New instead of an error on the tab's first screen
