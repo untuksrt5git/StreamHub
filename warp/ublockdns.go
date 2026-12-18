@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"gvisor.dev/gvisor/pkg/tcpip/netstack"
 )
 
 const (
@@ -28,8 +27,12 @@ const (
 	ublockDoHHost = "my.ublockdns.com"
 )
 
+type warpContextDialer interface {
+	DialContext(context.Context, string, string) (net.Conn, error)
+}
+
 type userDNS struct {
-	tnet *netstack.Net
+	tnet warpContextDialer
 	bootstrap []netip.Addr
 }
 
