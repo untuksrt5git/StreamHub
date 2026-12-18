@@ -82,6 +82,21 @@ final class Sources {
         return out;
     }
 
+    // Home startup refresh and SourcesActivity can ask for the same index at once.
+    // Serialize each URL so its shared .tmp/.bak cache files cannot race.
+    private static final java.util.Map<String, Object> INDEX_FETCH_LOCKS = new java.util.HashMap<>();
+
+    private static Object indexFetchLock(String url) {
+        synchronized (INDEX_FETCH_LOCKS) {
+            Object lock = INDEX_FETCH_LOCKS.get(url);
+            if (lock == null) {
+                lock = new Object();
+                INDEX_FETCH_LOCKS.put(url, lock);
+            }
+            return lock;
+        }
+    }
+
     static final class IndexFetchResult {
         final boolean success;
         final boolean usedCache;
@@ -223,6 +238,12 @@ final class Sources {
      * the last valid index available and returns the exact diagnostic to the UI.
      */
     static IndexFetchResult fetchIndexDetailed(String url) {
+        synchronized (indexFetchLock(url)) {
+            return fetchIndexLocked(url);
+        }
+    }
+
+    private static IndexFetchResult fetchIndexLocked(String url) {
         File target = indexFile(url);
         String host = indexHost(url);
         List<Source> listed;
