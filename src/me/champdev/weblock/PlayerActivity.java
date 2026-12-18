@@ -79,6 +79,8 @@ public class PlayerActivity extends Activity {
     static final int GESTURE_BAR_DP = 140;
 
     ExoPlayer player;
+    // Invalidates delayed work when the active media item is replaced or reconfigured.
+    int playbackGeneration;
     SurfaceView surface;
     android.view.TextureView texture;   // Crop and Stretch draw here (see fit)
     boolean onTexture;
@@ -1400,6 +1402,7 @@ public class PlayerActivity extends Activity {
     }
 
     void startPlayer(String url) {
+        playbackGeneration++;
         // Never write media URLs or request credentials to logcat.
         Log.i(TAG, "Starting playback");
         Map<String, String> headers = new HashMap<>();
@@ -1603,6 +1606,7 @@ public class PlayerActivity extends Activity {
             @Override public void onCues(CueGroup group) { showCues(group); }
 
             @Override public void onPlayerError(PlaybackException e) {
+                if (player == null || isFinishing() || isDestroyed()) return;
                 if (reconnect(e)) return;
                 // Some Nuvio providers expose an extension-labeled endpoint whose bytes are not
                 // a valid MP4/known container. Fall back once to StreamHub's embedded WebView
@@ -2027,11 +2031,14 @@ public class PlayerActivity extends Activity {
         if (now - lastRetryAt > 120000) retries = 0;
         if (retries >= RETRY_WAIT.length || isFinishing()) return false;
         long wait = behind ? 0 : RETRY_WAIT[retries];
+        final int expectedGeneration = playbackGeneration;
+        final ExoPlayer expectedPlayer = player;
         retries++;
         lastRetryAt = now + wait;
         say("Koneksi terputus. Menyambungkan ulang (" + retries + "/" + RETRY_WAIT.length + ")…", wait + 3000);
         App.main.postDelayed(() -> {
-            if (isFinishing() || player == null) return;
+            if (isFinishing() || isDestroyed() || offScreen || player == null
+                    || player != expectedPlayer || playbackGeneration != expectedGeneration) return;
             if (behind) player.seekToDefaultPosition();
             else player.setMediaItem(mediaItem.build());
             player.prepare();
@@ -2987,6 +2994,7 @@ public class PlayerActivity extends Activity {
                 boolean playing = player.getPlayWhenReady();
                 player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+                playbackGeneration++;
                 player.setMediaItem(mediaItem.build(), position);
                 player.prepare();
                 player.setPlayWhenReady(playing);
@@ -3516,6 +3524,7 @@ public class PlayerActivity extends Activity {
                     boolean playing = player.getPlayWhenReady();
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+                    playbackGeneration++;
                     player.setMediaItem(mediaItem.build(), pos);
                     player.prepare();
                     player.setPlayWhenReady(playing);
