@@ -26,7 +26,7 @@ public final class NuvioNetworkGuardTest {
     }
 
     private static void allowedWarp(String name, String value) throws Exception {
-        try { NuvioNetworkGuard.validateForWarp(new URL(value)); System.out.println("ok " + name); }
+        try { NuvioNetworkGuard.validateForWarp(new URL(value), true); System.out.println("ok " + name); }
         catch (Exception error) { failures++; System.out.println("FAIL " + name + ": " + error.getMessage()); }
     }
 
@@ -106,7 +106,9 @@ public final class NuvioNetworkGuardTest {
         for (int i = 0; i < 8200; i++) oversizedUrl.append('a');
         blocked("oversized URL", oversizedUrl.toString());
         allowed("public IPv4 literal", "https://8.8.8.8/");
-        allowedWarp("trusted raw GitHub host uses tunnel DNS", "https://raw.githubusercontent.com/AnantPlay/index/main/index.json");
+        NuvioNetworkGuard.setWarpDnsResolver(host -> new NuvioNetworkGuard.WarpDnsResult(
+            new java.net.InetAddress[]{java.net.InetAddress.getByName("93.184.216.34")}, 60));
+        allowedWarp("public GitHub index host resolves through tunnel DNS", "https://raw.githubusercontent.com/AnantPlay/index/main/index.json");
         blockedWarp("private destinations remain blocked through WARP", "http://192.168.1.1/");
         blockedWarp("local names remain blocked through WARP", "https://router.local/");
         blockedWarp("other hosts still require public DNS validation", "https://example.invalid/");
