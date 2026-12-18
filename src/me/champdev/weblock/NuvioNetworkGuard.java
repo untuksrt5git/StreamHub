@@ -7,6 +7,21 @@ import java.net.URL;
 final class NuvioNetworkGuard {
     private NuvioNetworkGuard() { }
 
+    /**
+     * The bundled WARP tunnel performs DNS resolution inside its own route. The
+     * raw GitHub index host is the one explicitly trusted repository endpoint;
+     * allow that exact HTTPS hostname through WARP even when device DNS is down.
+     * All other hosts retain the full address-resolution and private-IP checks.
+     */
+    static URL validateForWarp(URL url) throws Exception {
+        if (url == null || !"https".equalsIgnoreCase(url.getProtocol())
+                || url.getUserInfo() != null || url.toExternalForm().length() > 8192)
+            return validate(url);
+        String host = url.getHost();
+        if (host != null && "raw.githubusercontent.com".equalsIgnoreCase(host)) return url;
+        return validate(url);
+    }
+
     static URL validate(URL url) throws Exception {
         if (url == null || (!"http".equalsIgnoreCase(url.getProtocol())
                 && !"https".equalsIgnoreCase(url.getProtocol())))
