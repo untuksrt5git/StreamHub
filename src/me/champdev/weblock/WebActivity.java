@@ -1329,13 +1329,14 @@ public class WebActivity extends Activity {
     private void finishStoragePermissionResult() {
         if (!storagePermissionResultReady || !resumed) return;
         storagePermissionResultReady = false;
+        boolean allowed = storagePermissionGranted;
+        storagePermissionGranted = false;
         PendingDownload request = pendingDownload;
         pendingDownload = null;
         if (request == null || !request.active()) return;
-        if (storagePermissionGranted && granted(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+        if (allowed && granted(Manifest.permission.WRITE_EXTERNAL_STORAGE))
             startDownload(request);
         else toast(App.t(R.string.web_download_failed, "Izin penyimpanan ditolak"));
-        storagePermissionGranted = false;
     }
 
     /** Types the title into the site's search box (assets/autosearch.js); the page calls AnantPlay.searched() once it has. */
