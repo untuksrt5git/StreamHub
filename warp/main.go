@@ -382,9 +382,10 @@ func log(msg string) {
 const warpTransportErrorHeader = "X-StreamHub-Warp-Error"
 
 type proxy struct {
-	tnet *netstack.Net
-	rp   *httputil.ReverseProxy
-	dns  []netip.Addr // bootstrap resolvers for WARP/uBlockDNS endpoint discovery\n\tuserDNS *userDNS // optional encrypted resolver for user destination lookups
+	tnet    *netstack.Net
+	rp      *httputil.ReverseProxy
+	dns     []netip.Addr // bootstrap resolvers for WARP/uBlockDNS endpoint discovery
+	userDNS *userDNS      // optional encrypted resolver for user destination lookups
 }
 
 // stripWarpTransportMarker removes a header that an untrusted origin could
@@ -424,7 +425,6 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 		return conn, nil
 	}
 	var ips []netip.Addr
-	var err error
 	if p.userDNS != nil {
 		ips, err = p.userDNS.lookup(ctx, host)
 	} else {
