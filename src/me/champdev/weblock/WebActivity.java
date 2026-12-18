@@ -194,6 +194,9 @@ public class WebActivity extends Activity {
     private boolean episodeResolutionPending, episodeResolutionResume;
     private int episodeResolutionSeason, episodeResolutionNumber;
     private String episodeResolutionFallback;
+    private boolean awaitingPlayerResult, pendingPlayerResult, pendingPlayerResume;
+    private String playerReturnUrl;
+    private int playerReturnSeason, playerReturnEpisode;
     View opening;              // the backdrop (poster, title, what the app is doing now) while it drives the page
     TextView openingText;
     GifView openingGif;        // the cats (Settings, Loading screen), null for the spinner
@@ -433,6 +436,12 @@ public class WebActivity extends Activity {
             episodeResolutionSeason = state.getInt("streamhub_episode_resolution_season", 0);
             episodeResolutionNumber = state.getInt("streamhub_episode_resolution_number", 0);
             episodeResolutionFallback = state.getString("streamhub_episode_resolution_fallback");
+            awaitingPlayerResult = state.getBoolean("streamhub_awaiting_player_result", false);
+            pendingPlayerResult = state.getBoolean("streamhub_pending_player_result", false);
+            pendingPlayerResume = state.getBoolean("streamhub_pending_player_resume", false);
+            playerReturnUrl = state.getString("streamhub_player_return_url");
+            playerReturnSeason = state.getInt("streamhub_player_return_season", 0);
+            playerReturnEpisode = state.getInt("streamhub_player_return_episode", 0);
         }
         int pendingSeason = getIntent().getIntExtra("streamhub_pending_season", 0);
         int pendingEpisodeNumber = getIntent().getIntExtra("streamhub_pending_episode", 0);
@@ -682,7 +691,7 @@ public class WebActivity extends Activity {
             }
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
-                if (!webCallbackActive(v) || !resumed || !java.util.Objects.equals(url, v.getUrl())) return;
+                if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
                 if (!java.util.Objects.equals(bridgeUrl, url)) {
                     navigationGeneration++;
                     sniffer.navigate(url);
@@ -692,7 +701,7 @@ public class WebActivity extends Activity {
                 mainNavAt = SystemClock.uptimeMillis();
                 if (!Sniffer.path(url).equals(Sniffer.path(String.valueOf(audiosAt)))) { audios.clear(); servers.clear(); qualities.clear(); }   // another episode or title
                 audiosAt = url;
-                if (urlBar != null) urlBar.setText(url);
+                if (resumed && urlBar != null) urlBar.setText(url);
                 sniffer.page(url);
                 scheduleCapture();
             }
@@ -925,6 +934,11 @@ public class WebActivity extends Activity {
         String streamMime = h.dash ? androidx.media3.common.MimeTypes.APPLICATION_MPD
             : streamPath.endsWith(".flv") ? androidx.media3.common.MimeTypes.VIDEO_FLV
             : streamPath.endsWith(".mp4") ? "" : androidx.media3.common.MimeTypes.APPLICATION_M3U8;
+        awaitingPlayerResult = true;
+        pendingPlayerResult = false;
+        playerReturnUrl = web.getUrl();
+        playerReturnSeason = in.getIntExtra("season", 0);
+        playerReturnEpisode = in.getIntExtra("episode", 0);
         startActivityForResult(PlayerActivity.open(this, h.url, streamMime, hd, sniffer.subtitles(), String.valueOf(web.getTitle()))
             .putExtra("subLabels", new JSONObject(sniffer.subLabels).toString())
             .putExtra("subHeaders", new JSONObject(sniffer.subHeaders).toString())
@@ -1611,29 +1625,12 @@ public class WebActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
         if (req == REQ_PLAY) {
-            if (!webCallbackActive(web)) return;
-            // Back from the player: restore the native Android action as well as the in-page chip.
-            // playNative() hides this overlay before launching; without restoring it, a failed
-            // CDN request (e.g. HTTP 403) leaves the embedded site's working player with no
-            // visible way to retry StreamHub Player.
-            if (sniffer.has() && nativePlayButton != null) nativePlayButton.setVisibility(View.VISIBLE);
-            // The episode the catalog opened may not be the one picked on the site from here on
-            if (pendingEpisode == null) {
-                getIntent().removeExtra("season");
-                getIntent().removeExtra("episode");
-            }
-            web.evaluateJavascript(CHIP, null);
-            boolean resumeSitePlayer = data != null && data.getBooleanExtra("streamhub_browser_resume", false);
-            if (pendingServer == null) {
-                if (resumeSitePlayer) {
-                    // frame.js releases its hold and runs the site's normal Play-button discovery.
-                    web.evaluateJavascript("postMessage({fp:'play'},'*')", null);
-                    toast("Mencoba melanjutkan video melalui player situs.");
-                } else {
-                    web.evaluateJavascript("postMessage({fp:'pause'},'*')", null);
-                }
-            }
+            if (!webCallbackActive(web) || !awaitingPlayerResult) return;
+            pendingPlayerResult = true;
+            pendingPlayerResume = data != null && data.getBooleanExtra("streamhub_browser_resume", false);
+            if (resumed) resumePageCallbacks();
             return;
         }
         if (req != REQ_FILE || fileCb == null) return;
@@ -1948,6 +1945,12 @@ public class WebActivity extends Activity {
         outState.putInt("streamhub_episode_resolution_season", episodeResolutionSeason);
         outState.putInt("streamhub_episode_resolution_number", episodeResolutionNumber);
         outState.putString("streamhub_episode_resolution_fallback", episodeResolutionFallback);
+        outState.putBoolean("streamhub_awaiting_player_result", awaitingPlayerResult);
+        outState.putBoolean("streamhub_pending_player_result", pendingPlayerResult);
+        outState.putBoolean("streamhub_pending_player_resume", pendingPlayerResume);
+        outState.putString("streamhub_player_return_url", playerReturnUrl);
+        outState.putInt("streamhub_player_return_season", playerReturnSeason);
+        outState.putInt("streamhub_player_return_episode", playerReturnEpisode);
         super.onSaveInstanceState(outState);
     }
 
@@ -2045,6 +2048,9 @@ public class WebActivity extends Activity {
         if (pendingEpisode != null) {
             int[] episode = pendingEpisode;
             pendingEpisode = null;
+            awaitingPlayerResult = pendingPlayerResult = false;
+            pendingPlayerResume = false;
+            playerReturnUrl = null;
             pendingServer = null;
             getIntent().removeExtra("streamhub_pending_server");
             getIntent().removeExtra("streamhub_pending_season");
@@ -2056,6 +2062,9 @@ public class WebActivity extends Activity {
             int season = episodeResolutionSeason, episode = episodeResolutionNumber;
             String fallback = episodeResolutionFallback;
             episodeResolutionResume = false;
+            awaitingPlayerResult = pendingPlayerResult = false;
+            pendingPlayerResume = false;
+            playerReturnUrl = null;
             pendingServer = null;
             getIntent().removeExtra("streamhub_pending_server");
             openEpisode(season, episode, fallback);
@@ -2065,11 +2074,38 @@ public class WebActivity extends Activity {
             String key = pendingServer;
             pendingServer = null;
             getIntent().removeExtra("streamhub_pending_server");
+            awaitingPlayerResult = pendingPlayerResult = false;
             dismissed = false;
             step(App.t(R.string.web_step_play), null);
             sniffer.fresh();
             rotateBridgeToken(web, web.getUrl());
             web.evaluateJavascript(clickJs(key), null);
+            return;
+        }
+        handlePlayerReturn();
+    }
+
+    private void handlePlayerReturn() {
+        if (!pendingPlayerResult || !resumed || !pageReady || !webCallbackActive(web)) return;
+        boolean valid = awaitingPlayerResult && playerReturnUrl != null
+            && java.util.Objects.equals(playerReturnUrl, web.getUrl())
+            && playerReturnSeason == getIntent().getIntExtra("season", 0)
+            && playerReturnEpisode == getIntent().getIntExtra("episode", 0)
+            && !pageError;
+        boolean resumeSitePlayer = pendingPlayerResume;
+        awaitingPlayerResult = pendingPlayerResult = pendingPlayerResume = false;
+        playerReturnUrl = null;
+        playerReturnSeason = playerReturnEpisode = 0;
+        if (!valid) return;
+        if (sniffer.has() && nativePlayButton != null) nativePlayButton.setVisibility(View.VISIBLE);
+        getIntent().removeExtra("season");
+        getIntent().removeExtra("episode");
+        web.evaluateJavascript(CHIP, null);
+        if (resumeSitePlayer) {
+            web.evaluateJavascript("postMessage({fp:'play'},'*')", null);
+            toast("Mencoba melanjutkan video melalui player situs.");
+        } else {
+            web.evaluateJavascript("postMessage({fp:'pause'},'*')", null);
         }
     }
 
