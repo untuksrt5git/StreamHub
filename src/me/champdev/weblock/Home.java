@@ -674,7 +674,8 @@ public class Home extends Activity {
     /** Dedicated Continue Watching screen, reachable from the phone bottom bar and Android TV rail. */
     void buildContinueWatching() {
         col.addView(heading(App.t(R.string.home_continue_watching)));
-        List<History.Entry> history = History.list();
+        List<History.Entry> history = new ArrayList<>();
+        for (History.Entry entry : History.list()) if (!entry.done) history.add(entry);
         if (history.isEmpty()) {
             TextView empty = text("Belum ada film atau episode yang dilanjutkan. Putar video dan StreamHub akan menyimpan posisi terakhirnya di sini.",
                 sp(15, 13), MUTED, false);
