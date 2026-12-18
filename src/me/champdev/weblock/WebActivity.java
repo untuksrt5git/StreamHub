@@ -93,7 +93,7 @@ public class WebActivity extends Activity {
         + "b.onclick=e=>{e.stopPropagation();location.href='streamhub://open-native'};document.documentElement.appendChild(b)})()";
     private static final String WEB_BRIDGE_HOOK =
         "(function(){'use strict';" +
-        "function send(name,args){args=Array.prototype.slice.call(args||[]);var m={__streamhubBridge:1,name:name,args:args,token:window.__streamhubNativeToken||''};" +
+        "function send(name,args){args=Array.prototype.slice.call(args||[]);var m={__streamhubBridge:1,name:name,args:args,token:window.__streamhubNativeToken||'',page:location.href};" +
         "if(window===top){try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(e){}}" +
         "else{try{parent.postMessage(m,'*');}catch(e){}}}" +
         "window.AnantPlay={" +
@@ -106,7 +106,7 @@ public class WebActivity extends Activity {
         "if(window===top)addEventListener('message',function(e){var m=e.data;" +
         "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
         "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
-        "m.token=window.__streamhubNativeToken||'';try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
+        "m.token=window.__streamhubNativeToken||'';m.page=location.href;try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
         "},true);" +
         "})();";
     // Remember <a download="name"> so blob downloads keep the page's filename
@@ -1153,9 +1153,11 @@ public class WebActivity extends Activity {
             JSONObject message = new JSONObject(raw);
             if (message.optInt("__streamhubBridge", 0) != 1) return;
             String token = message.optString("token", "");
-            if (token.isEmpty() || !token.equals(bridgeToken)) return;
-            int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+            String messagePage = message.optString("page", "");
             String expectedUrl = view.getUrl();
+            if (token.isEmpty() || !token.equals(bridgeToken) || messagePage.isEmpty()
+                    || !java.util.Objects.equals(messagePage, expectedUrl)) return;
+            int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
             Bridge bridge = new Bridge(view, expectedNavigation, expectedEpisode, expectedUrl, token);
             if (!bridge.active()) return;
             String name = message.optString("name", "");
