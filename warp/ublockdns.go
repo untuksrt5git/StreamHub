@@ -115,6 +115,7 @@ func (d *userDNS) lookupDoH(ctx context.Context, name string) ([]netip.Addr, err
 			}}
 		client := &http.Client{Transport:transport, Timeout:8*time.Second,
 			CheckRedirect:func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		var combined []netip.Addr
 		for _, qtype := range []uint16{1, 28} {
 			packet, idErr := makeDNSQuery(name, qtype)
 			if idErr != nil { transport.CloseIdleConnections(); return nil, idErr }
