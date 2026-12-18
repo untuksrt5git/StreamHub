@@ -572,7 +572,7 @@ public class WebActivity extends Activity {
             }
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
-                if (!webCallbackActive(v)) return;
+                if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
                 mainNavAt = SystemClock.uptimeMillis();
                 if (!Sniffer.path(url).equals(Sniffer.path(String.valueOf(audiosAt)))) { audios.clear(); servers.clear(); qualities.clear(); }   // another episode or title
                 audiosAt = url;
@@ -616,7 +616,9 @@ public class WebActivity extends Activity {
 
             // The page the app is driving did not load (no network, timed out, no route): say so now, not after 40 seconds. An abort is not an error (a redirect).
             @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
-                if (!webCallbackActive(v) || !r.isForMainFrame() || String.valueOf(e.getDescription()).contains("ERR_ABORTED")) return;
+                if (!webCallbackActive(v) || !r.isForMainFrame()
+                        || !java.util.Objects.equals(r.getUrl().toString(), v.getUrl())
+                        || String.valueOf(e.getDescription()).contains("ERR_ABORTED")) return;
                 pageError = true;   // the error page that follows is "finished" too: it is not the page to press play on
                 if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
             }
