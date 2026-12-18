@@ -179,17 +179,27 @@ final class PublicMediaDataSource implements DataSource {
                     || lower.equals("expect") || lower.equals("accept-encoding")
                     || lower.equals("cookie")) continue;
             boolean safe = lower.equals("user-agent") || lower.equals("accept") || lower.equals("accept-language");
-            if (sameOrigin || safe) {
+            // Browser media requests commonly carry Fetch Metadata and cache directives.
+            // A CDN/WAF may use these to distinguish a real embedded-player request
+            // from a bare native-player request. Forward only the small standard
+            // headers observed from this WebView session; never forward arbitrary
+            // cross-origin provider headers.
+            boolean fetchMetadata = lower.equals("sec-fetch-dest") || lower.equals("sec-fetch-mode")
+                    || lower.equals("sec-fetch-site") || lower.equals("sec-fetch-user");
+            boolean cacheHint = lower.equals("cache-control") || lower.equals("pragma");
+            if (sameOrigin || safe || fetchMetadata || cacheHint) {
                 connection.setRequestProperty(key, value);
             } else if (lower.equals("referer") || lower.equals("origin")) {
-                // Keep compatibility with CDNs that check Referer/Origin, but strip
-                // paths and query strings so signed page URLs cannot leak cross-origin.
+                // Keep the actual embedding page path for anti-hotlink checks, but
+                // never disclose its query (which may contain signed/session tokens)
+                // or fragment to a different media origin.
                 try {
                     URL ref = new URL(value);
                     if (ref.getUserInfo() == null && ("http".equalsIgnoreCase(ref.getProtocol())
                             || "https".equalsIgnoreCase(ref.getProtocol()))) {
                         String origin = ref.getProtocol() + "://" + ref.getAuthority();
-                        connection.setRequestProperty(key, lower.equals("referer") ? origin + "/" : origin);
+                        String referer = origin + (ref.getPath() == null || ref.getPath().isEmpty() ? "/" : ref.getPath());
+                        connection.setRequestProperty(key, lower.equals("referer") ? referer : origin);
                     }
                 } catch (Exception ignored) { }
             }
