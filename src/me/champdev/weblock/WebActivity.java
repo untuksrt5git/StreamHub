@@ -566,7 +566,7 @@ public class WebActivity extends Activity {
             @Override public void onPageStarted(WebView v, String url, Bitmap f) {
                 if (!webCallbackActive(v)) return;
                 navigationGeneration++;
-                sniffer.invalidateCallbacks();
+                sniffer.navigate(url);
                 episodeFound = false;
                 bridgeUrl = url;
                 rotateBridgeToken(v, url);
@@ -579,7 +579,7 @@ public class WebActivity extends Activity {
                 if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
                 if (!java.util.Objects.equals(bridgeUrl, url)) {
                     navigationGeneration++;
-                    sniffer.invalidateCallbacks();
+                    sniffer.navigate(url);
                     bridgeUrl = url;
                     rotateBridgeToken(v, url);
                 }
