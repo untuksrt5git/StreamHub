@@ -1535,8 +1535,8 @@ public class WebActivity extends Activity {
                 if (ep == null) { hideOpening(); return; }
                 step(App.t(R.string.web_opening_episode, ep[0], ep[1]), App.t(R.string.web_pick_episode, ep[0], ep[1]));
                 App.main.postDelayed(() -> {
-                    if (active()) {
-                        if (episodeAfterLoad == ep) episodeAfterLoad = null;
+                    if (active() && episodeAfterLoad == ep) {
+                        episodeAfterLoad = null;
                         pressEpisode(ep[0], ep[1]);
                     }
                 }, 4000);
@@ -2029,9 +2029,9 @@ public class WebActivity extends Activity {
         if (episodeAfterLoad != null && pendingPick == null) {
             int[] ep = episodeAfterLoad;
             App.main.postDelayed(() -> {
-                if (episodeRequestGeneration == expectedEpisodeRequest && webCallbackActive(expectedWeb)
-                        && resumed && isCurrentPage(expectedWeb, url, expectedNavigation)) {
-                    if (episodeAfterLoad == ep) episodeAfterLoad = null;
+                if (episodeAfterLoad == ep && episodeRequestGeneration == expectedEpisodeRequest
+                        && webCallbackActive(expectedWeb) && resumed && isCurrentPage(expectedWeb, url, expectedNavigation)) {
+                    episodeAfterLoad = null;
                     pressEpisode(ep[0], ep[1]);
                 }
             }, 2500);
