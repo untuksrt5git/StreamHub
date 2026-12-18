@@ -143,7 +143,7 @@ final class History {
 
     static synchronized long recordCatalogPlayback(String site, String siteUrl, String url, String rawTitle, String image, String catalogId) {
         recordInternal(site, siteUrl, url, rawTitle, image, true, catalogId);
-        if (site == null || rawTitle == null) return 0;
+        if (site == null || rawTitle == null || titleOf(rawTitle, site).isEmpty()) return 0;
         long token = nextSession++;
         activeSessions.put(sessionKey(site, titleOf(rawTitle, site), catalogId), token);
         return token;
@@ -177,8 +177,8 @@ final class History {
             // Older versions kept "Verity" and "Verity (2026)" apart: fold every copy into this one
             String key = same(title);
             list.removeIf(x -> x.site.equals(site) && same(x.title).equals(key)
-                && (catalogId == null || catalogId.isEmpty() ? x.catalogId.isEmpty()
-                    : x.catalogId.isEmpty() || catalogId.equals(x.catalogId)));
+                && (x == e || (catalogId == null || catalogId.isEmpty() ? x.catalogId.isEmpty()
+                    : x.catalogId.isEmpty() || catalogId.equals(x.catalogId))));
         }
         if (catalogId != null && !catalogId.isEmpty()) e.catalogId = catalogId;
         // A different episode is a different resume point. Replaying an episode already marked
