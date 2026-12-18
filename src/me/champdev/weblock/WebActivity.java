@@ -844,14 +844,20 @@ public class WebActivity extends Activity {
         sniffer.switching();
         rotateBridgeToken(web, url);
         web.evaluateJavascript(clickJs(wantKey), null);
-        final String back = nowKey;
+        final String back = nowKey, expectedUrl = url;
+        final int expectedNavigation = navigationGeneration;
+        final int expectedEpisode = episodeRequestGeneration;
+        final int expectedSnifferGeneration = sniffer.generation();
         App.main.postDelayed(() -> {
-            if (!resumed || isFinishing() || sniffer.has()) return;
+            if (!webCallbackActive(web) || !resumed || navigationGeneration != expectedNavigation
+                    || episodeRequestGeneration != expectedEpisode || sniffer.generation() != expectedSnifferGeneration
+                    || !java.util.Objects.equals(expectedUrl, web.getUrl()) || sniffer.has()) return;
             // no new stream: it was playing already (a site whose buttons don't say which is on), the episode has no such
             // audio, or the press missed. Go back when we know where back is, and hand over what plays
             if (back != null) web.evaluateJavascript(clickJs(back), null);
             else audioNoop = want;
             sniffer.unswitch();
+            rotateBridgeToken(web, expectedUrl);
         }, 3500);   // a real switch brings its stream in about a second; a press that changes nothing (the page was in that language already) is not worth more waiting
         return true;
     }
