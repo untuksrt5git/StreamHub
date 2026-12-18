@@ -132,9 +132,13 @@ func (d *userDNS) lookupDoH(ctx context.Context, name string) ([]netip.Addr, err
 			}
 			ips, parseErr := parseDNSResponse(body, binary.BigEndian.Uint16(packet[:2]), qtype)
 			if parseErr != nil { failures = append(failures, server.String()+": "+short(parseErr)); break }
-			if len(ips) > 0 { transport.CloseIdleConnections(); return ips, nil }
+			combined = append(combined, ips...)
 		}
 		transport.CloseIdleConnections()
+		if len(combined) > 0 {
+			if err := validatePublicAnswers(combined); err != nil { return nil, err }
+			return combined, nil
+		}
 	}
 	return nil, fmt.Errorf("DoH %s failed: %s", ublockDoHURL, strings.Join(failures, "; "))
 }
