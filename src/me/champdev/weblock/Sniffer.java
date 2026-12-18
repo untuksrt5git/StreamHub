@@ -30,7 +30,8 @@ final class Sniffer {
     final Map<String, String> subLabels = new java.util.concurrent.ConcurrentHashMap<>();
     // Request headers are keyed by the exact subtitle URL; they stay scoped to that host/track.
     final Map<String, Map<String, String>> subHeaders = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.function.IntConsumer onSeen, onFound;
+    interface GenerationCallback { void run(int generation); }
+    private final GenerationCallback onSeen, onFound;
     private volatile boolean armed = true, pending;
     private volatile int generation;
     private volatile String handed = "";   // folder of the stream last given to the player
@@ -40,12 +41,18 @@ final class Sniffer {
     private volatile long staleAt;
 
     /** @param onSeen runs on the main thread when a stream first shows up; @param onFound runs there shortly after, to hand it over */
-    Sniffer(java.util.function.IntConsumer onSeen, java.util.function.IntConsumer onFound) {
+    Sniffer(GenerationCallback onSeen, GenerationCallback onFound) {
         this.onSeen = onSeen;
         this.onFound = onFound;
     }
 
     int generation() { return generation; }
+
+    /** Invalidate callbacks already queued for a document that has begun navigating. */
+    void invalidateCallbacks() {
+        generation++;
+        pending = false;
+    }
 
     /**
      * A new page (host or path changed) starts over; the same page keeps what it has. Main thread.
@@ -141,7 +148,7 @@ final class Sniffer {
         String p = path(url);
         if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
         boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
-        if (hls || dash || flv) manifest(url, dash, headers);
+        if (hls || dash || flv) manifest(url, dash, headers, expectedGeneration);
         else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
             if (wholeMovie(url, headers) && generation == expectedGeneration)
                 manifest(url, false, headers, expectedGeneration);
