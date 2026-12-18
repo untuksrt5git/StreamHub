@@ -89,6 +89,7 @@ public class PlayerActivity extends Activity {
     boolean centerScrubbing;
     long centerScrubStart, centerScrubTarget;
     String base;
+    boolean iptvLanGrant, iptvLanOrigin;
     ProxySelector previousProxy;
     boolean dragging;
     long pending = -1; // where the last seek key press is heading; the real seek happens once the key rests
@@ -157,6 +158,32 @@ public class PlayerActivity extends Activity {
         return intent;
     }
 
+    /** Only Iptv.play may request a one-shot, URL-bound grant for a saved user playlist. */
+    static android.content.Intent openIptv(android.content.Context c, String url, String contentMime,
+            Map<String, String> headers, List<String> subs, String title, String playlist) {
+        android.content.Intent intent = open(c, url, contentMime, headers, subs, title);
+        String token = MediaPlaybackNetworkPolicy.issueIptvToken(playlist, url, Iptv.mine());
+        if (token != null) intent.putExtra("internalIptvLanGrant", token);
+        return intent;
+    }
+
+
+    /** Safe network-policy diagnostic. Never logs URL user-info, query strings or fragments. */
+    static String networkFailure(String stage, URL url, Exception error) {
+        Throwable root = error;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String actualStage = root instanceof java.net.UnknownHostException ? "DNS_VALIDATION" : stage;
+        String host = url == null ? "<unavailable>" : String.valueOf(url.getHost());
+        String safeUrl = url == null ? "<unavailable>" : url.getProtocol() + "://" + host
+            + (url.getPort() >= 0 ? ":" + url.getPort() : "") + "/[path-redacted]";
+        String type = error == null ? "UnknownException" : error.getClass().getSimpleName();
+        String message = error == null ? "null" : String.valueOf(error.getMessage());
+        String detail = "stage=" + actualStage + " exception=" + type + " host=" + host
+            + " url=" + safeUrl + " message=" + message;
+        Log.e(TAG, "[NETWORK_DIAG] " + detail, error);
+        return detail;
+    }
+
     /** The IPTV channel's own address for its records; a Stalker channel plays from a link made for this one play. */
     String channel() {
         String c = getIntent().getStringExtra("channel");
@@ -169,9 +196,20 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
-        try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
-        catch (Exception blocked) {
-            android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+        iptvLanGrant = MediaPlaybackNetworkPolicy.consumeIptvToken(
+            getIntent().getStringExtra("internalIptvLanGrant"), url, Iptv.mine());
+        URL initial = null;
+        try {
+            initial = new URL(url);
+            iptvLanOrigin = false;
+            if (iptvLanGrant) {
+                try { iptvLanOrigin = MediaPlaybackNetworkPolicy.isApprovedLanTarget(initial); }
+                catch (SecurityException notAnApprovedLanOrigin) { iptvLanOrigin = false; }
+            }
+            MediaPlaybackNetworkPolicy.validate(initial, iptvLanGrant, iptvLanOrigin);
+        } catch (Exception blocked) {
+            String detail = networkFailure("INITIAL_URL", initial, blocked);
+            android.widget.Toast.makeText(this, "StreamHub playback validation failed: " + detail, android.widget.Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -578,8 +616,7 @@ public class PlayerActivity extends Activity {
         row.addView(seek, seekParams);
         timeTotal = new TextView(this);
         timeTotal.setTextColor(Color.WHITE);
-        timeTotal.setTextSize(14);
-        timeTotal.setPadding(dp(10), 0, 0, 0);
+        timeTotal.setTextSize(14);        timeTotal.setPadding(dp(10), 0, 0, 0);
         row.addView(timeTotal);
         bar.addView(row);
         // One row of icon buttons: Previous / Next episode, Quality, Audio, Sub / Dub, Episodes, Servers, Subtitles, More (speed,
@@ -1178,8 +1215,7 @@ public class PlayerActivity extends Activity {
             ImageView img = (ImageView) chipDub.getChildAt(0);
             img.setImageDrawable(badge(sd.isEmpty() ? "SUB" : sd.substring(0, Math.min(3, sd.length())).toUpperCase(Locale.ROOT)));
             img.getLayoutParams().width = dp(30);
-            img.requestLayout();
-        }
+            img.requestLayout();        }
         show(chipCast, !App.tv && (casting != null || Cast.any()), casting != null ? App.t(R.string.cast_playing_on, casting) : App.t(R.string.cast_to_tv));
         // Under the title: the episode, then what is picked (quality, audio, Sub / Dub, subtitles, server)
         List<String> info = new ArrayList<>();
@@ -1341,20 +1377,23 @@ public class PlayerActivity extends Activity {
             if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
         }
         // StreamHub's public media transport validates each redirect before handing bytes to Media3.
-        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers);
+        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers, iptvLanGrant, iptvLanOrigin);
         // Validate the effective response URI after every redirect, before bytes reach the decoder.
         DataSource.Factory guardedWeb = () -> new DataSource() {
             final DataSource upstream = web.createDataSource();
             @Override public long open(androidx.media3.datasource.DataSpec spec) throws IOException {
                 long length = upstream.open(spec);
                 android.net.Uri effective = upstream.getUri();
+                URL effectiveUrl = null;
                 try {
                     if (effective == null) throw new SecurityException("Missing effective media URL");
-                    NuvioNetworkGuard.validate(new URL(effective.toString()));
+                    effectiveUrl = new URL(effective.toString());
+                    MediaPlaybackNetworkPolicy.validate(effectiveUrl, iptvLanGrant, iptvLanOrigin);
                     return length;
                 } catch (Exception blocked) {
+                    String detail = networkFailure("EFFECTIVE_URL", effectiveUrl, blocked);
                     try { upstream.close(); } catch (Exception ignored) { }
-                    throw new IOException("Media redirect was blocked by StreamHub network policy", blocked);
+                    throw new IOException("StreamHub EFFECTIVE_URL validation failed: " + detail, blocked);
                 }
             }
             @Override public int read(byte[] buffer, int offset, int length) throws IOException {
@@ -1778,8 +1817,7 @@ public class PlayerActivity extends Activity {
     void fit() {
         View root = (View) surface.getParent();
         int w = root.getWidth(), h = root.getHeight();
-        if (w == 0 || h == 0 || (videoRatio <= 0 && zoom != 2)) return;
-        float r = videoRatio;
+        if (w == 0 || h == 0 || (videoRatio <= 0 && zoom != 2)) return;        float r = videoRatio;
         int vw = w, vh = h;
         if (zoom == 1) {
             float k = Math.max(w / (r * (1 - 2 * Math.max(0, barX))), h / (1 - 2 * Math.max(0, barY)));   // the picture without its own black bars covers the screen
@@ -2378,8 +2416,7 @@ public class PlayerActivity extends Activity {
             icons.add(R.drawable.ic_p_restart);
         }
         labels.add(App.t(R.string.player_home));
-        acts.add(() -> Home.goHome(this));
-        icons.add(R.drawable.ic_p_home);
+        acts.add(() -> Home.goHome(this));        icons.add(R.drawable.ic_p_home);
         int[] ids = new int[icons.size()];
         for (int i = 0; i < ids.length; i++) ids[i] = icons.get(i);
         sheet(App.t(R.string.player_more), labels.toArray(new String[0]), ids, (d, i) -> acts.get(i).run());
@@ -2978,8 +3015,7 @@ public class PlayerActivity extends Activity {
     }
 
     /** Settings, Dialog boost: the level every video starts with. 10 is what the old on / off switch meant by On. */
-    static int dialogLevel() {
-        int level = App.prefs.contains("dialogLevel") ? App.prefs.getInt("dialogLevel", 0) : App.prefs.getBoolean("dialogBoost", false) ? 10 : 0;
+    static int dialogLevel() {        int level = App.prefs.contains("dialogLevel") ? App.prefs.getInt("dialogLevel", 0) : App.prefs.getBoolean("dialogBoost", false) ? 10 : 0;
         return Math.max(0, Math.min(BOOST_MAX, level));
     }
 

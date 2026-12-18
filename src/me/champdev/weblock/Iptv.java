@@ -706,6 +706,7 @@ final class Iptv {
 
     static List<Channel> history() {
         List<Channel> out = new ArrayList<>();
+        List<Channel> currentPlaylists = all();
         try {
             org.json.JSONArray a = new org.json.JSONArray(App.prefs.getString("iptvhist", "[]"));
             for (int i = 0; i < a.length(); i++) {
@@ -719,6 +720,12 @@ final class Iptv {
                 c.country = o.optString("country");
                 c.adult = o.optBoolean("adult");
                 c.cats = o.optString("cats", "Other").split(";");
+                // Restore the saved-playlist identity only from the current live playlist index.
+                // Old history entries therefore lose LAN permission when their playlist is removed.
+                for (Channel source : currentPlaylists) if (source.url.equals(c.url)) {
+                    c.playlist = source.playlist;
+                    break;
+                }
                 if (c.adult && !adultOn()) continue;
                 out.add(c);
             }
@@ -788,7 +795,7 @@ final class Iptv {
         if (!c.ua.isEmpty()) hd.put("User-Agent", c.ua);
         if (!c.ref.isEmpty()) hd.put("Referer", c.ref);
         if (!c.url.startsWith(Stalker.SCHEME)) {
-            ctx.startActivity(PlayerActivity.open(ctx, c.url, false, hd, new ArrayList<>(), c.name).putExtra("mime", mime(c.url)));
+            ctx.startActivity(PlayerActivity.openIptv(ctx, c.url, mime(c.url), hd, new ArrayList<>(), c.name, c.playlist).putExtra("mime", mime(c.url)));
             return;
         }
         // A Stalker channel: the portal makes a link for this play (it carries a token that runs out)
@@ -800,7 +807,7 @@ final class Iptv {
                 if (link == null) { android.widget.Toast.makeText(ctx, App.t(R.string.stalker_no_link), android.widget.Toast.LENGTH_LONG).show(); return; }
                 // MAG portals mostly send MPEG-TS from a .php address, which mime() would take for HLS
                 String type = link.toLowerCase(Locale.ROOT).contains("m3u8") ? "application/x-mpegURL" : mime(link).contains("dash") ? mime(link) : "";
-                ctx.startActivity(PlayerActivity.open(ctx, link, false, hd, new ArrayList<>(), c.name).putExtra("mime", type).putExtra("channel", c.url));
+                ctx.startActivity(PlayerActivity.openIptv(ctx, link, type, hd, new ArrayList<>(), c.name, c.playlist).putExtra("mime", type).putExtra("channel", c.url));
             });
         });
     }
