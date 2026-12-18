@@ -2834,11 +2834,14 @@ public class PlayerActivity extends Activity {
         final int s = pe == null ? 0 : Math.max(1, pe[0]), e = pe == null ? 0 : pe[1];
         final boolean needsEpisode = in.getBooleanExtra("series", false) && pe == null;
         final int expectedGeneration = playbackGeneration;
+        final int expectedSubtitleRequest = ++subtitleRequest;
+        subtitleRequestGeneration = expectedGeneration;
         App.io.execute(() -> {
             String id = needsEpisode ? "" : imdb == null || !imdb.startsWith("tt") ? Subs.imdbFor(title, s > 0) : imdb;
             List<Subs.Sub> found = id.isEmpty() ? null : Subs.search(id, s, e, lang);
             runOnUiThread(() -> {
-                if (!playerUiActive() || playbackGeneration != expectedGeneration) return;
+                if (!playerUiActive() || playbackGeneration != expectedGeneration
+                        || subtitleRequest != expectedSubtitleRequest) return;
                 if (found == null) { if (loud) say(App.t(needsEpisode ? R.string.player_open_episode : R.string.player_not_on_opensubs)); }
                 else if (found.isEmpty()) { if (loud) say(App.t(R.string.player_no_subs_lang, Subs.language(lang))); }
                 else then.accept(found);
@@ -2848,11 +2851,13 @@ public class PlayerActivity extends Activity {
 
     void pickRelease(String lang, List<Subs.Sub> found) {
         final int expectedGeneration = playbackGeneration;
+        final int expectedSubtitleRequest = subtitleRequest;
         List<Subs.Sub> files = found.subList(0, Math.min(60, found.size()));
         List<String> names = new ArrayList<>();
         for (Subs.Sub f : files) names.add(f.release + (f.hearingImpaired ? "  \u00B7  CC" : "") + (f.source.equals("OpenSubtitles") ? "" : "  \u00B7  " + f.source));
         sheet(App.t(R.string.player_pick_release, Subs.language(lang)), names.toArray(new String[0]), (d, j) -> {
-                if (!playerUiActive() || playbackGeneration != expectedGeneration) return;
+                if (!playerUiActive() || playbackGeneration != expectedGeneration
+                        || subtitleRequest != expectedSubtitleRequest) return;
                 for (String k : subKeys(false)) { Subs.remember(k, files.get(j)); Subs.rememberTrack(k, null, "", 0); }   // the file replaces a track picked before
                 addSubtitle(files.get(j));
             });
