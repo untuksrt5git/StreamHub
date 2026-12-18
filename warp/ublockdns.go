@@ -17,6 +17,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"gvisor.dev/gvisor/pkg/tcpip/netstack"
 )
 
 const (
