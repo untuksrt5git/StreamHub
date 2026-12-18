@@ -72,6 +72,7 @@ public class PlayerActivity extends Activity {
     static final Map<String, Long> resume = new HashMap<>();
     // A server/quality switch happens on the page and starts a new stream: keep the position across it
     static long carryMs, carryAt;
+    static String carryIdentity = "";
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
     static final int REQ_CAST = 7, REQ_SUBTITLE = 8;
     String casting;                  // the TV this video was sent to, while the phone is its remote
@@ -1858,8 +1859,10 @@ public class PlayerActivity extends Activity {
             if (saved > 0) at = saved;
         }
         if (at == null) at = resume.get(base);
-        if (carryMs > 0 && SystemClock.elapsedRealtime() - carryAt < 45000) at = carryMs;
+        if (carryMs > 0 && SystemClock.elapsedRealtime() - carryAt < 45000
+                && !carryIdentity.isEmpty() && carryIdentity.equals(historyIdentityKey())) at = carryMs;
         carryMs = 0;
+        carryIdentity = "";
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
@@ -2287,6 +2290,7 @@ public class PlayerActivity extends Activity {
         sheet(title, labels.toArray(new String[0]), (d, i) -> {
             carryMs = player.getCurrentPosition();
             carryAt = SystemClock.elapsedRealtime();
+            carryIdentity = historyIdentityKey();
             page.switchServer(keys.get(i));
             finish();
         });
@@ -2858,6 +2862,7 @@ public class PlayerActivity extends Activity {
         page.rememberAudio(label);
         carryMs = player.getCurrentPosition();   // the same episode in the other language: carry on from here
         carryAt = SystemClock.elapsedRealtime();
+        carryIdentity = historyIdentityKey();
         if (!key.isEmpty()) {
             for (Map.Entry<String, String[]> e : page.audios.entrySet()) e.getValue()[1] = e.getKey().equals(key) ? "1" : "";   // the pick is now the one playing
             page.switchServer(key);
@@ -3463,6 +3468,15 @@ public class PlayerActivity extends Activity {
     private String historyRawTitle() {
         Intent in = getIntent();
         return History.withEpisode(in.getStringExtra("pageTitle"), in.getIntExtra("season", 0), in.getIntExtra("episode", 0));
+    }
+
+    private String historyIdentityKey() {
+        Intent in = getIntent();
+        String id = historyCatalogId(), site = in.getStringExtra("site");
+        String title = site == null ? "" : History.same(History.titleOf(historyRawTitle(), site));
+        String episode = History.episode(String.valueOf(in.getStringExtra("pageUrl")), historyRawTitle());
+        if (!id.isEmpty()) return id + "|" + episode;
+        return site == null || title.isEmpty() ? "" : site + "|" + title + "|" + episode;
     }
 
     void savePosition() { savePosition(false); }
