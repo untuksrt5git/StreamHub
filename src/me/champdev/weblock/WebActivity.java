@@ -104,9 +104,11 @@ public class WebActivity extends Activity {
         "searched:function(){send('searched',arguments);},picked:function(){send('picked',arguments);}," +
         "poster:function(){send('poster',arguments);},videoPlaying:function(){send('videoPlaying',arguments);}" +
         "};" +
-        "if(window===top)addEventListener('message',function(e){var m=e.data;" +
+        "addEventListener('message',function(e){var m=e.data;" +
         "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
         "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
+        "var child=false;for(var i=0;i<window.frames.length;i++)if(e.source===window.frames[i]){child=true;break;}if(!child)return;" +
+        "if(window!==top){try{parent.postMessage(m,'*');}catch(x){}return;}" +
         "m.token=window.__streamhubNativeToken||'';m.page=location.href;try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
         "},true);" +
         "})();";
