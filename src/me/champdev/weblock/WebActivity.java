@@ -1580,7 +1580,8 @@ public class WebActivity extends Activity {
             boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
                 || clean.contains("stream_optim=");
-            if (!clean.contains(".mp4") && !hls) return;
+            boolean mp4 = type != null && type.matches("(?i).*video/mp4.*");
+            if (!clean.contains(".mp4") && !mp4 && !hls) return;
             Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
             if (safeBridgeUrl(page)) {
                 h.put("Referer", page);
