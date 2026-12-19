@@ -25,6 +25,16 @@ public final class NuvioNetworkGuardTest {
         }
     }
 
+    private static void allowedWarp(String name, String value) throws Exception {
+        try { NuvioNetworkGuard.validateForWarp(new URL(value), true); System.out.println("ok " + name); }
+        catch (Exception error) { failures++; System.out.println("FAIL " + name + ": " + error.getMessage()); }
+    }
+
+    private static void blockedWarp(String name, String value) throws Exception {
+        try { NuvioNetworkGuard.validateForWarp(new URL(value)); failures++; System.out.println("FAIL " + name + ": destination was allowed"); }
+        catch (SecurityException expected) { System.out.println("ok " + name); }
+    }
+
     public static void main(String[] args) throws Exception {
         blocked("IPv4 loopback", "http://127.0.0.1/");
         blocked("IPv4 shortened loopback notation", "http://127.1/");
@@ -76,6 +86,43 @@ public final class NuvioNetworkGuardTest {
         for (int i = 0; i < 8200; i++) oversizedUrl.append('a');
         blocked("oversized URL", oversizedUrl.toString());
         allowed("public IPv4 literal", "https://8.8.8.8/");
+        NuvioNetworkGuard.setWarpProxyAvailable(true);
+        allowedWarp("public IPTV hostname may use WARP tunnel DNS", "https://iptv-stream.example.net/live.m3u8");
+        allowedWarp("public GitHub index host may use WARP tunnel DNS", "https://raw.githubusercontent.com/AnantPlay/index/main/index.json");
+        java.net.Proxy warpProxy = new java.net.Proxy(java.net.Proxy.Type.HTTP,
+            new java.net.InetSocketAddress("127.0.0.1", 40000));
+        try {
+            NuvioNetworkGuard.validateForProxy(new URL("https://8.8.8.8/"), warpProxy);
+            System.out.println("ok public literal through selected WARP proxy");
+        } catch (Exception error) {
+            failures++;
+            System.out.println("FAIL public literal through selected WARP proxy: " + error.getMessage());
+        }
+        try {
+            NuvioNetworkGuard.validateForProxy(new URL("http://192.168.1.1/"), warpProxy);
+            failures++;
+            System.out.println("FAIL private literal through selected WARP proxy: destination was allowed");
+        } catch (SecurityException expected) {
+            System.out.println("ok private literal remains blocked through selected WARP proxy");
+        }
+        try {
+            NuvioNetworkGuard.validateForProxy(new URL("http://192.168.1.1/"), java.net.Proxy.NO_PROXY);
+            failures++;
+            System.out.println("FAIL private literal through direct route: destination was allowed");
+        } catch (SecurityException expected) {
+            System.out.println("ok private literal remains blocked through direct route");
+        }
+        blockedWarp("private IP destinations remain blocked with WARP", "http://192.168.1.1/");
+        blockedWarp("local names remain blocked with WARP", "https://router.local/");
+        blockedWarp("reserved names remain blocked with WARP", "https://example.invalid/");
+        NuvioNetworkGuard.setWarpProxyAvailable(false);
+        try {
+            NuvioNetworkGuard.validateForWarp(new URL("https://unresolved-stream.example.net/live.m3u8"), true);
+            failures++;
+            System.out.println("FAIL tunnel DNS unavailable: hostname was allowed");
+        } catch (SecurityException expected) {
+            System.out.println("ok tunnel DNS unavailable fails closed");
+        }
         allowed("public IPv6 literal", "https://[2001:4860:4860::8888]/");
         if (failures != 0) throw new AssertionError(failures + " network guard tests failed");
         System.out.println("all network guard tests pass");

@@ -69,6 +69,9 @@ final class Warp {
                 String bin = App.app.getApplicationInfo().nativeLibraryDir + "/libwarp.so";
                 ProcessBuilder pb = new ProcessBuilder(bin, App.app.getFilesDir().getPath()).redirectErrorStream(true);
                 String dns = App.prefs.getString("warpDns", "").trim();
+                String dnsProfile = App.prefs.getString("warpDnsProfile", dns.isEmpty() ? "Automatic (WARP default)" : "Custom DNS");
+                pb.environment().put("WARP_DNS_PROFILE", dnsProfile);
+                if ("uBlockDNS (Ad blocking)".equals(dnsProfile)) pb.environment().put("WARP_TUN_DNS_MODE", "ublockdns");
                 if (!dns.isEmpty()) {
                     pb.environment().put("WARP_DNS", dns);       // DNS for WARP bootstrap registration
                     pb.environment().put("WARP_TUN_DNS", dns);    // DNS advertised inside the active WARP tunnel
@@ -185,6 +188,7 @@ final class Warp {
 
     static void set(State s, String d) {
         log("state " + s + (d.isEmpty() ? "" : ": " + d));
+        NuvioNetworkGuard.setWarpProxyAvailable(s == State.ON);
         state = s;
         detail = d;
         App.main.post(() -> { for (Runnable r : new ArrayList<>(listeners)) r.run(); });
@@ -212,7 +216,7 @@ final class Warp {
     private static boolean isPublicProxyHost(String host) {
         if (host == null || host.trim().isEmpty()) return false;
         try {
-            NuvioNetworkGuard.validate(new URL("https://" + host + "/"));
+            NuvioNetworkGuard.validateForWarp(new URL("https://" + host + "/"));
             return true;
         } catch (Exception blocked) {
             return false;
@@ -235,10 +239,15 @@ final class Warp {
 
     /** Plain HTTP for the app's own fetches (site list, blocklist, icons), through WARP when it's on. */
     static HttpURLConnection open(String url) throws IOException {
-        try { NuvioNetworkGuard.validate(new URL(url)); }
-        catch (Exception blocked) { throw new IOException("Blocked unsafe public request destination", blocked); }
         URL target = new URL(url);
-        return connect(url, proxyFor(target.getHost()), 15000, 30000);
+        Proxy proxy = proxyFor(target.getHost());
+        try {
+            if (proxy.type() == Proxy.Type.DIRECT) NuvioNetworkGuard.validate(target);
+            else NuvioNetworkGuard.validateForWarp(target);
+        } catch (Exception blocked) {
+            throw new IOException("Blocked unsafe public request destination", blocked);
+        }
+        return connect(url, proxy, 15000, 30000);
     }
 
     static HttpURLConnection connect(String url, Proxy proxy, int connectMs, int readMs) throws IOException {
@@ -270,7 +279,7 @@ final class Warp {
         final URL target;
         try {
             target = new URL(url);
-            NuvioNetworkGuard.validate(target);
+            NuvioNetworkGuard.validateForWarp(target);
         } catch (Exception blockedOrInvalid) {
             throw directError;
         }
@@ -298,8 +307,10 @@ final class Warp {
                     || current.getHost() == null || current.getHost().isEmpty() || current.getUserInfo() != null
                     || current.toExternalForm().length() > 8192)
                 throw new IOException("unsafe public resource URL");
-            try { NuvioNetworkGuard.validate(current); }
-            catch (Exception blocked) {
+            try {
+                if (proxy.type() == Proxy.Type.DIRECT) NuvioNetworkGuard.validate(current);
+                else NuvioNetworkGuard.validateForWarp(current);
+            } catch (Exception blocked) {
                 throw new IOException("Blocked public resource destination", blocked);
             }
             HttpURLConnection c = connect(current.toString(), proxy, connectMs, readMs);

@@ -112,6 +112,18 @@ func TestAddDNS(t *testing.T) {
 	}
 }
 
+func TestAddDNSRejectsPrivateAndSpecialUseResolvers(t *testing.T) {
+	old := sources
+	t.Cleanup(func() { sources = old })
+	addDNS("127.0.0.1,10.0.0.1,192.168.1.1,169.254.1.1,fc00::1,fe80::1,2001:db8::1,9.9.9.9")
+	if len(sources) != len(old)+1 {
+		t.Fatalf("got %d sources, want %d; unsafe resolver was accepted", len(sources), len(old)+1)
+	}
+	if !strings.Contains(sources[0].name, "9.9.9.9") {
+		t.Fatalf("public resolver not prioritized: %q", sources[0].name)
+	}
+}
+
 // Real network, run by hand: WARP_LIVE=1 go test -run Live -v   (prints what each source finds for the sign-up name)
 func TestLiveSources(t *testing.T) {
 	if os.Getenv("WARP_LIVE") == "" {

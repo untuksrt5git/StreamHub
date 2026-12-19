@@ -239,18 +239,27 @@ final class Catalog {
 
     /** A language's New or Popular row. `spec` = "new:Hindi" or "popular:Hindi". Null when the file is not here (yet) or the row is empty. */
     static List<Title> rank(String type, String spec, boolean diskOnly) {
+        if (!("movie".equals(type) || "series".equals(type)) || spec == null) return null;
         String[] parts = spec.split(":", 2);
+        if (parts.length != 2 || parts[1].trim().isEmpty()
+                || !("new".equals(parts[0]) || "popular".equals(parts[0]))) return null;
         try {
-            String url = LANGUAGE_FILES + java.net.URLEncoder.encode(parts[1], "UTF-8").replace("+", "%20") + ".json";
+            String url = LANGUAGE_FILES + java.net.URLEncoder.encode(parts[1].trim(), "UTF-8").replace("+", "%20") + ".json";
             String text = diskOnly ? disk(url) : get(url, true);
-            JSONArray a = text == null ? null : new JSONObject(text).getJSONObject(type).optJSONArray(parts[0]);
+            JSONObject root = text == null ? null : new JSONObject(text);
+            JSONObject typed = root == null ? null : root.optJSONObject(type);
+            JSONArray a = typed == null ? null : typed.optJSONArray(parts[0]);
             if (a == null || a.length() == 0) return null;
             List<Title> out = new ArrayList<>();
             for (int i = 0; i < a.length(); i++) {
-                Title t = brandTitle(a.getJSONObject(i));
-                if (t != null) out.add(t);
+                JSONObject item = a.optJSONObject(i);
+                if (item == null) continue;
+                try {
+                    Title t = brandTitle(item);
+                    if (t != null) out.add(t);
+                } catch (JSONException ignored) { }
             }
-            return out;
+            return out.isEmpty() ? null : out;
         } catch (java.io.UnsupportedEncodingException | JSONException e) {
             return null;
         }
@@ -260,21 +269,27 @@ final class Catalog {
     static List<Title> parseTmdb(String json, String type) {
         List<Title> out = new ArrayList<>();
         try {
-            JSONArray metas = new JSONObject(json).getJSONArray("metas");
-            for (int i = 0; i < metas.length(); i++) {
-                JSONObject o = metas.getJSONObject(i);
-                JSONArray links = o.optJSONArray("links");
-                String imdb = "";
-                for (int k = 0; links != null && k < links.length() && imdb.isEmpty(); k++) {
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("imdb\\.com/title/(tt\\d+)").matcher(links.getJSONObject(k).optString("url"));
-                    if (m.find()) imdb = m.group(1);
-                }
-                if (imdb.isEmpty() || o.optString("name").isEmpty()) continue;
-                Title t = parse(o, type);
-                t.tmdb = o.optString("id").replaceFirst("^tmdb:", "");
-                t.id = imdb;
-                t.poster = t.poster.replace("/t/p/w342/", "/t/p/w500/");   // sharp on a TV card
-                out.add(t);
+            JSONArray metas = new JSONObject(json).optJSONArray("metas");
+            for (int i = 0; metas != null && i < metas.length(); i++) {
+                JSONObject o = metas.optJSONObject(i);
+                if (o == null || o.optString("name").trim().isEmpty()) continue;
+                try {
+                    JSONArray links = o.optJSONArray("links");
+                    String imdb = "";
+                    for (int k = 0; links != null && k < links.length() && imdb.isEmpty(); k++) {
+                        JSONObject link = links.optJSONObject(k);
+                        if (link == null) continue;
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("imdb\\.com/title/(tt\\d+)")
+                                .matcher(link.optString("url"));
+                        if (m.find()) imdb = m.group(1);
+                    }
+                    if (imdb.isEmpty()) continue;
+                    Title t = parse(o, type);
+                    t.tmdb = o.optString("id").replaceFirst("^tmdb:", "");
+                    t.id = imdb;
+                    t.poster = t.poster.replace("/t/p/w342/", "/t/p/w500/");
+                    out.add(t);
+                } catch (JSONException ignored) { }
             }
         } catch (JSONException ignored) { }
         return out;
@@ -406,12 +421,39 @@ final class Catalog {
         return out;
     }
 
-    /** Fills in the overview, runtime, backdrop and episodes of a title from its detail page. */
+    /** Fills in metadata from the provider matching this title identifier. */
     static void fill(Title t) {
-        String text = get("/meta/" + t.type + "/" + t.id + ".json", true);
+        if (t == null || t.type == null || !("movie".equals(t.type) || "series".equals(t.type))
+                || t.id == null || t.id.trim().isEmpty()) return;
+
+        boolean tmdbOnly = t.id.startsWith("tmdb:");
+        String text;
+        if (tmdbOnly) {
+            String numeric = t.id.substring(5).replaceAll("[^0-9]", "");
+            if (numeric.isEmpty()) return;
+            text = get(TMDB + "/meta/" + t.type + "/tmdb:" + numeric + ".json", true);
+            if (text == null) text = get(TMDB + "/meta/" + t.type + "/" + numeric + ".json", true);
+        } else {
+            text = get("/meta/" + t.type + "/" + t.id + ".json", true);
+        }
         if (text == null) return;
         try {
-            Title full = parse(new JSONObject(text).getJSONObject("meta"), t.type);
+            JSONObject root = new JSONObject(text);
+            JSONObject meta = root.optJSONObject("meta");
+            if (meta == null) {
+                JSONArray metas = root.optJSONArray("metas");
+                if (metas != null && metas.length() > 0) meta = metas.optJSONObject(0);
+            }
+            if (meta == null) return;
+            if (tmdbOnly) {
+                String requested = t.id.substring(5).replaceAll("[^0-9]", "");
+                String returned = meta.optString("id", "");
+                int returnedTmdb = meta.optInt("moviedb_id", 0);
+                boolean matches = returnedTmdb > 0 ? String.valueOf(returnedTmdb).equals(requested)
+                        : returned.equalsIgnoreCase("tmdb:" + requested) || returned.equals(requested);
+                if (!matches) return;
+            }
+            Title full = parse(meta, t.type);
             t.overview = full.overview;
             t.runtime = full.runtime;
             t.background = full.background;
@@ -428,7 +470,7 @@ final class Catalog {
             if (!full.rating.isEmpty()) t.rating = full.rating;
             t.episodes.clear();
             t.episodes.addAll(full.episodes);
-            if (!t.anime && t.genres.contains("Animation") && isAnime(t.id)) t.anime = true;   // also a title known only by its page's name (Continue watching)
+            if (!t.anime && t.id.startsWith("tt") && t.genres.contains("Animation") && isAnime(t.id)) t.anime = true;
         } catch (JSONException ignored) { }
     }
 
@@ -442,10 +484,14 @@ final class Catalog {
     static List<Title> parseList(String json, String type) {
         List<Title> out = new ArrayList<>();
         try {
-            JSONArray metas = new JSONObject(json).getJSONArray("metas");
-            for (int i = 0; i < metas.length(); i++) {
-                Title t = parse(metas.getJSONObject(i), type);
-                if (!t.id.isEmpty() && !t.name.isEmpty()) out.add(t);
+            JSONArray metas = new JSONObject(json).optJSONArray("metas");
+            for (int i = 0; metas != null && i < metas.length(); i++) {
+                JSONObject item = metas.optJSONObject(i);
+                if (item == null) continue;
+                try {
+                    Title t = parse(item, type);
+                    if (!t.id.isEmpty() && !t.name.isEmpty()) out.add(t);
+                } catch (JSONException ignored) { }
             }
         } catch (JSONException ignored) { }
         return out;

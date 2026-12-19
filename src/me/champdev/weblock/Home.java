@@ -138,23 +138,32 @@ public class Home extends Activity {
         Warp.listeners.add(warpChanged);
         CustomSites.refresh(this);   // quietly refresh user website indexes and follow working redirects
 
+        // Startup work may finish after the user has moved away from Home; never redraw a different tab.
+        final int startupTab = tab;
         // Once per install: an update from a version with built-in sources gets them added (Sources.migrate), then a notice
-        if (!App.prefs.contains("sourcesVersion")) Warp.whenSettled(() -> App.io.execute(() -> { if (Sources.migrate()) runOnUiThread(this::build); }));
+        if (!App.prefs.contains("sourcesVersion")) Warp.whenSettled(() -> App.io.execute(() -> {
+            if (Sources.migrate()) runOnUiThread(() -> { if (uiAlive() && tab == startupTab) build(); });
+        }));
         // The sources (sites, channels, title links) refresh whenever the app starts and they are older than 12 hours
         if (Sources.stale() || Iptv.stale()) Warp.whenSettled(() -> App.io.execute(() -> {
             boolean sources = Sources.stale() && Sources.refresh(null);
             boolean iptv = Iptv.stale() && Iptv.refresh();
-            if (sources || iptv) runOnUiThread(this::build);
+            if (sources || iptv) runOnUiThread(() -> { if (uiAlive() && tab == startupTab) build(); });
         }));
         Warp.whenSettled(() -> App.io.execute(Sources::refreshLinks));
         // Test the channels that were not checked lately (a few at a time, in the background)
         Warp.whenSettled(() -> App.io.execute(Iptv::sweep));
         // A newer release on GitHub shows as a line on Home
-        if (Update.due()) App.io.execute(() -> { if (Update.check()) runOnUiThread(this::build); });   // GitHub's API is open: no waiting for WARP
+        if (Update.due()) App.io.execute(() -> {
+            if (Update.check()) runOnUiThread(() -> { if (uiAlive() && tab == startupTab) build(); });
+        });   // GitHub's API is open: no waiting for WARP
     }
+
+    boolean resumed;
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         boolean back = App.tv && (focusKey != null || focusPath != null) && savedTab == tab;   // coming back from a video or a page
         skipFocus = back;
         if (back) {   // the page holds the focus (unseen) while it is redrawn, so it never flashes on the rail's first button
@@ -177,8 +186,10 @@ public class Home extends Activity {
     final java.util.Map<Integer, Object[]> places = new java.util.HashMap<>();   // tab > {focusKey, focusPath, scroll}: where each tab was left
 
     @Override protected void onPause() {
+        resumed = false;
+        col.removeCallbacks(heroTick);
         super.onPause();
-        col.removeCallbacks(heroTick);   // the picture stops changing while another screen is up (onResume draws Home again)
+        heroGeneration = -1;   // invalidate a tick already leaving the queue
         View f = getCurrentFocus();
         focusKey = null;
         focusPath = null;
@@ -194,7 +205,7 @@ public class Home extends Activity {
      * place is put back until it has held for 3 looks in a row, for 2.5 seconds at most; a touch ends it.
      */
     void restoreScroll(int y, int at, int tries, int held) {
-        if (at != built + touches || tries <= 0) return;
+        if (!uiActive() || !page.isAttachedToWindow() || at != built + touches || tries <= 0) return;
         boolean there = page.getScrollY() == y;
         if (!there) page.scrollTo(0, y);
         if (!there || held < 3) col.postDelayed(() -> restoreScroll(y, at, tries - 1, there ? held + 1 : 0), 100);
@@ -227,6 +238,7 @@ public class Home extends Activity {
      * row (a plain build() starts at the top and the remote lands on the first card, so every change meant scrolling back down).
      */
     void rebuild() {
+        if (!uiAlive()) return;
         View f = getCurrentFocus();
         int y = page.getScrollY();
         boolean keep = App.tv && f != null && inside(f, col);
@@ -240,7 +252,10 @@ public class Home extends Activity {
         build();
         skipFocus = false;
         if (keep) restoreFocus(15);
-        else page.post(() -> page.scrollTo(0, y));
+        else {
+            final int expectedBuild = built;
+            page.post(() -> { if (uiActive() && expectedBuild == built && page.isAttachedToWindow()) page.scrollTo(0, y); });
+        }
     }
 
     // ---- Infinite scroll: the next page of a long list arrives when the page is scrolled to within a screen of its end ----
@@ -259,7 +274,7 @@ public class Home extends Activity {
     /** TV: when a list arrives, the remote opens on its first card (or the Retry button) unless it already moved into the page. */
     void focusContent(View first) {
         if (firstCard == null) firstCard = first;
-        if (!focusFirst) return;
+        if (!uiActive() || !first.isAttachedToWindow() || !inside(first, col) || !focusFirst) return;
         focusFirst = false;
         if (!inside(getCurrentFocus(), col)) { firstCard.requestFocus(); autoFocus = firstCard; col.setFocusable(false); }
     }
@@ -281,18 +296,22 @@ public class Home extends Activity {
 
     /** The card at the remembered place if it is the same card, else the first card with its key, else whatever sits at the place. Rows that fill in late are waited for. */
     void restoreFocus(int tries) {
-        if (focusKey == null && focusPath == null) return;
+        restoreFocus(tries, built);
+    }
+
+    void restoreFocus(int tries, int expectedBuild) {
+        if (!uiActive() || expectedBuild != built || focusKey == null && focusPath == null) return;
         View at = col;
         for (int i = 0; focusPath != null && at != null && i < focusPath.length; i++)
             at = at instanceof android.view.ViewGroup && focusPath[i] < ((android.view.ViewGroup) at).getChildCount() ? ((android.view.ViewGroup) at).getChildAt(focusPath[i]) : null;
         if (at == col || (at != null && !at.isFocusable())) at = null;
         View pick = at != null && (focusKey == null || focusKey.equals(at.getTag())) ? at : focusKey != null ? keyed(col, focusKey) : null;
         if (pick == null && tries <= 0) pick = at;   // the card is gone (watched to the end, removed): the same spot
-        if (pick == null && tries > 0) { col.postDelayed(() -> restoreFocus(tries - 1), 100); return; }
+        if (pick == null && tries > 0) { col.postDelayed(() -> restoreFocus(tries - 1, expectedBuild), 100); return; }
         focusKey = null;
         focusPath = null;
         if (pick == null) pick = firstCard;
-        if (pick != null) {
+        if (pick != null && pick.isAttachedToWindow() && inside(pick, col)) {
             page.scrollTo(0, savedScroll);
             pick.requestFocus();
         }
@@ -338,7 +357,12 @@ public class Home extends Activity {
     }
 
     @Override protected void onDestroy() {
+        resumed = false;
+        col.removeCallbacks(heroTick);
+        heroGeneration = -1;
         Warp.listeners.remove(warpChanged);
+        for (android.os.Handler handler : new java.util.ArrayList<>(pollingHandlers)) handler.removeCallbacksAndMessages(null);
+        pollingHandlers.clear();
         super.onDestroy();
     }
 
@@ -351,25 +375,30 @@ public class Home extends Activity {
     String indexedSearchQuery = "";
     int indexedSortMode = 0; // 0 = urutan sumber, 1 = A-Z, 2 = Z-A
 
-    /** Loads the open tab again: catalog lists from the network, and the site lists (Sports, Home) or the channels (IPTV). */
+    /** Refresh only the data source owned by the selected tab, then redraw that tab if it is still visible. */
     void refresh() {
         if (refreshing) return;
         Catalog.expire();
         final int t = tab;
-        if (t != 3 && t != 5) {   // poster rows show their placeholders while they load: that is the sign
-            build();
-            if (t == 0) App.io.execute(() -> Sources.refresh(Sources.SITES));
+        if (t != 0 && t != 4 && t != 6) {
+            build(); // Movie, TV, Anime and indexed catalogs reload through their normal page loaders.
             return;
         }
+
         refreshing = true;
+        final int requestBuild = built;
         View spin = new Spinner(this);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(28));
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         lp.setMargins(0, dp(8), 0, dp(8));
         col.addView(spin, 0, lp);
         App.io.execute(() -> {
-            if (t == 5) Iptv.refresh(); else Sources.refresh(Sources.SITES);
-            runOnUiThread(() -> { refreshing = false; if (tab == t) build(); });
+            if (t == 6) Iptv.refresh();
+            else Sources.refresh(Sources.SITES); // Home websites and Sports/Live site groups.
+            runOnUiThread(() -> {
+                refreshing = false;
+                if (uiAlive() && tab == t && built == requestBuild) build();
+            });
         });
     }
 
@@ -401,12 +430,14 @@ public class Home extends Activity {
 
     /** Draws the selected tab. Subclasses (search, category, title) replace this whole method. */
     void build() {
+        if (!uiAlive()) return;
         col.removeAllViews();
         firstCard = null;
         nextPage = null;
         stepCards = 0;
         focusFirst = false;
         col.removeCallbacks(heroTick);
+        heroGeneration = -1;
         heroBox = null;
         heroImg = heroPending = null;
         heroAt = 0;
@@ -432,7 +463,10 @@ public class Home extends Activity {
         View first = firstCard;
         // at once (a wait showed the focus on the rail for a moment), and again after layout in case it could not take it yet
         if (App.tv && first != null && !skipFocus) {
-            if (!first.requestFocus()) col.post(first::requestFocus);
+            final int expectedBuild = built, expectedTab = tab;
+            if (!first.requestFocus()) col.post(() -> {
+                if (uiActive() && expectedBuild == built && expectedTab == tab && first.isAttachedToWindow() && inside(first, col)) first.requestFocus();
+            });
             col.setFocusable(false);   // it only held the focus while the page was empty (selectTab)
         }
     }
@@ -640,7 +674,8 @@ public class Home extends Activity {
     /** Dedicated Continue Watching screen, reachable from the phone bottom bar and Android TV rail. */
     void buildContinueWatching() {
         col.addView(heading(App.t(R.string.home_continue_watching)));
-        List<History.Entry> history = History.list();
+        List<History.Entry> history = new ArrayList<>();
+        for (History.Entry entry : History.list()) if (!entry.done) history.add(entry);
         if (history.isEmpty()) {
             TextView empty = text("Belum ada film atau episode yang dilanjutkan. Putar video dan StreamHub akan menyimpan posisi terakhirnya di sini.",
                 sp(15, 13), MUTED, false);
@@ -696,9 +731,14 @@ public class Home extends Activity {
     LinearLayout heroInfo, heroDots;
     TextView heroName, heroLine, heroAbout;
     ImageView heroPlay;
+    int heroGeneration = -1;
     final Runnable heroTick = new Runnable() {
         @Override public void run() {
-            if (heroItems.size() > 1 && heroBox != null && heroBox.getVisibility() == View.VISIBLE) showHero((heroAt + 1) % heroItems.size());
+            if (!uiActive() || heroGeneration != built || tab != 0 || heroBox == null || !heroBox.isAttachedToWindow()) {
+                heroGeneration = -1;
+                return;
+            }
+            if (heroItems.size() > 1 && heroBox.getVisibility() == View.VISIBLE) showHero((heroAt + 1) % heroItems.size());
             col.postDelayed(this, HERO_MS);
         }
     };
@@ -712,7 +752,7 @@ public class Home extends Activity {
             if (hit != null && !hit.isEmpty()) { addHero(hit, film); continue; }
             App.io.execute(() -> {
                 List<Catalog.Title> list = Catalog.list(type, "");
-                runOnUiThread(() -> { if (id == built && list != null) addHero(list, film); });
+                runOnUiThread(() -> { if (uiAlive() && id == built && list != null) addHero(list, film); });
             });
         }
     }
@@ -722,7 +762,7 @@ public class Home extends Activity {
      * as soon as that has a picture; the rest join the rotation as their rows arrive. Shown once its picture is here.
      */
     void addHero(List<Catalog.Title> list, boolean film) {
-        if (heroBox == null) return;
+        if (!uiActive() || tab != 0 || heroBox == null) return;
         List<Catalog.Title> into = film ? heroFilms : heroShows;
         for (Catalog.Title t : list) {
             if (into.size() >= 5) break;
@@ -738,6 +778,7 @@ public class Home extends Activity {
             buildHero();
             showHero(0);
             col.removeCallbacks(heroTick);
+            heroGeneration = built;
             col.postDelayed(heroTick, HERO_MS);
         } else {
             drawDots();
@@ -823,6 +864,8 @@ public class Home extends Activity {
 
     /** The picture and words of heroItems[i]: the new picture fades in over the old one once it is here, and the words change with it. */
     void showHero(int i) {
+        if (!uiActive() || tab != 0 || heroBox == null || !heroBox.isAttachedToWindow() || i < 0 || i >= heroItems.size()) return;
+        final int expectedBuild = built;
         Catalog.Title t = heroItems.get(i);
         String art = Catalog.backdrop(t);
         if (art.isEmpty()) return;
@@ -837,14 +880,20 @@ public class Home extends Activity {
         // shown once the picture is here (from memory at once): an empty band would only push the page down
         View arrived = new View(this) {
             @Override public void setVisibility(int v) {
-                if (heroPending != next) return;
+                if (!uiActive() || expectedBuild != built || tab != 0 || heroBox != box || !box.isAttachedToWindow() || heroPending != next) return;
                 heroPending = null;
                 box.setVisibility(View.VISIBLE);
                 heroImg = next;
                 heroAt = i;
                 if (old == null) { words(t); return; }
-                next.animate().alpha(1f).setDuration(600).withEndAction(() -> box.removeView(old)).start();
-                heroInfo.animate().alpha(0f).setDuration(220).withEndAction(() -> { words(t); heroInfo.animate().alpha(1f).setDuration(380).start(); }).start();
+                next.animate().alpha(1f).setDuration(600).withEndAction(() -> {
+                    if (uiActive() && expectedBuild == built && heroBox == box && box.isAttachedToWindow()) box.removeView(old);
+                }).start();
+                heroInfo.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+                    if (!uiActive() || expectedBuild != built || heroBox != box || !box.isAttachedToWindow()) return;
+                    words(t);
+                    heroInfo.animate().alpha(1f).setDuration(380).start();
+                }).start();
             }
         };
         // loaded at once, not when "near the screen": the box is hidden until this very picture is here
@@ -885,7 +934,7 @@ public class Home extends Activity {
 
     void confirmClearFavorites(int n) {
         confirm(App.t(R.string.home_clear_favorites_title), App.t(n == 1 ? R.string.home_clear_favorites_msg_one : R.string.home_clear_favorites_msg_many, n),
-            App.t(R.string.home_clear_all), () -> { Sites.clearFavorites(); build(); toast(App.t(R.string.home_favorites_cleared)); });
+            App.t(R.string.home_clear_all), () -> { if (!uiAlive()) return; Sites.clearFavorites(); build(); toast(App.t(R.string.home_favorites_cleared)); });
     }
 
     // ---- voice input: the device's own speech recognizer (Google TV voice on a TV, the Google app on a phone) ----
@@ -902,6 +951,7 @@ public class Home extends Activity {
         try {
             startActivityForResult(i, REQ_VOICE);
         } catch (android.content.ActivityNotFoundException e) {
+            voiceDone = null;
             toast(App.t(R.string.home_no_voice));
         }
     }
@@ -921,16 +971,19 @@ public class Home extends Activity {
             App.io.execute(() -> {
                 boolean ok = req == REQ_ANILIST ? AniList.accept(back) : Mal.accept(back);
                 runOnUiThread(() -> {
-                    if (isFinishing()) return;
+                    if (!uiAlive()) return;
                     toast(App.t(ok ? (req == REQ_ANILIST ? R.string.anilist_connected : R.string.mal_connected) : R.string.tracker_signin_failed));
                     if (ok) rebuild();
                 });
             });
             return;
         }
-        if (req != REQ_VOICE || res != RESULT_OK || data == null || voiceDone == null) return;
+        if (req != REQ_VOICE) return;
+        java.util.function.Consumer<String> done = voiceDone;
+        voiceDone = null;   // one result (or cancellation) consumes the callback
+        if (res != RESULT_OK || data == null || done == null) return;
         java.util.ArrayList<String> said = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
-        if (said != null && !said.isEmpty()) voiceDone.accept(said.get(0));
+        if (said != null && !said.isEmpty()) done.accept(said.get(0));
     }
 
     /** A mic-only chip next to Search. */
@@ -943,7 +996,11 @@ public class Home extends Activity {
     }
 
     void confirm(String title, String message, String yes, Runnable then) {
-        Subs.ask(this, title, new int[]{R.drawable.ic_info}, new String[]{message}, R.drawable.ic_p_check, yes, then);
+        final int requestTab = tab, requestBuild = built;
+        Subs.ask(this, title, new int[]{R.drawable.ic_info}, new String[]{message}, R.drawable.ic_p_check, yes, () -> {
+            if (!requestUiAlive(requestTab, requestBuild)) return;
+            then.run();
+        });
     }
 
     /** The words without the symbol some translations put in front of them ("▶  Watch on X", "+  My list"): the icon says it. */
@@ -975,6 +1032,7 @@ public class Home extends Activity {
     ImageView gear;
     int built;
     boolean skipFocus;
+    final java.util.Set<android.os.Handler> pollingHandlers = new java.util.HashSet<>();
 
     /** Search, category and title screens are pages on top of the tabs and have no tab bar. */
     boolean tabs() { return true; }
@@ -1002,7 +1060,7 @@ public class Home extends Activity {
             t.addOnLayoutChangeListener((v, l, top, r, b, ol, ot, or, ob) -> {
                 float room = r - l - dp(App.tv ? 6 : 14);   // clear of the neighbours and of a rounded screen corner
                 if (room > 0 && t.getPaint().measureText(t.getText().toString()) > room && t.getTextSize() > dp(8))
-                    t.post(() -> t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * room / t.getPaint().measureText(t.getText().toString())));
+                    t.post(() -> { if (uiActive() && t.isAttachedToWindow() && tabViews.contains(t)) t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, t.getTextSize() * room / t.getPaint().measureText(t.getText().toString())); });
             });
             t.setBackground(rounded(0, dp(12)));
             focusable(t, dp(12));
@@ -1064,10 +1122,12 @@ public class Home extends Activity {
 
     /** On at once; off only after a yes (one stray press on the shield would show sites the real address). */
     void toggleWarp() {
+        if (!uiAlive()) return;
         if (Warp.state != Warp.State.ON && Warp.state != Warp.State.CONNECTING) {
             App.prefs.edit().putBoolean("warp", true).apply();
             Warp.start();
         } else confirm(App.t(R.string.home_warp_off_title), App.t(R.string.home_warp_off_msg), App.t(R.string.home_turn_off), () -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("warp", false).apply();
             Warp.stop();
         });
@@ -1075,6 +1135,7 @@ public class Home extends Activity {
 
     /** Every site's cookies (so logins), saved data and cached pages. */
     void clearWebData() {
+        if (!uiAlive()) return;
         android.webkit.CookieManager.getInstance().removeAllCookies(null);
         android.webkit.WebStorage.getInstance().deleteAllData();
         android.webkit.WebView w = new android.webkit.WebView(getApplicationContext());   // the cache is cleared through any WebView
@@ -1139,8 +1200,9 @@ public class Home extends Activity {
             col.setDefaultFocusHighlightEnabled(false);
             col.requestFocus();
         }
+        final int requestBuild = built;
         col.post(() -> {
-            if (tab != n) return;
+            if (!uiActive() || built != requestBuild || tab != n) return;
             col.setAlpha(0f);   // the new page fades in and rises a little
             col.setTranslationY(dp(14));
             Object[] place = places.remove(n);
@@ -1238,12 +1300,16 @@ public class Home extends Activity {
         App.io.execute(() -> {
             List<Catalog.Title> list = Catalog.list(type, extra);
             runOnUiThread(() -> {
-                if (id != built) return;
+                if (!uiAlive() || id != built) return;
                 row.removeAllViews();
                 if (list != null && !list.isEmpty()) fillPosters(row, list, extra, moreTab);
                 else if (local) {
                     col.removeView(h);
-                    col.removeView((View) row.getParent());
+                    View wrapper = row.getParent() instanceof View ? (View) row.getParent() : null;
+                    if (wrapper != null && wrapper.getParent() instanceof android.view.ViewGroup)
+                        ((android.view.ViewGroup) wrapper.getParent()).removeView(wrapper);
+                    else if (wrapper instanceof android.view.ViewGroup)
+                        ((android.view.ViewGroup) wrapper).removeView(row);
                 }
                 else row.addView(note(App.t(R.string.home_catalog_offline)));
             });
@@ -1276,8 +1342,16 @@ public class Home extends Activity {
             if (only == null) for (Catalog.Brand b : Catalog.brands(list)) tiles.add(new String[]{list, b.id, b.name, b.color});
             else for (String[] o : only) for (Catalog.Brand b : Catalog.brands(o[0])) if (b.id.equals(o[1])) tiles.add(new String[]{o[0], b.id, b.name, b.color});
             runOnUiThread(() -> {
-                if (id != built) return;
-                if (tiles.isEmpty()) { col.removeView(h); col.removeView((View) row.getParent()); return; }
+                if (!uiAlive() || id != built) return;
+                if (tiles.isEmpty()) {
+                    col.removeView(h);
+                    View wrapper = row.getParent() instanceof View ? (View) row.getParent() : null;
+                    if (wrapper != null && wrapper.getParent() instanceof android.view.ViewGroup)
+                        ((android.view.ViewGroup) wrapper.getParent()).removeView(wrapper);
+                    else if (wrapper instanceof android.view.ViewGroup)
+                        ((android.view.ViewGroup) wrapper).removeView(row);
+                    return;
+                }
                 for (String[] t : tiles)
                     row.addView(platformTile(t[2], t[3], v -> startActivity(new Intent(this, PlatformActivity.class).putExtra("platform", t[0]).putExtra("brand", t[1]))));
             });
@@ -1407,7 +1481,11 @@ public class Home extends Activity {
             c.setTextColor(g.equals(now) ? BG : TEXT);
             c.setBackground(rounded(g.equals(now) ? TEXT : CARD, dp(22)));
             focusable(c, dp(22));
-            if (App.tv && g.equals(focusGenre)) { focusGenre = null; c.post(c::requestFocus); }
+            if (App.tv && g.equals(focusGenre)) {
+                focusGenre = null;
+                final int expectedBuild = built;
+                c.post(() -> { if (uiActive() && expectedBuild == built && c.isAttachedToWindow() && inside(c, col)) c.requestFocus(); });
+            }
             chips.addView(c);
         }
         HorizontalScrollView sc = new HorizontalScrollView(this);
@@ -1432,7 +1510,7 @@ public class Home extends Activity {
         App.io.execute(() -> {
             List<Catalog.Title> list = Catalog.list(type, extra);
             runOnUiThread(() -> {
-                if (id != built) return;
+                if (!uiAlive() || id != built) return;
                 grid.remove(loading);
                 if (list == null && genre.startsWith(Catalog.LANG) && !genres.containsKey(tab) && !localDown) {
                     localDown = true;   // the default list is down: New instead of an error on the tab's first screen
@@ -1464,7 +1542,8 @@ public class Home extends Activity {
         Runnable next = () -> loadPage(type, genre, skip + (anime ? 20 : list.size()), holder, grid, id);
         if (stepCards < STEP_CARDS) { next.run(); return; }   // a source with pages of 20: several at once, the grid is compact
         nextPage = () -> { stepCards = 0; next.run(); };
-        page.postDelayed(this::nearEnd, 300);   // a first page shorter than the screen asks for the next one at once
+        final int expectedBuild = built, expectedTab = tab;
+        page.postDelayed(() -> { if (uiActive() && expectedBuild == built && expectedTab == tab && page.isAttachedToWindow()) nearEnd(); }, 300);   // a first page shorter than the screen asks for the next one at once
     }
 
     static final int STEP_CARDS = 48;   // posters added per scroll step (a TV row is 8 across)
@@ -1521,9 +1600,12 @@ public class Home extends Activity {
         col.addView(h);
         if (all.isEmpty() && Iptv.mine().isEmpty()) sourcesNote(Sources.PLAYLIST);
         if (all.isEmpty()) {
+            final int requestBuild = built;
             if (!Iptv.loading) Warp.whenSettled(() -> App.io.execute(() -> {
                 boolean ok = Iptv.refresh();
-                runOnUiThread(() -> { if (ok && tab == 5) build(); });
+                runOnUiThread(() -> {
+                    if (ok && uiAlive() && tab == 6 && built == requestBuild) build();
+                });
             }));
             return;
         }
@@ -1551,7 +1633,7 @@ public class Home extends Activity {
         if (!country.isEmpty()) channelRow(Iptv.flag(country) + "  " + country, Iptv.list("country", country), cols, "country", 0, v -> openIptv("country", country, country, false));
         // Categories and countries (a few hundred cards) come a frame later, so the tab shows up at once
         final int id = built;
-        col.post(() -> { if (id == built && tab == 5) iptvGroups(country); });
+        col.post(() -> { if (uiActive() && id == built && tab == 6) iptvGroups(country); });
     }
 
     /** A row of channel tiles under its name and count. The All tile shows from `allFrom` channels up (0: always), when there is somewhere to go. */
@@ -1655,7 +1737,7 @@ public class Home extends Activity {
             if (e.getRepeatCount() == 0 && a.getClass() != Home.class) {
                 App.main.removeCallbacks(holdRun);
                 held = false;
-                holdRun = () -> { held = true; Toast.makeText(App.app, App.t(R.string.home_going), Toast.LENGTH_SHORT).show(); goHome(a); };
+                holdRun = () -> { if (a.isFinishing() || a.isDestroyed()) return; held = true; Toast.makeText(App.app, App.t(R.string.home_going), Toast.LENGTH_SHORT).show(); goHome(a); };
                 App.main.postDelayed(holdRun, 3000);
             }
             return held;
@@ -1736,18 +1818,20 @@ public class Home extends Activity {
             sub = (TextView) info.getChildAt(1);
         }
         box.setBackground(rounded(CARD_HI, dp(14)));   // logos sit on one quiet tone, not a colour per channel
-        letter.setText(c.name.substring(0, 1).toUpperCase(java.util.Locale.ROOT));
+        String channelName = c.name == null ? "" : c.name.trim();
+        letter.setText(channelName.isEmpty() ? "?" : channelName.substring(0, 1).toUpperCase(java.util.Locale.ROOT));
         letter.setVisibility(View.VISIBLE);
         logo.setImageDrawable(null);
         logo.setTag(null);
         if (c.logo.startsWith("http")) loadImage(logo, c.logo, letter, 200);
-        name.setText((Iptv.isFavorite(c) ? "\u2665 " : "") + c.name);
+        name.setText((Iptv.isFavorite(c) ? "\u2665 " : "") + channelName);
         List<String> cats = new ArrayList<>();
-        for (String k : c.cats) cats.add(groupName(k));
+        if (c.cats != null) for (String k : c.cats) if (k != null && !k.isEmpty()) cats.add(groupName(k));
         StringBuilder s = new StringBuilder(TextUtils.join(", ", cats));
-        if (c.adult && !c.source.isEmpty()) s = new StringBuilder(c.source);   // adult channels: which list they came from
-        else if (c.cats[0].equals(Iptv.MINE) && !c.group.isEmpty()) s = new StringBuilder(groupName(c.group));   // your own playlists: their own group names
-        else if (!c.country.isEmpty()) s.append("  \u00B7  ").append(c.country);
+        if (c.adult && c.source != null && !c.source.isEmpty()) s = new StringBuilder(c.source);   // adult channels: which list they came from
+        else if (c.cats != null && c.cats.length > 0 && Iptv.MINE.equals(c.cats[0]) && c.group != null && !c.group.isEmpty())
+            s = new StringBuilder(groupName(c.group));   // your own playlists: their own group names
+        else if (c.country != null && !c.country.isEmpty()) s.append("  \u00B7  ").append(c.country);
         sub.setText(s);
         return t;
     }
@@ -1766,6 +1850,7 @@ public class Home extends Activity {
 
     /** Ask for an M3U link and a name, download it, and give its channels their own row on the IPTV tab. */
     void addPlaylistDialog() {
+        final int requestTab = tab, requestBuild = built;
         EditText in = WebActivity.field(this, "https://example.com/playlist.m3u", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText name = WebActivity.field(this, App.t(R.string.home_playlist_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         TextView stalker = chip(null);   // the dialog's three buttons are taken: Stalker sits under the fields
@@ -1773,15 +1858,19 @@ public class Home extends Activity {
         AlertDialog dlg = new AlertDialog.Builder(this).setTitle(App.t(R.string.home_add_playlist_title)).setMessage(App.t(R.string.home_add_playlist_msg)).setView(WebActivity.box(this, in, name, stalker))
             .setPositiveButton(App.t(R.string.home_add), (d, w) -> {
                 String url = in.getText().toString().trim(), label = name.getText().toString();
-                if (url.isEmpty()) return;
+                if (url.isEmpty() || !requestUiAlive(requestTab, requestBuild)) return;
                 toast(App.t(R.string.home_downloading_playlist));
-                Warp.whenSettled(() -> App.io.execute(() -> {
-                    String err = Iptv.addPlaylist(url, label);
-                    runOnUiThread(() -> {
-                        toast(err == null ? App.t(R.string.home_added_iptv) : err);
-                        build();
+                Warp.whenSettled(() -> runOnUiThread(() -> {
+                    if (!requestUiAlive(requestTab, requestBuild)) return;
+                    App.io.execute(() -> {
+                        String err = Iptv.addPlaylist(url, label);
+                        runOnUiThread(() -> {
+                            if (!requestUiAlive(requestTab, requestBuild)) return;
+                            toast(err == null ? App.t(R.string.home_added_iptv) : err);
+                            build();
+                            if (err == null) Iptv.sweep();
+                        });
                     });
-                    if (err == null) Iptv.sweep();
                 }));
             })
             .setNeutralButton(App.t(R.string.home_xtream_login), (d, w) -> xtreamDialog())
@@ -1792,6 +1881,7 @@ public class Home extends Activity {
 
     /** A Stalker (Ministra) portal: its address and the MAC address the provider registered. Its live channels get their own row. */
     void stalkerDialog() {
+        final int requestTab = tab, requestBuild = built;
         EditText name = WebActivity.field(this, App.t(R.string.home_xtream_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         EditText portal = WebActivity.field(this, App.t(R.string.stalker_portal_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText mac = WebActivity.field(this, App.t(R.string.stalker_mac_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
@@ -1806,67 +1896,240 @@ public class Home extends Activity {
             if (portal.getText().toString().trim().isEmpty()) { portal.requestFocus(); return; }
             String url = Stalker.account(portal.getText().toString(), mac.getText().toString());
             if (url == null) { mac.setError(App.t(R.string.stalker_bad_mac)); mac.requestFocus(); return; }
+            if (!requestUiAlive(requestTab, requestBuild)) { dlg.dismiss(); return; }
             dlg.dismiss();
             toast(App.t(R.string.home_signing_in));
-            Warp.whenSettled(() -> App.io.execute(() -> {
-                String err = Iptv.addPlaylist(url, name.getText().toString());
-                runOnUiThread(() -> {
-                    toast(err == null ? App.t(R.string.home_channels_added) : err);
-                    build();
+            Warp.whenSettled(() -> runOnUiThread(() -> {
+                if (!requestUiAlive(requestTab, requestBuild)) return;
+                App.io.execute(() -> {
+                    String err = Iptv.addPlaylist(url, name.getText().toString());
+                    runOnUiThread(() -> {
+                        if (!requestUiAlive(requestTab, requestBuild)) return;
+                        toast(err == null ? App.t(R.string.home_channels_added) : err);
+                        build();
+                    });
                 });
             }));
         });
     }
 
-    /** The DNS servers WARP asks first for Cloudflare's sign-up address (a network that blocks DNS: type your ISP's, from the router). */
-    void warpDnsDialog() {
-        EditText field = WebActivity.field(this, App.t(R.string.warp_dns_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setText(App.prefs.getString("warpDns", ""));
-        new AlertDialog.Builder(this).setTitle(App.t(R.string.warp_dns_title)).setMessage(App.t(R.string.warp_dns_msg))
-            .setView(WebActivity.box(this, field))
-            .setPositiveButton(App.t(R.string.warp_dns_save), (d, w) -> saveWarpDns(field.getText().toString()))
-            .setNeutralButton(App.t(R.string.warp_dns_auto), (d, w) -> saveWarpDns(""))
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+    /** A named WARP DNS profile. Built-ins are read-only; user profiles are stored locally. */
+    static final class WarpDnsProfile {
+        final String name, addresses;
+        final boolean builtin;
+        WarpDnsProfile(String name, String addresses, boolean builtin) {
+            this.name = name; this.addresses = addresses; this.builtin = builtin;
+        }
     }
 
-    /** Accept literal IPv4/IPv6 resolver addresses only; never accept hostnames or malformed numeric strings. */
+    /** Built-in resolvers plus user-created profiles. The previous single-list setting is migrated in memory. */
+    List<WarpDnsProfile> warpDnsProfiles() {
+        List<WarpDnsProfile> profiles = new ArrayList<>();
+        profiles.add(new WarpDnsProfile("Automatic (WARP default)", "", true));
+        profiles.add(new WarpDnsProfile("uBlockDNS (Ad blocking)", "", true));
+        profiles.add(new WarpDnsProfile("Cloudflare DNS", "1.1.1.1,1.0.0.1", true));
+        profiles.add(new WarpDnsProfile("Google DNS", "8.8.8.8,8.8.4.4", true));
+        profiles.add(new WarpDnsProfile("Quad9 DNS", "9.9.9.9,149.112.112.112", true));
+        profiles.add(new WarpDnsProfile("AdGuard DNS", "94.140.14.14,94.140.15.15", true));
+        try {
+            org.json.JSONArray saved = new org.json.JSONArray(App.prefs.getString("warpDnsProfiles", "[]"));
+            for (int i = 0; i < saved.length(); i++) {
+                org.json.JSONObject item = saved.optJSONObject(i);
+                if (item == null) continue;
+                String name = item.optString("name", "").trim();
+                String addresses = item.optString("addresses", "").trim();
+                if (!name.isEmpty() && !addresses.isEmpty() && validDnsList(addresses) && !hasDnsProfile(profiles, name))
+                    profiles.add(new WarpDnsProfile(name, normalizeDnsList(addresses), false));
+            }
+        } catch (Exception ignored) { }
+        String legacy = App.prefs.getString("warpDns", "").trim();
+        if (!legacy.isEmpty() && !hasDnsProfile(profiles, "Custom DNS") && App.prefs.getString("warpDnsProfile", "").isEmpty())
+            profiles.add(new WarpDnsProfile("Custom DNS", normalizeDnsList(legacy), false));
+        return profiles;
+    }
+
+    static boolean hasDnsProfile(List<WarpDnsProfile> profiles, String name) {
+        for (WarpDnsProfile profile : profiles) if (profile.name.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    /** Only globally routable unicast literal IPs may be used as custom DNS resolvers. */
     static boolean validDnsIp(String value) {
-        if (value == null || value.isEmpty()) return false;
-        if (value.indexOf(':') >= 0) {
-            try { return java.net.InetAddress.getByName(value) instanceof java.net.Inet6Address; }
-            catch (Exception e) { return false; }
+        if (value == null || value.isEmpty() || value.indexOf('%') >= 0) return false;
+        boolean ipv6 = value.indexOf(':') >= 0;
+        if (ipv6) {
+            if (!value.matches("[0-9a-fA-F:.]+")) return false;
+        } else {
+            String[] octets = value.split("\\.", -1);
+            if (octets.length != 4) return false;
+            for (String octet : octets) {
+                if (octet.isEmpty() || octet.length() > 3) return false;
+                try { int n = Integer.parseInt(octet); if (n < 0 || n > 255) return false; }
+                catch (NumberFormatException e) { return false; }
+            }
         }
-        String[] octets = value.split("\\.", -1);
-        if (octets.length != 4) return false;
-        for (String part : octets) {
-            if (part.isEmpty() || part.length() > 3) return false;
-            try { int n = Integer.parseInt(part); if (n < 0 || n > 255) return false; }
-            catch (NumberFormatException e) { return false; }
+        try {
+            java.net.InetAddress address = java.net.InetAddress.getByName(value);
+            byte[] bytes = address.getAddress();
+            if (ipv6 && bytes.length != 16) return false;
+            if (!ipv6 && bytes.length != 4) return false;
+            if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                    || address.isSiteLocalAddress() || address.isMulticastAddress()) return false;
+            if (bytes.length == 4) {
+                String[] blocked = {"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24",
+                    "192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24", "192.175.48.0/24",
+                    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4"};
+                for (String prefix : blocked) if (matchesDnsPrefix(bytes, prefix)) return false;
+                return true;
+            }
+            if (bytes.length == 16) {
+                if (!matchesDnsPrefix(bytes, "2000::/3")) return false;
+                String[] blocked = {"fc00::/7", "2001::/23", "2001:db8::/32", "2002::/16",
+                    "3fff::/20", "5f00::/16", "2620:4f:8000::/48", "::ffff:0:0/96"};
+                for (String prefix : blocked) if (matchesDnsPrefix(bytes, prefix)) return false;
+                // IPv6 link-local, site-local, unique-local and multicast are never public resolvers.
+                return !(matchesDnsPrefix(bytes, "fe80::/10") || matchesDnsPrefix(bytes, "fec0::/10")
+                    || matchesDnsPrefix(bytes, "ff00::/8") || matchesDnsPrefix(bytes, "::/128"));
+            }
+            return false;
+        } catch (Exception e) { return false; }
+    }
+
+    static boolean matchesDnsPrefix(byte[] address, String cidr) throws Exception {
+        String[] parts = cidr.split("/");
+        byte[] network = java.net.InetAddress.getByName(parts[0]).getAddress();
+        if (network.length != address.length) return false;
+        int bits = Integer.parseInt(parts[1]);
+        for (int i = 0; i < address.length; i++) {
+            int remaining = bits - i * 8;
+            if (remaining <= 0) break;
+            int mask = remaining >= 8 ? 255 : (255 << (8 - remaining)) & 255;
+            if ((address[i] & mask) != (network[i] & mask)) return false;
         }
         return true;
     }
 
-    /** Save validated resolver IPs and restart WARP so its tunnel resolver list is rebuilt. */
-    void saveWarpDns(String typed) {
+    static boolean validDnsList(String typed) {
+        if (typed == null || typed.trim().isEmpty()) return false;
+        for (String ip : typed.trim().split("[,;\\s]+")) if (!ip.isEmpty() && !validDnsIp(ip)) return false;
+        return true;
+    }
+
+    static String normalizeDnsList(String typed) {
         java.util.LinkedHashSet<String> addresses = new java.util.LinkedHashSet<>();
-        for (String ip : typed.trim().split("[,;\\s]+")) {
-            if (ip.isEmpty()) continue;
-            if (!validDnsIp(ip)) {
-                toast("Alamat DNS tidak valid: " + ip + ". Gunakan IPv4 atau IPv6.");
-                return;
-            }
-            addresses.add(ip);
-        }
+        for (String ip : typed.trim().split("[,;\\s]+")) if (!ip.isEmpty()) addresses.add(ip);
         StringBuilder value = new StringBuilder();
         for (String ip : addresses) value.append(value.length() > 0 ? "," : "").append(ip);
-        App.prefs.edit().putString("warpDns", value.toString()).apply();
+        return value.toString();
+    }
+
+    void warpDnsDialog() {
+        List<WarpDnsProfile> profiles = warpDnsProfiles();
+        String[] labels = new String[profiles.size()];
+        int selected = 0;
+        String selectedName = App.prefs.getString("warpDnsProfile", App.prefs.getString("warpDns", "").isEmpty() ? "Automatic (WARP default)" : "Custom DNS");
+        for (int i = 0; i < profiles.size(); i++) {
+            WarpDnsProfile profile = profiles.get(i);
+            labels[i] = profile.name + (profile.addresses.isEmpty() ? "" : "  ·  " + profile.addresses);
+            if (profile.name.equals(selectedName)) selected = i;
+        }
+        new AlertDialog.Builder(this).setTitle(App.t(R.string.warp_dns_title))
+            // Do not setMessage() here: AlertController would show the message panel
+            // instead of the single-choice list on Android.
+            .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                dialog.dismiss();
+                selectWarpDnsProfile(profiles.get(which));
+            })
+            .setPositiveButton("Tambah DNS manual", (dialog, which) -> editWarpDnsProfile(null))
+            .setNegativeButton("Kelola DNS manual", (dialog, which) -> manageWarpDnsProfiles())
+            .setNeutralButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    void selectWarpDnsProfile(WarpDnsProfile profile) {
+        if (!uiAlive()) return;
+        App.prefs.edit().putString("warpDnsProfile", profile.name).putString("warpDns", profile.addresses).apply();
         if (App.prefs.getBoolean("warp", true)) { Warp.stop(); Warp.start(); }
-        build();
+        rebuild();
+    }
+
+    void manageWarpDnsProfiles() {
+        List<WarpDnsProfile> custom = new ArrayList<>();
+        for (WarpDnsProfile profile : warpDnsProfiles()) if (!profile.builtin) custom.add(profile);
+        String[] labels = new String[custom.size()];
+        for (int i = 0; i < custom.size(); i++) labels[i] = custom.get(i).name + "  ·  " + custom.get(i).addresses;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle("Kelola DNS manual");
+        if (custom.isEmpty()) builder.setMessage("Belum ada profil DNS manual. Tambahkan profil dengan nama dan alamat IPv4/IPv6.");
+        else builder.setItems(labels, (dialog, which) -> { if (uiAlive()) editWarpDnsProfile(custom.get(which)); });
+        builder.setPositiveButton("Tambah DNS", (dialog, which) -> { if (uiAlive()) editWarpDnsProfile(null); })
+            .setNegativeButton("Selesai", null).show();
+    }
+
+    void editWarpDnsProfile(WarpDnsProfile existing) {
+        EditText name = WebActivity.field(this, "Nama profil, misalnya Forge DNS", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        EditText addresses = WebActivity.field(this, App.t(R.string.warp_dns_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (existing != null) { name.setText(existing.name); addresses.setText(existing.addresses); }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+            .setTitle(existing == null ? "Tambah DNS manual" : "Edit " + existing.name)
+            .setMessage("Masukkan satu atau beberapa alamat DNS IPv4/IPv6, pisahkan dengan koma. Nama profil hanya label pilihan.")
+            .setView(WebActivity.box(this, name, addresses))
+            .setPositiveButton(App.t(R.string.warp_dns_save), null)
+            .setNegativeButton(android.R.string.cancel, null);
+        if (existing != null) builder.setNeutralButton("Hapus", (dialog, which) -> deleteWarpDnsProfile(existing));
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!uiAlive()) { dialog.dismiss(); return; }
+            String profileName = name.getText().toString().trim();
+            String list = addresses.getText().toString().trim();
+            if (profileName.isEmpty()) { name.setError("Nama profil wajib diisi"); name.requestFocus(); return; }
+            if (!validDnsList(list)) { addresses.setError("Masukkan alamat IPv4/IPv6 yang valid"); addresses.requestFocus(); return; }
+            for (WarpDnsProfile profile : warpDnsProfiles()) {
+                if (profile.name.equalsIgnoreCase(profileName) && (existing == null || !profile.name.equalsIgnoreCase(existing.name))) {
+                    name.setError("Nama profil sudah digunakan"); name.requestFocus(); return;
+                }
+            }
+            saveCustomWarpDnsProfiles(existing, profileName, normalizeDnsList(list));
+            dialog.dismiss();
+        }));
+        dialog.show();
+    }
+
+    void saveCustomWarpDnsProfiles(WarpDnsProfile old, String name, String addresses) {
+        if (!uiAlive()) return;
+        org.json.JSONArray saved = new org.json.JSONArray();
+        for (WarpDnsProfile profile : warpDnsProfiles()) {
+            if (profile.builtin || (old != null && profile.name.equals(old.name))) continue;
+            org.json.JSONObject item = new org.json.JSONObject();
+            try { item.put("name", profile.name); item.put("addresses", profile.addresses); saved.put(item); }
+            catch (org.json.JSONException ignored) { }
+        }
+        org.json.JSONObject added = new org.json.JSONObject();
+        try { added.put("name", name); added.put("addresses", addresses); saved.put(added); }
+        catch (org.json.JSONException ignored) { }
+        App.prefs.edit().putString("warpDnsProfiles", saved.toString()).apply();
+        selectWarpDnsProfile(new WarpDnsProfile(name, addresses, false));
+    }
+
+    void deleteWarpDnsProfile(WarpDnsProfile profile) {
+        if (!uiAlive()) return;
+        org.json.JSONArray saved = new org.json.JSONArray();
+        for (WarpDnsProfile item : warpDnsProfiles()) {
+            if (item.builtin || item.name.equals(profile.name)) continue;
+            org.json.JSONObject json = new org.json.JSONObject();
+            try { json.put("name", item.name); json.put("addresses", item.addresses); saved.put(json); }
+            catch (org.json.JSONException ignored) { }
+        }
+        android.content.SharedPreferences.Editor edit = App.prefs.edit().putString("warpDnsProfiles", saved.toString());
+        if (App.prefs.getString("warpDnsProfile", "").equals(profile.name))
+            edit.putString("warpDnsProfile", "Automatic (WARP default)").putString("warpDns", "");
+        edit.apply();
+        if (App.prefs.getBoolean("warp", true)) { Warp.stop(); Warp.start(); }
+        rebuild();
     }
 
     /** An IPTV provider's Xtream Codes login (server, username, password): its live channels get their own row. */
     void xtreamDialog() {
+        final int requestTab = tab, requestBuild = built;
         EditText name = WebActivity.field(this, App.t(R.string.home_xtream_name_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         EditText server = WebActivity.field(this, App.t(R.string.home_xtream_server_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText user = WebActivity.field(this, App.t(R.string.home_username), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -1874,14 +2137,19 @@ public class Home extends Activity {
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_xtream_login)).setMessage(App.t(R.string.home_xtream_msg))
             .setView(WebActivity.box(this, name, server, user, pass))
             .setPositiveButton(App.t(R.string.home_add), (d, w) -> {
-                if (server.getText().toString().trim().isEmpty() || user.getText().toString().trim().isEmpty()) return;
+                if (server.getText().toString().trim().isEmpty() || user.getText().toString().trim().isEmpty()
+                        || !requestUiAlive(requestTab, requestBuild)) return;
                 String url = Iptv.xtreamUrl(server.getText().toString(), user.getText().toString(), pass.getText().toString());
                 toast(App.t(R.string.home_signing_in));
-                Warp.whenSettled(() -> App.io.execute(() -> {
-                    String err = Iptv.addPlaylist(url, name.getText().toString());
-                    runOnUiThread(() -> {
-                        toast(err == null ? App.t(R.string.home_channels_added) : err);
-                        build();
+                Warp.whenSettled(() -> runOnUiThread(() -> {
+                    if (!requestUiAlive(requestTab, requestBuild)) return;
+                    App.io.execute(() -> {
+                        String err = Iptv.addPlaylist(url, name.getText().toString());
+                        runOnUiThread(() -> {
+                            if (!requestUiAlive(requestTab, requestBuild)) return;
+                            toast(err == null ? App.t(R.string.home_channels_added) : err);
+                            build();
+                        });
                     });
                 }));
             })
@@ -1951,11 +2219,13 @@ public class Home extends Activity {
         secBox.addView(settingRow(R.drawable.ic_shield_check, "WARP", App.t(R.string.home_warp_help), warpValue, v -> toggleWarp()));
         TextView dnsValue = new TextView(this);
         String savedDns = App.prefs.getString("warpDns", "");
-        secBox.addView(settingRow(R.drawable.ic_p_servers, App.t(R.string.warp_dns_title), App.t(R.string.warp_dns_help), dnsValue, v -> warpDnsDialog()));
-        dnsValue.setText(savedDns.isEmpty() ? App.t(R.string.warp_dns_auto) : savedDns);
+        String savedDnsProfile = App.prefs.getString("warpDnsProfile", savedDns.isEmpty() ? "Automatic (WARP default)" : "Custom DNS");
+        secBox.addView(settingRow(R.drawable.ic_p_servers, App.t(R.string.warp_dns_title), "Pilih DNS bawaan atau buat profil manual sendiri.", dnsValue, v -> warpDnsDialog()));
+        dnsValue.setText(savedDnsProfile.isEmpty() ? (savedDns.isEmpty() ? "Automatic (WARP default)" : "Custom DNS") : savedDnsProfile);
         dnsValue.setTextColor(savedDns.isEmpty() ? MUTED : GREEN);
         adValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_block, App.t(R.string.home_ad_block), App.t(R.string.home_ad_block_help), adValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("adblock", !AdBlock.enabled()).apply();
             updateChips();
         }));
@@ -1975,6 +2245,7 @@ public class Home extends Activity {
         }
         TextView urlValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_language, App.t(R.string.home_address_bar), App.t(App.tv ? R.string.home_address_bar_help_tv : R.string.home_address_bar_help_phone), urlValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("urlbar", !App.prefs.getBoolean("urlbar", false)).apply();
             rebuild();
         }));
@@ -1983,6 +2254,7 @@ public class Home extends Activity {
         if (App.tv) {
             TextView cursor = new TextView(this);
             secBox.addView(settingRow(R.drawable.ic_cursor, App.t(R.string.home_cursor_on_sites), App.t(R.string.home_cursor_help), cursor, v -> {
+                if (!uiAlive()) return;
                 App.prefs.edit().putBoolean("pointer", !App.prefs.getBoolean("pointer", true)).apply();
                 rebuild();
             }));
@@ -1995,6 +2267,7 @@ public class Home extends Activity {
                 for (int i = 0; i < items.length; i++)
                     items[i] = Pointer.lookIcon(i) + "   " + Pointer.lookLabel(i) + (Pointer.LOOKS[i].equals(Pointer.look()) ? "  \u2713" : "");
                 new AlertDialog.Builder(this).setTitle(App.t(R.string.home_cursor_look)).setItems(items, (d, i) -> {
+                    if (!uiAlive()) return;
                     App.prefs.edit().putString("cursorLook", Pointer.LOOKS[i]).apply();
                     rebuild();
                 }).show();
@@ -2003,6 +2276,7 @@ public class Home extends Activity {
             lookValue.setTextColor(TEXT);
             TextView sizeValue = new TextView(this);
             secBox.addView(settingRow(R.drawable.ic_p_zoom, App.t(R.string.home_cursor_size), App.t(R.string.home_cursor_size_help), sizeValue, v -> {
+                if (!uiAlive()) return;
                 int next = Pointer.SIZES[0];
                 for (int i = 0; i < Pointer.SIZES.length - 1; i++) if (Pointer.SIZES[i] == Pointer.size()) next = Pointer.SIZES[i + 1];
                 App.prefs.edit().putInt("cursorSize", next).apply();
@@ -2035,6 +2309,7 @@ public class Home extends Activity {
         if (Iptv.adultAvailable()) {
             TextView adultValue = new TextView(this);
             secBox.addView(settingRow(R.drawable.ic_p_lock, App.t(R.string.home_adult), App.t(R.string.home_adult_help), adultValue, v -> {
+                if (!uiAlive()) return;
                 App.prefs.edit().putBoolean("adult", !Iptv.adultOn()).apply();
                 rebuild();
             }));
@@ -2050,12 +2325,14 @@ public class Home extends Activity {
         }
         TextView deadValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_close, App.t(R.string.home_hide_offline), App.t(R.string.home_hide_offline_help), deadValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("hideDead", !Iptv.hideDead()).apply();
             rebuild();
         }));
         deadValue.setText(App.t(Iptv.hideDead() ? R.string.home_on : R.string.home_off));
         deadValue.setTextColor(Iptv.hideDead() ? GREEN : MUTED);
         secBox.addView(settingRow(R.drawable.ic_refresh, App.t(R.string.home_check_channels), Iptv.sweeping ? App.t(R.string.home_checking_progress, Iptv.sweepDone, Iptv.sweepTotal) : App.t(R.string.home_offline_now, Iptv.deadCount()), null, v -> {
+            if (!uiAlive()) return;
             if (Iptv.sweeping) { toast(App.t(R.string.home_already_checking)); return; }
             Iptv.health.clear();
             toast(App.t(R.string.home_checking_background));
@@ -2065,14 +2342,17 @@ public class Home extends Activity {
             toast(App.t(R.string.home_downloading_channels));
             App.io.execute(() -> {
                 boolean ok = Iptv.refresh();
-                runOnUiThread(() -> toast(App.t(ok ? R.string.home_channels_updated : R.string.home_github_offline_warp)));
+                runOnUiThread(() -> {
+                    if (!uiAlive()) return;
+                    toast(App.t(ok ? R.string.home_channels_updated : R.string.home_github_offline_warp));
+                });
             });
         }));
 
         section(App.t(R.string.home_player), R.drawable.ic_pb_play);
         TextView subValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_subs, App.t(R.string.home_subtitles), App.t(R.string.home_subtitles_help), subValue, v ->
-            Subs.panel(this, false, () -> subValue.setText(Subs.sizeLabel() + " \u00B7 " + Subs.offsetLabel()), this::rebuild)));
+            Subs.panel(this, false, () -> { if (uiAlive() && subValue.isAttachedToWindow()) subValue.setText(Subs.sizeLabel() + " \u00B7 " + Subs.offsetLabel()); }, this::rebuild)));
         subValue.setText(Subs.sizeLabel() + " \u00B7 " + Subs.offsetLabel());
         subValue.setTextColor(Subs.size() == 100 && Subs.offset() == 0 && Subs.background() == 50 && Subs.colorIndex() == 0 ? MUTED : GREEN);
         TextView qualityValue = new TextView(this);
@@ -2087,6 +2367,7 @@ public class Home extends Activity {
         if (!App.tv) {   // a TV has no touch
             TextView swipeValue = new TextView(this);
             secBox.addView(settingRow(R.drawable.ic_p_sun, App.t(R.string.home_swipe_controls), App.t(R.string.home_swipe_controls_help), swipeValue, v -> {
+                if (!uiAlive()) return;
                 App.prefs.edit().putBoolean("swipeControls", !PlayerActivity.swipeOn()).apply();
                 rebuild();
             }));
@@ -2103,6 +2384,7 @@ public class Home extends Activity {
         voiceValue.setTextColor(PlayerActivity.dialogLevel() == 0 ? MUTED : GREEN);
         TextView autoSub = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_language, App.t(R.string.home_auto_subs), App.t(R.string.home_auto_subs_help, Subs.language(Subs.preferred())), autoSub, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("subAuto", !Subs.auto()).apply();
             rebuild();
         }));
@@ -2110,12 +2392,13 @@ public class Home extends Activity {
         autoSub.setTextColor(Subs.auto() ? GREEN : MUTED);
         TextView addonValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_subs, App.t(R.string.subs_addon), App.t(R.string.subs_addon_help), addonValue, v ->
-            Subs.editAddonUrl(this, u -> { App.prefs.edit().putString("subAddonUrl", u).apply(); rebuild(); })));
+            Subs.editAddonUrl(this, u -> { if (!uiAlive()) return; App.prefs.edit().putString("subAddonUrl", u).apply(); rebuild(); })));
         addonValue.setText(Subs.addonLabel());
         addonValue.setTextColor(Subs.addonUrl().isEmpty() ? MUTED : GREEN);
         TextView autoSkip = new TextView(this);
         boolean skipOn = App.prefs.getBoolean("autoSkip", false);
         secBox.addView(settingRow(R.drawable.ic_p_next, App.t(R.string.home_auto_skip), App.t(R.string.home_auto_skip_help), autoSkip, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("autoSkip", !skipOn).apply();
             rebuild();
         }));
@@ -2181,6 +2464,7 @@ public class Home extends Activity {
         updValue.setTextColor(newer.isEmpty() ? MUTED : GREEN);
         TextView autoValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_p_restart, App.t(R.string.home_check_at_start), App.t(R.string.home_check_at_start_help), autoValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("updateCheck", !Update.auto()).apply();
             rebuild();
         }));
@@ -2194,6 +2478,7 @@ public class Home extends Activity {
         secBox.addView(settingRow(R.drawable.ic_code, "Backup website ke GitHub", "Sinkronkan daftar website antara HP dan PC melalui repo Private streamhub-websites.", null, v -> GitHubSync.panel(this)));
         TextView catsValue = new TextView(this);
         secBox.addView(settingRow(R.drawable.ic_movie, App.t(R.string.home_loading_screen), App.t(R.string.home_loading_screen_help), catsValue, v -> {
+            if (!uiAlive()) return;
             App.prefs.edit().putBoolean("cats", !App.prefs.getBoolean("cats", false)).apply();
             GifView.prefetch();
             rebuild();
@@ -2205,7 +2490,11 @@ public class Home extends Activity {
             toast(App.t(R.string.sources_checking));
             App.io.execute(() -> {
                 boolean changed = Sources.refresh(null);
-                runOnUiThread(() -> { toast(App.t(changed ? R.string.sources_updated : R.string.sources_current)); if (changed) build(); });
+                runOnUiThread(() -> {
+                    if (!uiAlive()) return;
+                    toast(App.t(changed ? R.string.sources_updated : R.string.sources_current));
+                    if (changed && tab == SETTINGS) build();
+                });
             });
         }));
 
@@ -2249,12 +2538,13 @@ public class Home extends Activity {
 
     /** Settings: Volume boost and Dialog boost, 0-20 each; every video starts with them. */
     void audioPanel() {
-        PlayerActivity.audioPanel(this, PlayerActivity::boostDb, v -> App.prefs.edit().putInt("boost", v).apply(),
-            PlayerActivity::dialogLevel, v -> App.prefs.edit().putInt("dialogLevel", v).apply(), this::rebuild);
+        PlayerActivity.audioPanel(this, PlayerActivity::boostDb, v -> { if (uiAlive()) App.prefs.edit().putInt("boost", v).apply(); },
+            PlayerActivity::dialogLevel, v -> { if (uiAlive()) App.prefs.edit().putInt("dialogLevel", v).apply(); }, this::rebuild);
     }
 
     /** Whose movies and series lead Home: found by itself, picked from the countries we have lists for, or off. */
     void regionDialog() {
+        final int requestTab = tab, requestBuild = built;
         List<String> codes = new ArrayList<>(), names = new ArrayList<>();
         for (String row : Catalog.LOCAL) codes.add(row.substring(0, 2));
         codes.sort(java.util.Comparator.comparing(c -> new java.util.Locale("", c).getDisplayCountry()));
@@ -2262,16 +2552,19 @@ public class Home extends Activity {
         codes.add(1, "-");
         for (String c : codes) names.add(c.isEmpty() ? App.t(R.string.warp_dns_auto) : c.equals("-") ? App.t(R.string.home_off) : new java.util.Locale("", c).getDisplayCountry());
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_region)).setItems(names.toArray(new String[0]), (d, i) -> {
+            if (!requestUiAlive(requestTab, requestBuild)) return;
             App.prefs.edit().putString("region", codes.get(i)).apply();
             rebuild();
         }).show();
     }
 
     void qualityDialog() {
+        final int requestTab = tab, requestBuild = built;
         int[] caps = PlayerActivity.QUALITY_CAPS;
         String[] names = new String[caps.length];
         for (int i = 0; i < caps.length; i++) names[i] = caps[i] == 0 ? App.t(R.string.home_auto_value, PlayerActivity.heightLabel(PlayerActivity.autoMaxHeight(this))) : PlayerActivity.heightLabel(caps[i]);
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_max_quality)).setItems(names, (d, i) -> {
+            if (!requestUiAlive(requestTab, requestBuild)) return;
             App.prefs.edit().putInt("maxQuality", caps[i]).apply();
             rebuild();
         }).show();
@@ -2287,6 +2580,7 @@ public class Home extends Activity {
 
     /** The audio language every video starts in when it has it (the same choice the player's Audio button remembers). */
     void audioLanguageDialog() {
+        final int requestTab = tab, requestBuild = built;
         List<String> codes = new ArrayList<>(java.util.Arrays.asList("", PlayerActivity.ORIGINAL));
         codes.addAll(java.util.Arrays.asList(AUDIO_LANGS));
         String now = App.prefs.getString("audioLang", "");
@@ -2294,6 +2588,7 @@ public class Home extends Activity {
         String[] names = new String[codes.size()];
         for (int i = 0; i < names.length; i++) names[i] = audioLanguageName(codes.get(i)) + (codes.get(i).equals(now) ? "  \u2713" : "");
         new AlertDialog.Builder(this).setTitle(App.t(R.string.home_audio_language)).setItems(names, (d, i) -> {
+            if (!requestUiAlive(requestTab, requestBuild)) return;
             App.prefs.edit().putString("audioLang", codes.get(i)).apply();
             rebuild();
         }).show();
@@ -2301,108 +2596,118 @@ public class Home extends Activity {
 
     /** Shows a code to enter at simkl.com/pin (where you can also make the free account) and waits for it. */
     void simklDialog() {
+        final android.os.Handler pollHandler = pollingHandler();
         TextView steps = text(App.t(R.string.home_getting_code), sp(17, 15), TEXT, false), code = text("", sp(40, 32), TEXT, true);
         code.setLetterSpacing(0.15f);
         code.setPadding(0, dp(14), 0, dp(6));
         AlertDialog d = new AlertDialog.Builder(this).setTitle(App.t(R.string.home_connect_simkl)).setView(WebActivity.box(this, steps, code)).setNegativeButton(android.R.string.cancel, null).create();
         boolean[] open = {true};
-        d.setOnDismissListener(x -> open[0] = false);
+        d.setOnDismissListener(x -> { open[0] = false; stopPolling(pollHandler); });
         d.show();
         App.io.execute(() -> {
             Simkl.Code c = Simkl.newCode();
             runOnUiThread(() -> {
-                if (!open[0]) return;
-                if (c == null) { steps.setText(App.t(R.string.home_simkl_offline)); return; }
+                if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                if (c == null) { stopPolling(pollHandler); steps.setText(App.t(R.string.home_simkl_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
-                waitForSimkl(c, c.interval, d, open, steps);
+                waitForSimkl(c, safePollSeconds(c.interval), d, open, steps, pollHandler);
             });
         });
     }
 
-    void waitForSimkl(Simkl.Code c, int every, AlertDialog d, boolean[] open, TextView steps) {
-        App.main.postDelayed(() -> {
-            if (!open[0]) return;
+    void waitForSimkl(Simkl.Code c, int every, AlertDialog d, boolean[] open, TextView steps, android.os.Handler pollHandler) {
+        if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+        pollHandler.postDelayed(() -> {
+            if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
             App.io.execute(() -> {
                 String r = Simkl.check(c);
                 runOnUiThread(() -> {
-                    if (!open[0]) return;
+                    if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
                     switch (r) {
-                        case "ok": d.dismiss(); toast(App.t(R.string.home_simkl_connected)); rebuild(); break;
-                        case "expired": steps.setText(App.t(R.string.home_simkl_expired)); break;
-                        case "error": steps.setText(App.t(R.string.home_simkl_refused)); break;
-                        default: waitForSimkl(c, r.equals("slow") ? every + 5 : every, d, open, steps);
+                        case "ok": d.dismiss(); toast(App.t(R.string.home_simkl_connected)); if (uiAlive()) rebuild(); break;
+                        case "expired": stopPolling(pollHandler); steps.setText(App.t(R.string.home_simkl_expired)); break;
+                        case "error": stopPolling(pollHandler); steps.setText(App.t(R.string.home_simkl_refused)); break;
+                        default: waitForSimkl(c, safePollSeconds(r.equals("slow") ? every + 5 : every), d, open, steps, pollHandler);
                     }
                 });
             });
-        }, every * 1000L);
+        }, safePollSeconds(every) * 1000L);
     }
 
     /** Shows a code to enter at trakt.tv/activate (where you can also make the free account) and waits for it, as for Simkl. */
     void traktDialog() {
+        final android.os.Handler pollHandler = pollingHandler();
         TextView steps = text(App.t(R.string.home_getting_code), sp(17, 15), TEXT, false), code = text("", sp(40, 32), TEXT, true);
         code.setLetterSpacing(0.15f);
         code.setPadding(0, dp(14), 0, dp(6));
         AlertDialog d = new AlertDialog.Builder(this).setTitle(App.t(R.string.trakt_connect)).setView(WebActivity.box(this, steps, code)).setNegativeButton(android.R.string.cancel, null).create();
         boolean[] open = {true};
-        d.setOnDismissListener(x -> open[0] = false);
+        d.setOnDismissListener(x -> { open[0] = false; stopPolling(pollHandler); });
         d.show();
         App.io.execute(() -> {
             Trakt.Code c = Trakt.newCode();
             runOnUiThread(() -> {
-                if (!open[0]) return;
-                if (c == null) { steps.setText(App.t(R.string.trakt_offline)); return; }
+                if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                if (c == null) { stopPolling(pollHandler); steps.setText(App.t(R.string.trakt_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
+                int[] every = {safePollSeconds(c.interval)};
                 Runnable[] poll = new Runnable[1];
-                int[] every = {c.interval};
-                poll[0] = () -> App.io.execute(() -> {
-                    String r = Trakt.check(c);
-                    runOnUiThread(() -> {
-                        if (!open[0]) return;
-                        switch (r) {
-                            case "ok": d.dismiss(); toast(App.t(R.string.trakt_connected)); rebuild(); break;
-                            case "expired": steps.setText(App.t(R.string.trakt_expired)); break;
-                            case "error": steps.setText(App.t(R.string.trakt_refused)); break;
-                            default: if (r.equals("slow")) every[0] += 5; App.main.postDelayed(poll[0], every[0] * 1000L);
-                        }
+                poll[0] = () -> {
+                    if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                    App.io.execute(() -> {
+                        String r = Trakt.check(c);
+                        runOnUiThread(() -> {
+                            if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                            switch (r) {
+                                case "ok": d.dismiss(); toast(App.t(R.string.trakt_connected)); if (uiAlive()) rebuild(); break;
+                                case "expired": stopPolling(pollHandler); steps.setText(App.t(R.string.trakt_expired)); break;
+                                case "error": stopPolling(pollHandler); steps.setText(App.t(R.string.trakt_refused)); break;
+                                default: if (r.equals("slow")) every[0] = safePollSeconds(every[0] + 5); pollHandler.postDelayed(poll[0], every[0] * 1000L);
+                            }
+                        });
                     });
-                });
-                App.main.postDelayed(poll[0], every[0] * 1000L);
+                };
+                pollHandler.postDelayed(poll[0], every[0] * 1000L);
             });
         });
     }
 
     /** Shows a code to enter at punchplay.tv/link (where you can also make the free account) and waits for it, as for Simkl. */
     void punchPlayDialog() {
+        final android.os.Handler pollHandler = pollingHandler();
         TextView steps = text(App.t(R.string.home_getting_code), sp(17, 15), TEXT, false), code = text("", sp(40, 32), TEXT, true);
         code.setLetterSpacing(0.15f);
         code.setPadding(0, dp(14), 0, dp(6));
         AlertDialog d = new AlertDialog.Builder(this).setTitle(App.t(R.string.punchplay_connect)).setView(WebActivity.box(this, steps, code)).setNegativeButton(android.R.string.cancel, null).create();
         boolean[] open = {true};
-        d.setOnDismissListener(x -> open[0] = false);
+        d.setOnDismissListener(x -> { open[0] = false; stopPolling(pollHandler); });
         d.show();
         App.io.execute(() -> {
             PunchPlay.Code c = PunchPlay.newCode();
             runOnUiThread(() -> {
-                if (!open[0]) return;
-                if (c == null) { steps.setText(App.t(R.string.punchplay_offline)); return; }
+                if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                if (c == null) { stopPolling(pollHandler); steps.setText(App.t(R.string.punchplay_offline)); return; }
                 steps.setText(App.t(R.string.home_simkl_steps, c.page.replaceFirst("^https?://", "")));
                 code.setText(c.user);
                 Runnable[] poll = new Runnable[1];
-                poll[0] = () -> App.io.execute(() -> {
-                    String r = PunchPlay.check(c);
-                    runOnUiThread(() -> {
-                        if (!open[0]) return;
-                        switch (r) {
-                            case "ok": d.dismiss(); toast(App.t(R.string.punchplay_connected)); rebuild(); break;
-                            case "expired": steps.setText(App.t(R.string.punchplay_expired)); break;
-                            case "error": steps.setText(App.t(R.string.punchplay_refused)); break;
-                            default: App.main.postDelayed(poll[0], c.interval * 1000L);
-                        }
+                poll[0] = () -> {
+                    if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                    App.io.execute(() -> {
+                        String r = PunchPlay.check(c);
+                        runOnUiThread(() -> {
+                            if (!uiAlive() || !open[0]) { stopPolling(pollHandler); return; }
+                            switch (r) {
+                                case "ok": d.dismiss(); toast(App.t(R.string.punchplay_connected)); if (uiAlive()) rebuild(); break;
+                                case "expired": stopPolling(pollHandler); steps.setText(App.t(R.string.punchplay_expired)); break;
+                                case "error": stopPolling(pollHandler); steps.setText(App.t(R.string.punchplay_refused)); break;
+                                default: pollHandler.postDelayed(poll[0], safePollSeconds(c.interval) * 1000L);
+                            }
+                        });
                     });
-                });
-                App.main.postDelayed(poll[0], c.interval * 1000L);
+                };
+                pollHandler.postDelayed(poll[0], safePollSeconds(c.interval) * 1000L);
             });
         });
     }
@@ -2441,15 +2746,24 @@ public class Home extends Activity {
 
     /** Settings: ask GitHub now, then offer the install. */
     void checkUpdate(TextView value) {
+        if (!uiAlive() || value == null || !value.isAttachedToWindow()) return;
+        final int requestTab = tab, requestBuild = built;
         value.setText(App.t(R.string.home_checking));
         App.io.execute(() -> {
             boolean ok = Update.check();
             runOnUiThread(() -> {
+                if (!requestUiAlive(requestTab, requestBuild) || !value.isAttachedToWindow()) return;
                 String v = Update.latest();
                 if (!ok) { value.setText(App.t(R.string.home_github_offline)); toast(App.t(R.string.home_github_offline_warp)); return; }
                 if (v.isEmpty()) { value.setText(App.t(R.string.home_up_to_date)); toast(App.t(R.string.home_is_latest, Update.installed())); return; }
                 value.setText(App.t(R.string.home_version_available, v));
-                whatsNew(v, () -> Update.install(value::setText));
+                whatsNew(v, () -> {
+                    if (requestUiAlive(requestTab, requestBuild) && value.isAttachedToWindow())
+                        Update.install(status -> {
+                            if (requestUiAlive(requestTab, requestBuild) && value.isAttachedToWindow())
+                                value.setText(status);
+                        });
+                });
             });
         });
     }
@@ -2498,7 +2812,11 @@ public class Home extends Activity {
             skipFocus = false;
         });
         if (firstCard == null) firstCard = row;
-        if (App.tv && title.equals(focusSection)) { focusSection = null; row.post(row::requestFocus); }
+        if (App.tv && title.equals(focusSection)) {
+            focusSection = null;
+            final int expectedBuild = built;
+            row.post(() -> { if (uiActive() && expectedBuild == built && row.isAttachedToWindow() && inside(row, col)) row.requestFocus(); });
+        }
     }
 
     LinearLayout secBox;
@@ -2619,6 +2937,7 @@ public class Home extends Activity {
 
     /** Refreshes the WARP and ad block state shown on the Home chips and in Settings (whichever is on screen). */
     void updateChips() {
+        if (!uiAlive()) return;
         // Icon and text share one colour: green = working, amber = starting, red = failed, grey = off
         String label, word;   // the chip's "WARP on" and Settings' "On"
         int color, icon = R.drawable.ic_shield;
@@ -2816,7 +3135,8 @@ public class Home extends Activity {
         card.setTag("h" + e.url);
         focusable(card, dp(12));
         // Resume: the episode's own page, with the backdrop up while the app presses play and hands over to the player
-        card.setOnClickListener(v -> startActivity(WebActivity.open(this, e.site, e.siteUrl, e.url).putExtra("play", true).putExtra("name", e.title)));
+        card.setOnClickListener(v -> startActivity(WebActivity.open(this, e.site, e.siteUrl, e.url)
+            .putExtra("play", true).putExtra("name", e.title).putExtra("historyCatalogId", e.catalogId)));
         card.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this).setTitle(e.title)
                 .setItems(new String[]{App.t(R.string.home_open_site_home, e.site), App.t(R.string.home_remove_continue)}, (d, i) -> {
@@ -2845,9 +3165,18 @@ public class Home extends Activity {
         letter.setGravity(Gravity.CENTER);
         tile.addView(letter, new FrameLayout.LayoutParams(-1, -1));
         ImageView icon = new ImageView(this);
-        String host = String.valueOf(Uri.parse(s.url).getHost());
+        String siteUrl = s.url == null ? "" : s.url.trim();
+        String host = "";
+        try {
+            Uri siteUri = Uri.parse(siteUrl);
+            String scheme = siteUri.getScheme();
+            String parsedHost = siteUri.getHost();
+            if (("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && parsedHost != null && !parsedHost.trim().isEmpty()) host = parsedHost;
+        } catch (RuntimeException ignored) { }
         tile.addView(icon, new FrameLayout.LayoutParams(-1, -1));
-        loadImage(icon, "https://www.google.com/s2/favicons?domain=" + host + "&sz=64", letter);
+        if (!host.isEmpty())
+            loadImage(icon, "https://www.google.com/s2/favicons?domain=" + Uri.encode(host) + "&sz=64", letter);
         top.addView(tile, new LinearLayout.LayoutParams(compactSiteCard ? dp(22) : u(26, 22), compactSiteCard ? dp(22) : u(26, 22)));
         TextView name = text(s.name, compactSiteCard ? sp(13, 11) : sp(17, 15), TEXT, true);
         if (markFavorite && Sites.isFavorite(s.url)) {
@@ -2861,31 +3190,19 @@ public class Home extends Activity {
         if (!markFavorite) {
             name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
             top.addView(name);
-            if (compactSiteCard) {
-                // On a narrow grid, long-press the whole card to reorder; keep the title readable.
-                card.setOnLongClickListener(v -> {
-                    android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
-                    if (android.os.Build.VERSION.SDK_INT >= 24)
-                        v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
-                    else
-                        v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
-                    return true;
-                });
-            } else {
-                TextView grip = text("⠿", sp(19, 17), MUTED, true);
-                grip.setGravity(Gravity.CENTER);
-                grip.setContentDescription("Tekan dan tahan untuk mengatur urutan website");
-                grip.setPadding(dp(5), 0, 0, 0);
-                top.addView(grip, new LinearLayout.LayoutParams(dp(28), dp(30)));
-                grip.setOnLongClickListener(v -> {
-                    android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
-                    if (android.os.Build.VERSION.SDK_INT >= 24)
-                        v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
-                    else
-                        v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
-                    return true;
-                });
-            }
+            TextView grip = text("⠿", compactSiteCard ? sp(17, 15) : sp(19, 17), MUTED, true);
+            grip.setGravity(Gravity.CENTER);
+            grip.setContentDescription("Tekan dan tahan untuk mengatur urutan website");
+            grip.setPadding(compactSiteCard ? dp(2) : dp(5), 0, 0, 0);
+            top.addView(grip, new LinearLayout.LayoutParams(compactSiteCard ? dp(22) : dp(28), dp(30)));
+            grip.setOnLongClickListener(v -> {
+                android.content.ClipData data = android.content.ClipData.newPlainText("home-site-url", s.url);
+                if (android.os.Build.VERSION.SDK_INT >= 24)
+                    v.startDragAndDrop(data, new View.DragShadowBuilder(card), s.url, 0);
+                else
+                    v.startDrag(data, new View.DragShadowBuilder(card), s.url, 0);
+                return true;
+            });
         } else {
             top.addView(name);
         }
@@ -3090,19 +3407,22 @@ public class Home extends Activity {
         col.addView(searchTools);
 
         List<org.json.JSONObject> filtered = new ArrayList<>();
+        Map<org.json.JSONObject, String> videoOrigins = new java.util.IdentityHashMap<>();
         for (Map.Entry<String, List<org.json.JSONObject>> group : byOrigin.entrySet()) {
             if (!indexedOriginFilter.isEmpty() && !indexedOriginFilter.equals(group.getKey())) continue;
             for (org.json.JSONObject video : group.getValue()) {
                 String category = video.optString("category", "video");
                 if (!indexedCategoryFilter.isEmpty() && !indexedCategoryFilter.equals(category)) continue;
                 filtered.add(video);
+                videoOrigins.put(video, group.getKey());
             }
         }
         if (!indexedSearchQuery.isEmpty()) {
             String q = indexedSearchQuery.toLowerCase(java.util.Locale.ROOT);
             filtered.removeIf(video -> !(video.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)
                 || video.optString("brand").toLowerCase(java.util.Locale.ROOT).contains(q)
-                || video.optString("description").toLowerCase(java.util.Locale.ROOT).contains(q)));
+                || video.optString("description").toLowerCase(java.util.Locale.ROOT).contains(q)
+                || videoOrigins.getOrDefault(video, "").toLowerCase(java.util.Locale.ROOT).contains(q)));
         }
         if (indexedSortMode != 0) filtered.sort((a, b) -> {
             int order = a.optString("title", "").compareToIgnoreCase(b.optString("title", ""));
@@ -3503,12 +3823,19 @@ public class Home extends Activity {
 
     /** Once, after an update from StreamHub: the new name, and where the sites and channels went. */
     void sourcesNotice() {
-        if (!App.prefs.getBoolean("sourcesNotice", false)) return;
-        App.prefs.edit().putBoolean("sourcesNotice", false).apply();
-        new AlertDialog.Builder(this).setTitle(App.t(R.string.sources_notice_title)).setMessage(App.t(R.string.sources_notice_msg))
+        if (!App.prefs.getBoolean("sourcesNotice", false) || !uiAlive()) return;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle(App.t(R.string.sources_notice_title)).setMessage(App.t(R.string.sources_notice_msg))
             .setPositiveButton(android.R.string.ok, null)
             .setNeutralButton(App.t(R.string.sources_notice_open), (d, w) -> openSources())
-            .show();
+            .create();
+        try {
+            dialog.show();
+            // Consume the one-time notice only after its window was successfully shown.
+            App.prefs.edit().putBoolean("sourcesNotice", false).apply();
+        } catch (android.view.WindowManager.BadTokenException | IllegalStateException ignored) {
+            dialog.dismiss();
+        }
     }
 
     void manageWebsites() {
@@ -3684,19 +4011,28 @@ public class Home extends Activity {
         states.addState(new int[]{android.R.attr.state_focused}, ring);
         v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x332368A8), states, rounded(ACCENT, radius)));
         v.setOnFocusChangeListener((view, has) -> {
+            if (!uiActive() || !view.isAttachedToWindow()) return;
             // not a text box, and not a view focused before it has a size (width 0 passed as "small": the search box grew off the screen)
             // only cards on the page grow: the rail's buttons keep their size (grown, the rail cut their rings)
             boolean card = false;
             for (android.view.ViewParent q = view.getParent(); q != null && !card; q = q.getParent()) card = q == col;
             float s = has && card && !(view instanceof EditText) && view.getWidth() > 0 && view.getWidth() < dp(330) ? 1.05f : 1f;
             view.animate().scaleX(s).scaleY(s).translationZ(has ? dp(8) : 0).setDuration(120).start();
-            if (has) view.post(() -> reveal(view));
+            if (has && inside(view, col)) {
+                final int expectedBuild = built;
+                view.post(() -> { if (uiActive() && expectedBuild == built && view.isAttachedToWindow() && inside(view, col)) reveal(view, expectedBuild); });
+            }
         });
         if (!(v.getBackground() instanceof GradientDrawable) && !(v instanceof FrameLayout)) v.setBackground(rounded(CARD, radius));
     }
 
     // Keep the focused card (grown + ring) fully on screen with a margin, and its row heading visible
     void reveal(View v) {
+        reveal(v, built);
+    }
+
+    void reveal(View v, int expectedBuild) {
+        if (!uiActive() || expectedBuild != built || v == null || !v.isAttachedToWindow() || !inside(v, col)) return;
         // A delayed focus callback can outlive its card when the rows are rebuilt; the top bar is not part of the page
         View up = v;
         HorizontalScrollView hs = null;
@@ -3774,6 +4110,7 @@ public class Home extends Activity {
 
     /** Website posters may be protected against hotlinking: fetch them with the catalog page as Referer. */
     void loadImage(ImageView into, String url, View placeholder, int min, String referer) {
+        if (!uiAlive() || into == null) return;
         String key = url + "@" + min;
         into.setTag(key);
         Bitmap hit = images.get(key);
@@ -3793,6 +4130,7 @@ public class Home extends Activity {
 
     /** Starts the pictures whose views are on screen or within half a screen of it. Runs after every layout and scroll. */
     void checkLazy() {
+        if (!uiActive()) { lazy.clear(); return; }
         if (lazy.isEmpty()) return;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         int[] at = new int[2];
@@ -3811,7 +4149,7 @@ public class Home extends Activity {
 
     void startLoad(ImageView into, String url, View placeholder, int min, String key, String referer) {
         java.util.function.Consumer<Bitmap> done = b -> {
-            if (b == null || !key.equals(into.getTag())) return;   // failed, or the view shows something else by now
+            if (b == null || !uiActive() || !into.isAttachedToWindow() || !key.equals(into.getTag())) return;   // failed, dead screen, detached card, or recycled view
             boolean had = into.getDrawable() != null;   // another size already shows: swapped in place, no fade from nothing
             show(into, b, placeholder);
             if (had) return;
@@ -3839,6 +4177,7 @@ public class Home extends Activity {
     }
 
     void show(ImageView into, Bitmap b, View placeholder) {
+        if (!uiAlive() || into == null || b == null) return;
         into.setImageBitmap(b);
         if (placeholder != null) placeholder.setVisibility(View.GONE);
     }
@@ -3937,7 +4276,35 @@ public class Home extends Activity {
         }
     }
 
+    boolean uiAlive() {
+        return !isFinishing() && !isDestroyed();
+    }
+
+    boolean uiActive() {
+        return uiAlive() && resumed;
+    }
+
+    boolean requestUiAlive(int expectedTab, int expectedBuild) {
+        return uiAlive() && tab == expectedTab && built == expectedBuild;
+    }
+
+    android.os.Handler pollingHandler() {
+        android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        pollingHandlers.add(handler);
+        return handler;
+    }
+
+    void stopPolling(android.os.Handler handler) {
+        handler.removeCallbacksAndMessages(null);
+        pollingHandlers.remove(handler);
+    }
+
+    static int safePollSeconds(int seconds) {
+        return Math.max(5, Math.min(60, seconds));
+    }
+
     void toast(String s) {
+        if (!uiAlive()) return;
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }

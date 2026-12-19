@@ -15,6 +15,8 @@ final class SiteAdapters {
     private SiteAdapters() { }
     static Profile forUrl(String address) {
         String h=host(address);
+        if (isBingrHost(h))
+            return new Profile("bingr","BingR",h,"Watch / server / episode");
         if (h.equals("supjav.com") || h.endsWith(".supjav.com"))
             return new Profile("supjav","Supjav",h,"Videos / kategori");
         if (h.equals("omg.xxx") || h.equals("omg.porn") || h.endsWith(".omg.xxx") || h.endsWith(".omg.porn"))
@@ -23,10 +25,19 @@ final class SiteAdapters {
             return new Profile("lk21-family","LK21",h,"Film / Series / genre");
         return new Profile("generic",h.isEmpty()?"Website":h,h,"Videos / kategori / halaman katalog");
     }
+    /** Only the three official playback addresses are BingR sites. bingr.fans is an address bulletin/bookmark, not a player host. */
+    static boolean isBingrHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.","").replaceFirst("\\.$","");
+        return h.equals("bingr.ac") || h.endsWith(".bingr.ac")
+            || h.equals("bingr.st") || h.endsWith(".bingr.st")
+            || h.equals("bingr.one") || h.endsWith(".bingr.one");
+    }
+
     static String host(String address) {
         try {
             String h=Uri.parse(address).getHost();
-            return h==null?"":h.toLowerCase(Locale.ROOT).replaceFirst("^www\\.","");
+            return h==null?"":h.toLowerCase(Locale.ROOT).replaceFirst("^www\\.","").replaceFirst("\\.$","");
         } catch (Exception e) { return ""; }
     }
 }

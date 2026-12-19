@@ -30,8 +30,10 @@ final class Sniffer {
     final Map<String, String> subLabels = new java.util.concurrent.ConcurrentHashMap<>();
     // Request headers are keyed by the exact subtitle URL; they stay scoped to that host/track.
     final Map<String, Map<String, String>> subHeaders = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Runnable onSeen, onFound;
+    interface GenerationCallback { void run(int generation); }
+    private final GenerationCallback onSeen, onFound;
     private volatile boolean armed = true, pending;
+    private volatile int generation;
     private volatile String handed = "";   // folder of the stream last given to the player
     private String key = "";
     // The stream being left behind when another episode is picked: its requests must not be mistaken for the new one
@@ -39,24 +41,44 @@ final class Sniffer {
     private volatile long staleAt;
 
     /** @param onSeen runs on the main thread when a stream first shows up; @param onFound runs there shortly after, to hand it over */
-    Sniffer(Runnable onSeen, Runnable onFound) {
+    Sniffer(GenerationCallback onSeen, GenerationCallback onFound) {
         this.onSeen = onSeen;
         this.onFound = onFound;
+    }
+
+    int generation() { return generation; }
+
+    /** Invalidate callbacks already queued for a document that has begun navigating. */
+    synchronized void invalidateCallbacks() {
+        generation++;
+        pending = false;
     }
 
     /**
      * A new page (host or path changed) starts over; the same page keeps what it has. Main thread.
      * After a hand-off the site's player is still alive while the next episode loads, so the stream just watched stays ignored until a different one shows up.
      */
-    void page(String url) {
+    synchronized void page(String url) {
         String k = path(url);
         if (k.equals(key)) return;
         key = k;
         if (handed.isEmpty()) fresh(); else switching();
     }
 
+    /** A main-frame navigation invalidates the previous scan even when it reloads the same path. */
+    synchronized void navigate(String url) {
+        String k = path(url);
+        boolean same = k.equals(key);
+        key = k;
+        if (same) {
+            if (handed.isEmpty()) fresh(); else switching();
+        } else if (handed.isEmpty()) fresh();
+        else switching();
+    }
+
     /** Forget what was seen and watch for the next stream (new page, or another server picked). */
-    void fresh() {
+    synchronized void fresh() {
+        generation++;
         manifests.clear();
         since = 0;
         last = null;
@@ -70,7 +92,7 @@ final class Sniffer {
     }
 
     /** Another episode is coming: forget the current stream but ignore it (its playlists, its folder) until a different one shows up. */
-    void switching() {
+    synchronized void switching() {
         stale.clear();
         for (Hit h : manifests) stale.add(path(h.url));
         if (!handed.isEmpty()) stale.add(handed);
@@ -91,7 +113,7 @@ final class Sniffer {
     }
 
     /** This stream went to the player: stay quiet about it (and its own variants) until a different one shows up. */
-    void handedOff(Hit h) {
+    synchronized void handedOff(Hit h) {
         stale.clear();
         armed = false;
         handed = folder(h.url);
@@ -127,26 +149,62 @@ final class Sniffer {
         return h == null ? Collections.emptyMap() : new HashMap<>(h);
     }
 
+    private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    // HTML5 bridge confirmation is keyed by the complete URL, including its signed query.
+    private final java.util.Set<String> html5Confirmed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private final Map<String, Object> probeLocks = new java.util.concurrent.ConcurrentHashMap<>();
+
     void request(String url, Map<String, String> headers) {
-        String p = path(url);
-        if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
-        boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
-        if (hls || dash || flv) manifest(url, dash, headers);
-        else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> { if (wholeMovie(url, headers)) manifest(url, false, headers); });
-        else if (p.endsWith(".vtt") || p.endsWith(".srt")) subtitle(url, null, headers);
+        request(url, headers, generation);
     }
 
-    private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    void request(String url, Map<String, String> headers, int expectedGeneration) {
+        String p = path(url);
+        if (generation != expectedGeneration) return;
+        if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
+        boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
+        if (hls || dash || flv) manifest(url, dash, headers, expectedGeneration);
+        else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
+            if (wholeMovie(url, headers) && generation == expectedGeneration)
+                manifest(url, false, headers, expectedGeneration);
+        });
+        else if (p.endsWith(".vtt") || p.endsWith(".srt")) subtitle(url, null, headers, expectedGeneration);
+    }
+
+    /** A real HTML5 video source is sufficient evidence; never probe that same signed URL. */
+    void html5(String url, Map<String, String> headers) {
+        if (url == null) return;
+        Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
+        synchronized (lock) {
+            html5Confirmed.add(url);
+            manifest(url, false, headers, generation);
+        }
+    }
+
+    boolean isHtml5Confirmed(String url) {
+        return html5Confirmed.contains(url);
+    }
 
     /**
      * Some servers give the page's player a plain MP4 (".../video.mp4"), so no playlist goes by to hand over. A whole movie
      * (over 100 MB, by the size its server reports) goes to the player; a short ad does not.
      */
-    static boolean wholeMovie(String url, Map<String, String> headers) {
+    private boolean wholeMovie(String url, Map<String, String> headers) {
+        Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
+        synchronized (lock) {
+            // Re-check at the last possible point before opening the socket. html5()
+            // records its confirmation under the same per-URL lock, closing the queued-task race.
+            if (isHtml5Confirmed(url)) return false;
+            return probeWholeMovie(url, headers);
+        }
+    }
+
+    private static boolean probeWholeMovie(String url, Map<String, String> headers) {
         java.net.HttpURLConnection c = null;
         try {
-            NuvioNetworkGuard.validate(new java.net.URL(url));
-            c = Warp.connect(url, Warp.proxyFor(Uri.parse(url).getHost()), 8000, 8000);
+            java.net.Proxy proxy = Warp.proxyFor(Uri.parse(url).getHost());
+            NuvioNetworkGuard.validateForProxy(new java.net.URL(url), proxy);
+            c = Warp.connect(url, proxy, 8000, 8000);
             c.setInstanceFollowRedirects(false);
             if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
             c.setRequestProperty("Range", "bytes=0-0");
@@ -168,7 +226,11 @@ final class Sniffer {
 
     /** A subtitle exposed by a <track> element or a subtitle request. Keep its own headers for authenticated CDNs. */
     void subtitle(String url, String label, Map<String, String> headers) {
-        if (url == null || !url.matches("(?i)https?://.+")) return;
+        subtitle(url, label, headers, generation);
+    }
+
+    private synchronized void subtitle(String url, String label, Map<String, String> headers, int expectedGeneration) {
+        if (generation != expectedGeneration || url == null || !url.matches("(?i)https?://.+")) return;
         if (label != null && !label.trim().isEmpty()) subLabels.put(url, label.trim());
         if (headers != null && !headers.isEmpty()) {
             Map<String, String> safe = new HashMap<>();
@@ -186,13 +248,22 @@ final class Sniffer {
 
     /** A playlist the page downloaded under a URL with no .m3u8 in it (found by its first bytes). Any thread. */
     void manifest(String url, boolean dash, Map<String, String> headers) {
-        if (PROMO.matcher(path(url)).find()) return;
+        manifest(url, dash, headers, generation);
+    }
+
+    private synchronized void manifest(String url, boolean dash, Map<String, String> headers, int expectedGeneration) {
+        if (generation != expectedGeneration || PROMO.matcher(path(url)).find()) return;
+        int callbackGeneration = expectedGeneration;
         String host = Uri.parse(url).getHost();
         if (host == null || AdBlock.blocked(host) || manifests.size() >= 20) return;
         if (isStale(url)) return;
         // After Back, a stream from somewhere else (the user picked another server on the page) goes native again.
         // Reset first, then record this request as the first stream of the new hand-off window.
-        if (!armed && !handed.isEmpty() && !related(handed, folder(url))) fresh();
+        if (!armed && !handed.isEmpty() && !related(handed, folder(url))) {
+            fresh();
+            callbackGeneration = generation;
+        }
+        final int notifyGeneration = callbackGeneration;
         Hit hit = new Hit(url, dash, headers);
         last = hit;
         requestSerial++;
@@ -203,10 +274,13 @@ final class Sniffer {
         // Wait a moment: a master playlist usually follows the variant that was asked for first
         if (armed && !pending) {
             pending = true;
-            App.main.post(onSeen);
+            App.main.post(() -> {
+                if (generation == notifyGeneration && armed) onSeen.run(notifyGeneration);
+            });
             App.main.postDelayed(() -> {
+                if (generation != notifyGeneration) return;
                 pending = false;
-                if (armed) onFound.run();
+                if (armed) onFound.run(notifyGeneration);
             }, 700);
         }
     }
@@ -226,11 +300,11 @@ final class Sniffer {
     }
 
     /** A switch that did not happen: the stream the page still plays is the one to hand over again. */
-    void unswitch() {
+    synchronized void unswitch() {
         stale.clear();
         Hit h = last;
         fresh();
-        if (h != null) manifest(h.url, h.dash, h.headers);
+        if (h != null) manifest(h.url, h.dash, h.headers, generation);
     }
 
     /** HLS before DASH; among HLS the newest master playlist, else the first one asked for. */

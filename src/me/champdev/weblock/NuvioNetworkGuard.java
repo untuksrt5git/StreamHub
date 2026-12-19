@@ -2,12 +2,83 @@ package me.champdev.weblock;
 
 import java.net.InetAddress;
 import java.net.URL;
+import java.net.UnknownHostException;
 
 /** Blocks scraper/repository requests to loopback, private, link-local and reserved destinations. */
 final class NuvioNetworkGuard {
     private NuvioNetworkGuard() { }
 
+    private static volatile boolean warpProxyAvailable;
+
+    /** The native WARP proxy validates and pins its own tunnel-DNS answers before connecting. */
+    static void setWarpProxyAvailable(boolean available) {
+        warpProxyAvailable = available;
+    }
+
+    /**
+     * Validate a destination before sending it through WARP. Device DNS is
+     * preferred. If it cannot resolve a hostname, the request may be delegated
+     * to the active WARP proxy, whose Go dialer resolves inside the tunnel,
+     * rejects every non-public answer, and pins the checked IP for the socket.
+     * Literal IPs and local/special-use names are always checked here.
+     */
+    static URL validateForWarp(URL url) throws Exception {
+        return validateForWarp(url, false);
+    }
+
+    /** forceTunnelDns is used by deterministic tests to exercise the proxy-DNS path. */
+    static URL validateForWarp(URL url, boolean forceTunnelDns) throws Exception {
+        URL checked = validateBasics(url);
+        String host = checked.getHost();
+        if (isIpLiteral(host)) {
+            final InetAddress[] literal;
+            try { literal = InetAddress.getAllByName(host); }
+            catch (UnknownHostException unresolved) {
+                throw new SecurityException("URL IP destination is invalid", unresolved);
+            }
+            validateResolvedAddresses(literal);
+            return checked;
+        }
+        if (forceTunnelDns) {
+            if (!warpProxyAvailable)
+                throw new SecurityException("WARP proxy DNS validation is unavailable");
+            return checked;
+        }
+        final InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(host);
+        } catch (UnknownHostException unresolved) {
+            if (warpProxyAvailable) return checked;
+            throw new SecurityException("URL host did not resolve to a valid address", unresolved);
+        }
+        validateResolvedAddresses(addresses);
+        return checked;
+    }
+
+    /**
+     * Validate against the exact route that will open the socket. Device DNS is
+     * mandatory for direct requests; only a selected WARP proxy may use tunnel DNS.
+     */
+    static URL validateForProxy(URL url, java.net.Proxy proxy) throws Exception {
+        if (proxy != null && proxy.type() != java.net.Proxy.Type.DIRECT)
+            return validateForWarp(url);
+        return validate(url);
+    }
+
     static URL validate(URL url) throws Exception {
+        URL checked = validateBasics(url);
+        final InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(checked.getHost());
+        } catch (UnknownHostException invalidOrUnresolved) {
+            // Fail closed for malformed numeric host encodings and unresolved names.
+            throw new SecurityException("URL host did not resolve to a valid address", invalidOrUnresolved);
+        }
+        validateResolvedAddresses(addresses);
+        return checked;
+    }
+
+    private static URL validateBasics(URL url) {
         if (url == null || (!"http".equalsIgnoreCase(url.getProtocol())
                 && !"https".equalsIgnoreCase(url.getProtocol())))
             throw new SecurityException("Only HTTP/HTTPS URLs are allowed");
@@ -30,20 +101,21 @@ final class NuvioNetworkGuard {
                 || name.endsWith(".test") || name.endsWith(".example") || name.endsWith(".invalid")
                 || name.endsWith(".onion"))
             throw new SecurityException("Local or special-use network destinations are blocked");
-        final InetAddress[] addresses;
-        try {
-            addresses = InetAddress.getAllByName(host);
-        } catch (java.net.UnknownHostException invalidOrUnresolved) {
-            // Fail closed for malformed numeric host encodings and unresolved names.
-            throw new SecurityException("URL host did not resolve to a valid address", invalidOrUnresolved);
-        }
-        if (addresses.length == 0) throw new SecurityException("URL host did not resolve");
-        for (InetAddress address : addresses) {
-            if (isNonPublic(address)) throw new SecurityException("Local or reserved network destinations are blocked");
-        }
         return url;
     }
 
+    private static boolean isIpLiteral(String host) {
+        return host.indexOf(':') >= 0 || host.matches("[0-9.]+");
+    }
+
+    private static void validateResolvedAddresses(InetAddress[] addresses) {
+        if (addresses == null || addresses.length == 0)
+            throw new SecurityException("URL host did not resolve");
+        for (InetAddress address : addresses) {
+            if (address == null || isNonPublic(address))
+                throw new SecurityException("Local or reserved network destinations are blocked");
+        }
+    }
 
     // Browsers and URL parsers accept legacy IPv4 forms (octal, integer,
     // shortened dotted forms) that Java's InetAddress may interpret differently.

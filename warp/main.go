@@ -82,7 +82,12 @@ func main() {
 		os.Setenv("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts")
 	}
 
-	addDNS(os.Getenv("WARP_DNS")) // DNS servers the user typed in Settings (their ISP's, from the router), asked first
+	profileName := strings.TrimSpace(os.Getenv("WARP_DNS_PROFILE"))
+	if profileName == "" {
+		profileName = "Automatic (WARP default)"
+	}
+	log("selected WARP DNS profile: " + profileName)
+	addDNS(os.Getenv("WARP_DNS")) // custom public resolvers are used first for bootstrap registration
 
 	path := filepath.Join(os.Args[1], "warp.json")
 	acc, err := load(path)
@@ -107,9 +112,26 @@ func main() {
 		fail(err.Error())
 	}
 	fmt.Printf("READY %d\n", ln.Addr().(*net.TCPAddr).Port)
-	px := &proxy{tnet: tnet}
+	px := &proxy{tnet: tnet, dns: tunnelDNS(os.Getenv("WARP_TUN_DNS"))}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("WARP_TUN_DNS_MODE")), "ublockdns") {
+		px.userDNS = &userDNS{tnet: tnet, bootstrap: px.dns}
+		log("user DNS mode: uBlockDNS DoT primary, DoH fallback; bootstrap DNS is separate")
+	}
 	tr := &http.Transport{DialContext: px.dialPublic, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second}
-	px.rp = &httputil.ReverseProxy{Director: func(*http.Request) {}, Transport: tr, FlushInterval: -1}
+	px.rp = &httputil.ReverseProxy{
+		Director: func(*http.Request) {},
+		Transport: tr,
+		FlushInterval: -1,
+		// Never let an origin forge the private marker consumed by the Android fallback.
+		ModifyResponse: stripWarpTransportMarker,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			target := r.URL.Host
+			if target == "" {
+				target = r.Host
+			}
+			writeWarpTransportFailure(w, target, err)
+		},
+	}
 	http.Serve(ln, px)
 }
 
@@ -206,22 +228,32 @@ func register(timeout time.Duration) (*account, error) {
 	}, nil
 }
 
-// tunnelDNS applies custom IPv4/IPv6 DNS addresses inside WARP, falling back to Cloudflare defaults.
+// tunnelDNS builds the WARP bootstrap resolver list. In uBlockDNS mode this list is used only to discover the encrypted resolver endpoints; user destination lookups never fall back to it.
 func tunnelDNS(raw string) []netip.Addr {
 	seen := map[netip.Addr]bool{}
 	var out []netip.Addr
 	for _, item := range strings.FieldsFunc(raw, func(r rune) bool {
 		return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t'
 	}) {
-		ip, err := netip.ParseAddr(strings.TrimSpace(item))
-		if err == nil && !seen[ip] {
+		value := strings.TrimSpace(item)
+		ip, err := netip.ParseAddr(value)
+		if err != nil {
+			log("WARP DNS profile rejected resolver " + value + ": invalid IP address")
+			continue
+		}
+		ip = ip.Unmap()
+		if ip.Is4In6() || !isPublicDestinationIP(ip) {
+			log("WARP DNS profile rejected resolver " + value + ": resolver must be a public unicast IP")
+			continue
+		}
+		if !seen[ip] {
 			seen[ip] = true
 			out = append(out, ip)
 		}
 	}
 	// Keep public resolvers as last-resort entries so an unreachable custom DNS
 	// server does not leave the tunnel without a resolver at all.
-	for _, fallback := range []string{"1.1.1.1", "1.0.0.1"} {
+	for _, fallback := range []string{"1.1.1.1"} {
 		ip := netip.MustParseAddr(fallback)
 		if !seen[ip] {
 			seen[ip] = true
@@ -347,9 +379,32 @@ func log(msg string) {
 	fmt.Println("LOG " + msg)
 }
 
+const warpTransportErrorHeader = "X-StreamHub-Warp-Error"
+
 type proxy struct {
-	tnet *netstack.Net
-	rp   *httputil.ReverseProxy
+	tnet    *netstack.Net
+	rp      *httputil.ReverseProxy
+	dns     []netip.Addr // bootstrap resolvers for WARP/uBlockDNS endpoint discovery
+	userDNS *userDNS      // optional encrypted resolver for user destination lookups
+}
+
+// stripWarpTransportMarker removes a header that an untrusted origin could
+// otherwise forge to trigger the app's WARP-to-direct fallback.
+func stripWarpTransportMarker(response *http.Response) error {
+	if response != nil && response.Header != nil {
+		response.Header.Del(warpTransportErrorHeader)
+	}
+	return nil
+}
+
+// writeWarpTransportFailure is the only code path that emits the private marker.
+func writeWarpTransportFailure(w http.ResponseWriter, target string, err error) {
+	// Warp.java forwards helper stdout to Android logcat (tag "warp").
+	// HttpURLConnection may hide this proxy-generated 502 body from index diagnostics,
+	// so retain the host and underlying transport reason in the helper log as well.
+	log("destination " + target + " transport failed: " + short(err))
+	w.Header().Set(warpTransportErrorHeader, "transport")
+	http.Error(w, "WARP proxy transport failure for "+target+": "+short(err), http.StatusBadGateway)
 }
 
 // dialPublic resolves inside the WARP tunnel, rejects the entire answer set if
@@ -361,25 +416,219 @@ func (p *proxy) dialPublic(ctx context.Context, network, address string) (net.Co
 	if err != nil {
 		return nil, err
 	}
+	log("destination " + host + ":" + port + " via WARP")
 	if literal, parseErr := netip.ParseAddr(strings.Trim(host, "[]")); parseErr == nil {
-		if err := validatePublicAnswers([]netip.Addr{literal}); err != nil {
-			return nil, err
+		conn, dialErr := dialValidatedPublicAddresses(ctx, network, port, []netip.Addr{literal}, p.tnet.DialContext)
+		if dialErr != nil {
+			return nil, fmt.Errorf("destination host %q: %w", host, dialErr)
 		}
-		return p.tnet.DialContext(ctx, network, net.JoinHostPort(literal.String(), port))
+		return conn, nil
 	}
-	resolver := &net.Resolver{PreferGo: true, Dial: func(dnsCtx context.Context, dnsNetwork, dnsAddress string) (net.Conn, error) {
-		return p.tnet.DialContext(dnsCtx, dnsNetwork, dnsAddress)
-	}}
-	ips, err := resolver.LookupNetIP(ctx, "ip", host)
+	var ips []netip.Addr
+	if p.userDNS != nil {
+		ips, err = p.userDNS.lookup(ctx, host)
+	} else {
+		ips, err = lookupWithDNSServers(ctx, host, p.dns, 8*time.Second, 2*time.Second,
+			func(dnsCtx context.Context, name string, server netip.Addr) ([]netip.Addr, error) {
+				resolver := &net.Resolver{PreferGo: true, Dial: func(dialCtx context.Context, dnsNetwork, _ string) (net.Conn, error) {
+					return p.tnet.DialContext(dialCtx, dnsNetwork, net.JoinHostPort(server.String(), "53"))
+				}}
+				started := time.Now()
+				answers, lookupErr := resolver.LookupNetIP(dnsCtx, "ip", name)
+				elapsed := time.Since(started).Milliseconds()
+				if lookupErr != nil {
+					log(fmt.Sprintf("destination bootstrap DNS %s for %s failed (%d ms): %s", server, name, elapsed, short(lookupErr)))
+				} else {
+					values := make([]string, 0, len(answers))
+					for _, answer := range answers { values = append(values, answer.String()) }
+					log(fmt.Sprintf("destination DNS %s for %s: %s (%d ms)", server, name, strings.Join(values, " "), elapsed))
+				}
+				return answers, lookupErr
+			})
+	}
 	if err != nil {
-		return nil, err
+		log("destination " + host + " DNS failed: " + short(err))
+		return nil, fmt.Errorf("DNS lookup for destination host %q failed: %w", host, err)
 	}
+	// Check the complete answer set before trying any address. This avoids
+	// accepting a mixed public/private DNS response and pins each attempted
+	// socket to one of the already-validated numeric addresses.
+	conn, dialErr := dialValidatedPublicAddresses(ctx, network, port, ips, p.tnet.DialContext)
+	if dialErr != nil {
+		log("destination " + host + " dial failed: " + short(dialErr))
+		return nil, fmt.Errorf("destination host %q: %w", host, dialErr)
+	}
+	return conn, nil
+}
+
+// lookupWithDNSServers deliberately uses the resolver IPs configured for the
+// WARP netstack. It must not inherit Android/Go's host resolv.conf (which may
+// point at a resolver that has no route inside the tunnel).
+func lookupWithDNSServers(ctx context.Context, host string, servers []netip.Addr,
+	totalTimeout, perServerTimeout time.Duration,
+	lookup func(context.Context, string, netip.Addr) ([]netip.Addr, error)) ([]netip.Addr, error) {
+	if len(servers) == 0 {
+		return nil, fmt.Errorf("DNS lookup for %q failed: no WARP DNS resolvers configured", host)
+	}
+	if totalTimeout <= 0 || perServerTimeout <= 0 {
+		return nil, errors.New("invalid WARP DNS timeout policy")
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, totalTimeout)
+	defer cancel()
+	var failures []string
+	for _, server := range servers {
+		if err := lookupCtx.Err(); err != nil {
+			break
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(lookupCtx, perServerTimeout)
+		answers, err := lookup(attemptCtx, host, server)
+		attemptCancel()
+		if err == nil && len(answers) > 0 {
+			return answers, nil
+		}
+		if err == nil {
+			err = errors.New("resolver returned no addresses")
+		}
+		failures = append(failures, server.String()+": "+short(err))
+	}
+	if len(failures) == 0 && lookupCtx.Err() != nil {
+		failures = append(failures, lookupCtx.Err().Error())
+	}
+	return nil, fmt.Errorf("DNS lookup for %q failed via WARP resolvers: %s", host, strings.Join(failures, "; "))
+}
+
+// dialValidatedPublicAddresses validates all DNS answers before racing
+// candidates with a stagger. One stalled CDN edge cannot serialize the request.
+func dialValidatedPublicAddresses(ctx context.Context, network, port string, ips []netip.Addr,
+	dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	return dialValidatedPublicAddressesWithPolicy(ctx, network, port, ips, dial,
+		8*time.Second, 6*time.Second, 250*time.Millisecond)
+}
+
+type publicDialResult struct {
+	ip netip.Addr
+	conn net.Conn
+	err error
+}
+
+func closeLatePublicDialResults(results <-chan publicDialResult, count int) {
+	if count <= 0 {
+		return
+	}
+	go func() {
+		for i := 0; i < count; i++ {
+			result := <-results
+			if result.conn != nil {
+				result.conn.Close()
+			}
+		}
+	}()
+}
+
+func dialValidatedPublicAddressesWithPolicy(ctx context.Context, network, port string, ips []netip.Addr,
+	dial func(context.Context, string, string) (net.Conn, error),
+	totalTimeout, attemptTimeout, staggerDelay time.Duration) (net.Conn, error) {
 	if err := validatePublicAnswers(ips); err != nil {
 		return nil, err
 	}
-	// Pin the actual socket to the checked address: no second hostname lookup
-	// occurs between validation and connect.
-	return p.tnet.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+	if totalTimeout <= 0 || attemptTimeout <= 0 || staggerDelay < 0 {
+		return nil, errors.New("invalid public dial timeout policy")
+	}
+	if len(ips) == 0 {
+		return nil, errors.New("destination host has no public DNS addresses")
+	}
+
+	raceCtx, cancel := context.WithTimeout(ctx, totalTimeout)
+	defer cancel()
+	results := make(chan publicDialResult, len(ips))
+	active := make(map[string]bool)
+	failures := make([]string, 0, len(ips))
+	launched, finished, next := 0, 0, 0
+
+	launch := func(ip netip.Addr) {
+		launched++
+		active[ip.String()] = true
+		go func() {
+			attemptCtx, attemptCancel := context.WithTimeout(raceCtx, attemptTimeout)
+			conn, err := dial(attemptCtx, network, net.JoinHostPort(ip.String(), port))
+			attemptCancel()
+			if err == nil && conn == nil {
+				err = errors.New("dial returned a nil connection")
+			}
+			results <- publicDialResult{ip: ip, conn: conn, err: err}
+		}()
+	}
+
+	launch(ips[next])
+	next++
+	timer := time.NewTimer(staggerDelay)
+	defer timer.Stop()
+	var stagger <-chan time.Time = timer.C
+
+	for {
+		if finished == launched && next == len(ips) {
+			if len(failures) == 0 {
+				return nil, errors.New("no public DNS address could be dialled")
+			}
+			return nil, fmt.Errorf("all public addresses failed: %s", strings.Join(failures, "; "))
+		}
+		select {
+		case result := <-results:
+			finished++
+			delete(active, result.ip.String())
+			if result.err == nil && result.conn != nil {
+				log("destination candidate " + result.ip.String() + " connected")
+				cancel()
+				closeLatePublicDialResults(results, launched-finished)
+				return result.conn, nil
+			}
+			log("destination candidate " + result.ip.String() + " failed: " + short(result.err))
+			failures = append(failures, result.ip.String()+": "+short(result.err))
+			if next < len(ips) {
+				// An immediate refusal advances early; otherwise the timer staggers the next dial.
+				launch(ips[next])
+				next++
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(staggerDelay)
+				stagger = timer.C
+			}
+		case <-stagger:
+			if next < len(ips) {
+				launch(ips[next])
+				next++
+				timer.Reset(staggerDelay)
+				stagger = timer.C
+			} else {
+				stagger = nil
+			}
+		case <-raceCtx.Done():
+			cancel()
+			pending := make([]string, 0, len(active))
+			for _, ip := range ips {
+				if active[ip.String()] {
+					pending = append(pending, ip.String())
+				}
+			}
+			closeLatePublicDialResults(results, launched-finished)
+			reason := "total timeout " + totalTimeout.String()
+			if ctx.Err() != nil {
+				reason = "parent context ended: " + ctx.Err().Error()
+			}
+			detail := "public address attempts exceeded " + reason
+			if len(failures) > 0 {
+				detail += "; failed: " + strings.Join(failures, "; ")
+			}
+			if len(pending) > 0 {
+				detail += "; cancelled pending: " + strings.Join(pending, ", ")
+			}
+			return nil, errors.New(detail)
+		}
+	}
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -391,7 +640,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	remote, err := p.dialPublic(ctx, "tcp", r.Host)
 	cancel()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		writeWarpTransportFailure(w, r.Host, err)
 		return
 	}
 	client, buf, err := w.(http.Hijacker).Hijack()

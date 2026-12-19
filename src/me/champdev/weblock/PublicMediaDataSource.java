@@ -2,6 +2,7 @@ package me.champdev.weblock;
 
 import android.content.Context;
 import android.net.Uri;
+import android.util.Log;
 import android.webkit.CookieManager;
 import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
@@ -30,6 +31,7 @@ final class PublicMediaDataSource implements DataSource {
     private InputStream input;
     private Uri openedUri;
     private long bytesRemaining = C.LENGTH_UNSET;
+    private static final String TAG = "StreamHubMedia";
 
     PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers) {
         this.context = context.getApplicationContext();
@@ -57,12 +59,16 @@ final class PublicMediaDataSource implements DataSource {
         closeQuietly();
         URL original = new URL(spec.uri.toString());
         URL target = original;
+        String requestKind = requestKind(original);
+        Log.d(TAG, "open kind=" + requestKind + " initialHost=" + safeHost(original)
+            + " range=" + rangeLabel(spec));
         int method = spec.httpMethod;
         byte[] body = spec.httpBody;
         for (int hop = 0; ; hop++) {
             try {
-                NuvioNetworkGuard.validate(target);
-                connection = Warp.connect(target.toExternalForm(), Warp.proxyFor(target.getHost()), 15000, 30000);
+                java.net.Proxy mediaProxy = Warp.proxyFor(target.getHost());
+                NuvioNetworkGuard.validateForProxy(target, mediaProxy);
+                connection = Warp.connect(target.toExternalForm(), mediaProxy, 15000, 30000);
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(30000);
@@ -76,10 +82,14 @@ final class PublicMediaDataSource implements DataSource {
                 // WebView cookies are session credentials. Keep them on the original
                 // media origin only; a redirect to a different host must not gain
                 // access to cookies already stored for that destination.
-                if (Downloads.shouldAttachWebViewCookies(original, target)) {
-                    String cookie = CookieManager.getInstance().getCookie(target.toExternalForm());
-                    if (cookie != null && !cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
-                }
+                boolean cookieScopeEligible = Downloads.shouldAttachWebViewCookies(original, target);
+                String cookie = CookieManager.getInstance().getCookie(target.toExternalForm());
+                boolean cookieAvailable = cookie != null && !cookie.isEmpty();
+                boolean cookieAttached = cookieScopeEligible && cookieAvailable;
+                if (cookieAttached) connection.setRequestProperty("Cookie", cookie);
+                Log.d(TAG, "request kind=" + requestKind + " initialHost=" + safeHost(original)
+                    + " targetHost=" + safeHost(target) + " cookieScopeEligible=" + cookieScopeEligible
+                    + " cookieAvailable=" + cookieAvailable + " cookieAttached=" + cookieAttached);
                 if (spec.position > 0 || spec.length != C.LENGTH_UNSET) {
                     String range = "bytes=" + spec.position + "-";
                     if (spec.length != C.LENGTH_UNSET) {
@@ -89,6 +99,18 @@ final class PublicMediaDataSource implements DataSource {
                     }
                     connection.setRequestProperty("Range", range);
                 }
+                // Record only whether browser-context headers reached the outgoing connection.
+                // Never log their values: Referer/Origin and other headers can carry session data.
+                Log.d(TAG, "requestHeaders kind=" + requestKind
+                    + " referer=" + hasRequestHeader(connection, "Referer")
+                    + " origin=" + hasRequestHeader(connection, "Origin")
+                    + " userAgent=" + hasRequestHeader(connection, "User-Agent")
+                    + " accept=" + hasRequestHeader(connection, "Accept")
+                    + " acceptLanguage=" + hasRequestHeader(connection, "Accept-Language")
+                    + " secFetchDest=" + hasRequestHeader(connection, "Sec-Fetch-Dest")
+                    + " secFetchMode=" + hasRequestHeader(connection, "Sec-Fetch-Mode")
+                    + " secFetchSite=" + hasRequestHeader(connection, "Sec-Fetch-Site")
+                    + " range=" + hasRequestHeader(connection, "Range"));
                 if (method == DataSpec.HTTP_METHOD_POST && body != null) {
                     connection.setDoOutput(true);
                     if (spec.httpBody != null) {
@@ -98,6 +120,9 @@ final class PublicMediaDataSource implements DataSource {
                 int status = connection.getResponseCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String location = connection.getHeaderField("Location");
+                    URL nextForLog = location == null ? null : new URL(target, location);
+                    Log.d(TAG, "redirect kind=" + requestKind + " fromHost=" + safeHost(target)
+                        + " toHost=" + safeHost(nextForLog) + " status=" + status);
                     connection.disconnect();
                     connection = null;
                     if (location == null || location.trim().isEmpty() || hop >= 5)
@@ -114,7 +139,21 @@ final class PublicMediaDataSource implements DataSource {
                     target = next;
                     continue;
                 }
-                if (status < 200 || status >= 300) throw new IOException("Media HTTP " + status);
+                if (status < 200 || status >= 300) {
+                    String retryAfter = connection.getHeaderField("Retry-After");
+                    Log.w(TAG, "httpFailure kind=" + requestKind + " initialHost=" + safeHost(original)
+                        + " effectiveHost=" + safeHost(target) + " status=" + status
+                        + " retryAfter=" + safeLogValue(retryAfter));
+                    // Preserve Media3's structured HTTP failure so PlayerActivity can report
+                    // the actual redirected host, status and Retry-After for playlists and segments.
+                    Map<String, List<String>> responseHeaders = connection.getHeaderFields();
+                    String responseMessage;
+                    try { responseMessage = connection.getResponseMessage(); }
+                    catch (IOException ignored) { responseMessage = null; }
+                    DataSpec failedRequest = spec.withUri(Uri.parse(target.toExternalForm()));
+                    throw new androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(
+                        status, responseMessage, null, responseHeaders, failedRequest, null);
+                }
                 if (method == DataSpec.HTTP_METHOD_HEAD) {
                     input = new ByteArrayInputStream(new byte[0]);
                 } else if (spec.position > 0 && status == HttpURLConnection.HTTP_OK) {
@@ -148,6 +187,37 @@ final class PublicMediaDataSource implements DataSource {
         }
     }
 
+    private static boolean hasRequestHeader(HttpURLConnection connection, String name) {
+        try {
+            String value = connection.getRequestProperty(name);
+            return value != null && !value.trim().isEmpty();
+        } catch (IllegalStateException ignored) {
+            return false;
+        }
+    }
+
+    private static String safeHost(URL url) {
+        return url == null || url.getHost() == null ? "unknown" : url.getHost().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String rangeLabel(DataSpec spec) {
+        return "position=" + spec.position + ",length=" + (spec.length == C.LENGTH_UNSET ? "unset" : Long.toString(spec.length));
+    }
+
+    private static String requestKind(URL url) {
+        String path = url == null ? "" : url.getPath().toLowerCase(java.util.Locale.ROOT);
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd")) return "manifest";
+        if (path.endsWith(".ts") || path.endsWith(".m4s")) return "media-segment";
+        if (path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".aac") || path.endsWith(".mp3")) return "media-file";
+        return "media";
+    }
+
+    private static String safeLogValue(String value) {
+        if (value == null || value.trim().isEmpty()) return "absent";
+        String clean = value.replaceAll("[\\r\\n\\t]", " ").trim();
+        return clean.length() > 120 ? clean.substring(0, 120) : clean;
+    }
+
     private static void applyHeaders(HttpURLConnection connection, Map<String, String> headers, boolean sameOrigin) {
         if (headers == null) return;
         for (Map.Entry<String, String> entry : headers.entrySet()) {
@@ -167,17 +237,27 @@ final class PublicMediaDataSource implements DataSource {
                     || lower.equals("expect") || lower.equals("accept-encoding")
                     || lower.equals("cookie")) continue;
             boolean safe = lower.equals("user-agent") || lower.equals("accept") || lower.equals("accept-language");
-            if (sameOrigin || safe) {
+            // Browser media requests commonly carry Fetch Metadata and cache directives.
+            // A CDN/WAF may use these to distinguish a real embedded-player request
+            // from a bare native-player request. Forward only the small standard
+            // headers observed from this WebView session; never forward arbitrary
+            // cross-origin provider headers.
+            boolean fetchMetadata = lower.equals("sec-fetch-dest") || lower.equals("sec-fetch-mode")
+                    || lower.equals("sec-fetch-site") || lower.equals("sec-fetch-user");
+            boolean cacheHint = lower.equals("cache-control") || lower.equals("pragma");
+            if (sameOrigin || safe || fetchMetadata || cacheHint) {
                 connection.setRequestProperty(key, value);
             } else if (lower.equals("referer") || lower.equals("origin")) {
-                // Keep compatibility with CDNs that check Referer/Origin, but strip
-                // paths and query strings so signed page URLs cannot leak cross-origin.
+                // Keep the actual embedding page path for anti-hotlink checks, but
+                // never disclose its query (which may contain signed/session tokens)
+                // or fragment to a different media origin.
                 try {
                     URL ref = new URL(value);
                     if (ref.getUserInfo() == null && ("http".equalsIgnoreCase(ref.getProtocol())
                             || "https".equalsIgnoreCase(ref.getProtocol()))) {
                         String origin = ref.getProtocol() + "://" + ref.getAuthority();
-                        connection.setRequestProperty(key, lower.equals("referer") ? origin + "/" : origin);
+                        String referer = origin + (ref.getPath() == null || ref.getPath().isEmpty() ? "/" : ref.getPath());
+                        connection.setRequestProperty(key, lower.equals("referer") ? referer : origin);
                     }
                 } catch (Exception ignored) { }
             }
