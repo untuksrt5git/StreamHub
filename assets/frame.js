@@ -765,41 +765,6 @@
   const t = setInterval(() => { try { sweep(); } catch (e) { } if (++n > 30) clearInterval(t); }, 1000);
   // Subtitles a page's player has but has not downloaded (most load a file only once captions are turned on in them): its <track>
   // elements and the .vtt / .srt addresses in its settings, with their labels, go to the app so its own player offers them (issue #37)
-  // HTML5 progressive video: capture the actual source selected by the browser (including signed CDN URLs).
-  // Do not infer a stream from poster images or preload hints; require a real <video> source and MP4 type/path.
-  const html5Seen = new Set();
-  const harvestHtml5 = () => {
-    if (!window.AnantPlay || !AnantPlay.html5) return;
-    for (const v of document.querySelectorAll('video')) {
-      let raw = v.currentSrc || v.src || '';
-      let sourceType = '';
-      if (!raw) {
-        const source = [...v.querySelectorAll('source[src]')].find(s => /(?:video\/mp4|application\/x-mpegURL|application\/vnd\.apple\.mpegurl)/i.test(s.type || '') || /\.mp4(?:[?#]|$)|stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=/i.test(s.src || ''));
-        if (source) { raw = source.src; sourceType = source.type || ''; }
-      }
-      if (!raw) continue;
-      let u;
-      try { u = new URL(raw, location.href).href; } catch (e) { continue; }
-      if (!/^https?:/i.test(u) || html5Seen.has(u)) continue;
-      const path = u.split(/[?#]/)[0];
-      const type = sourceType || v.getAttribute('type') || '';
-      const hlsType = /(?:application\/x-mpegURL|application\/vnd\.apple\.mpegurl|application\/mpegurl)/i.test(type);
-      const hlsEndpoint = /(?:stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=)/i.test(u);
-      if (!/\.mp4$/i.test(path) && !/video\/mp4/i.test(type) && !hlsType && !hlsEndpoint) continue;
-      html5Seen.add(u);
-      AnantPlay.html5(u, hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
-      if (html5Seen.size >= 8) break;
-    }
-  };
-  document.addEventListener('loadedmetadata', () => { try { harvestHtml5(); } catch (e) { } }, true);
-  document.addEventListener('play', () => { try { harvestHtml5(); } catch (e) { } }, true);
-  document.addEventListener('error', e => { if (e.target instanceof HTMLMediaElement) try { harvestHtml5(); } catch (x) { } }, true);
-  let html5Ticks = 0;
-  const html5Timer = setInterval(() => {
-    try { harvestHtml5(); } catch (e) { }
-    if (++html5Ticks >= 90) clearInterval(html5Timer);
-  }, 1000);
-
   const subsSeen = new Set();
   const harvest = () => {
     if (!window.AnantPlay || !AnantPlay.subtitle) return;
@@ -868,4 +833,68 @@
     }
   });
   watch();
+})();
+
+
+// HTML5 media discovery runs in every frame, including embedded and cross-origin player iframes.
+// Keep this separate from the top-frame-only dialog cleanup above.
+(() => {
+  if (window.__fpHtml5) return;
+  window.__fpHtml5 = 1;
+  if (!window.AnantPlay || typeof AnantPlay.html5 !== 'function') return;
+
+  const seen = new Set();
+  const absolute = value => {
+    try { return new URL(value, location.href).href; } catch (e) { return ''; }
+  };
+  const harvest = () => {
+    for (const video of document.querySelectorAll('video')) {
+      const sources = [...video.querySelectorAll('source[src]')];
+      let raw = video.currentSrc || video.src || '';
+      let sourceType = '';
+
+      // currentSrc is normally already populated when loadedmetadata fires.
+      // Retain the MIME type from the matching <source>, not only from <video>.
+      if (raw) {
+        const selectedUrl = absolute(raw);
+        const selected = sources.find(source => absolute(source.src) === selectedUrl);
+        if (selected) sourceType = selected.type || '';
+      } else {
+        const source = sources.find(item =>
+          /(?:video\/mp4|application\/x-mpegURL|application\/vnd\.apple\.mpegurl)/i.test(item.type || '') ||
+          /\.mp4(?:[?#]|$)|stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=/i.test(item.src || '')
+        );
+        if (source) {
+          raw = source.src;
+          sourceType = source.type || '';
+        }
+      }
+
+      if (!raw) continue;
+      const url = absolute(raw);
+      if (!/^https?:/i.test(url) || seen.has(url)) continue;
+
+      const path = url.split(/[?#]/)[0];
+      const type = sourceType || video.getAttribute('type') || '';
+      const hlsType = /(?:application\/x-mpegURL|application\/vnd\.apple\.mpegurl|application\/mpegurl)/i.test(type);
+      const hlsEndpoint = /(?:stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=)/i.test(url);
+      const mp4Type = /video\/mp4/i.test(type);
+      if (!/\.mp4$/i.test(path) && !mp4Type && !hlsType && !hlsEndpoint) continue;
+
+      seen.add(url);
+      AnantPlay.html5(url, hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
+      if (seen.size >= 8) break;
+    }
+  };
+
+  document.addEventListener('loadedmetadata', () => { try { harvest(); } catch (e) { } }, true);
+  document.addEventListener('play', () => { try { harvest(); } catch (e) { } }, true);
+  document.addEventListener('error', event => {
+    if (event.target instanceof HTMLMediaElement) try { harvest(); } catch (e) { }
+  }, true);
+  let ticks = 0;
+  const timer = setInterval(() => {
+    try { harvest(); } catch (e) { }
+    if (++ticks >= 90) clearInterval(timer);
+  }, 1000);
 })();
