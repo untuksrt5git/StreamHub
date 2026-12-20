@@ -124,6 +124,10 @@ public final class GeminiSubtitleActivity extends Activity {
                     fail("Navigasi di luar Gemini dihentikan demi keamanan.");
                     return;
                 }
+                if (url.startsWith("https://accounts.google.com/")) {
+                    fail("Gemini meminta login Google. Proses dihentikan tanpa mencoba login otomatis.");
+                    return;
+                }
                 if (url.startsWith("https://gemini.google.com/")) {
                     view.evaluateJavascript(AUTOMATION_JS, null);
                     setStatus("Gemini terbuka. Menunggu kolom chat siap…");
@@ -140,6 +144,14 @@ public final class GeminiSubtitleActivity extends Activity {
         try {
             if (!inputFile.isFile() || inputFile.length() <= 0 || inputFile.length() > MAX_BYTES)
                 throw new IllegalArgumentException("File subtitle tidak ditemukan atau melebihi 30 MB.");
+            String ext = inputFile.getName().toLowerCase(Locale.ROOT);
+            if (!(ext.endsWith(".srt") || ext.endsWith(".vtt")))
+                throw new IllegalArgumentException("Terjemahan otomatis saat ini menerima SRT dan VTT. ASS/SSA belum didukung.");
+            String allowed = new File(getCacheDir(), "external-subs").getCanonicalPath() + File.separator;
+            String allowedZ = new File(getCacheDir(), "zimubaba-subs").getCanonicalPath() + File.separator;
+            String actual = inputFile.getCanonicalPath();
+            if (!actual.startsWith(allowed) && !actual.startsWith(allowedZ))
+                throw new IllegalArgumentException("Lokasi file subtitle tidak diizinkan.");
             parseSrt(inputFile);
             if (cues.isEmpty()) throw new IllegalArgumentException("Tidak ditemukan cue subtitle SRT/VTT yang valid.");
             translated.clear();
