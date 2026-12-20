@@ -175,7 +175,7 @@ final class Sniffer {
     /** NetShort and similar CDNs may use an opaque path and identify progressive media in the query. */
     static boolean isMp4(String url) {
         if (url == null) return false;
-        if (plain(url).toLowerCase(java.util.Locale.ROOT).endsWith(".mp4")) return true;
+        if (path(url).endsWith(".mp4")) return true;
         try {
             String type = Uri.parse(url).getQueryParameter("mime_type");
             return "video_mp4".equalsIgnoreCase(type);
