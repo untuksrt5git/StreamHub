@@ -1439,11 +1439,18 @@ public class WebActivity extends Activity {
                 allowed = true;
             } catch (Exception blocked) {
                 allowed = false;
+                android.util.Log.w("StreamHubMedia", "candidate blocked by network guard host="
+                    + safeMediaHost(value) + " reason=" + blocked.getClass().getSimpleName());
             }
             if (allowed) App.main.post(() -> {
                 if (context.active()) accepted.run();
             });
         });
+    }
+
+    private static String safeMediaHost(String value) {
+        try { return new java.net.URL(value).getHost(); }
+        catch (Exception ignored) { return "invalid"; }
     }
 
     private static boolean isTrustedBridgeOrigin(WebView view, Uri sourceOrigin, boolean isMainFrame) {
@@ -1573,6 +1580,9 @@ public class WebActivity extends Activity {
         // A real HTML5 <video> element selected this MP4 source. Preserve the signed URL and page origin.
         @JavascriptInterface public void html5(String url, String type, String page) {
             if (!active() || !safeBridgeUrl(url)) return;
+            android.util.Log.i("StreamHubMedia", "HTML5 source received type="
+                + (type == null ? "unknown" : type.toLowerCase(java.util.Locale.ROOT))
+                + " host=" + safeMediaHost(url));
             String clean = url.toLowerCase(java.util.Locale.ROOT);
             boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
@@ -1593,6 +1603,8 @@ public class WebActivity extends Activity {
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
             if (!active() || !safeBridgeUrl(url)) return;
+            android.util.Log.i("StreamHubMedia", "playlist source received type="
+                + (dash ? "DASH" : "HLS") + " host=" + safeMediaHost(url));
             Map<String, String> h = new HashMap<>();
             if (safeBridgeUrl(referer)) h.put("Referer", referer);
             if (safeBridgeUrl(origin)) h.put("Origin", origin);
