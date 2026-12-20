@@ -46,6 +46,19 @@ public final class SnifferNetShortTest {
         check("same-page refresh re-captures identical media URL",
             sniffer.best() == null ? null : sniffer.best().url, netshort);
 
+        // A different server may reuse the same CDN path with a new signed query.
+        // Switching must reject the exact old URL, but accept the fresh token.
+        sniffer.handedOff(sniffer.best());
+        sniffer.switching();
+        sniffer.request(netshort, Collections.singletonMap("Accept", "*/*"));
+        String refreshedServer = netshort.replace("auth_key=signed-value", "auth_key=new-server-token");
+        sniffer.request(refreshedServer, Collections.singletonMap("Accept", "*/*"));
+        Handler.drain();
+        check("old exact signed URL stays stale after server switch",
+            sniffer.best() == null ? null : sniffer.best().url, refreshedServer);
+        check("new signed URL on reused CDN path is accepted",
+            sniffer.best() == null ? null : sniffer.best().url, refreshedServer);
+
         // Streamtape exposes its media through an extensionless get_video endpoint.
         // It is a progressive MP4 only on the Streamtape host and when confirmed by the HTML5 bridge.
         String streamtape = "https://streamtape.com/get_video?id=sample-file&expires=1798269753&token=signed-token";
