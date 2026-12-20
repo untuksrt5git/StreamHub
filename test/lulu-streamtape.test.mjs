@@ -32,6 +32,7 @@ function runHtml5Scanner(mediaUrl, hostname) {
   };
   vm.runInNewContext(htmlSource, {
     window,
+    AnantPlay: window.AnantPlay,
     document,
     location: { href: 'https://' + hostname + '/e/test', hostname, origin: 'https://' + hostname },
     URL,
@@ -83,6 +84,7 @@ class FakeXHR {
 
 const hlsFetch = 'https://media.example/lulu/playlist.m3u8?token=fetch-signed&expires=123';
 const hlsXhr = 'https://media.example/lulu/master.m3u8?token=xhr-signed&expires=456';
+const hlsXhrOnly = 'https://media.example/lulu/xhr-only.m3u8?token=xhr-only-signed&expires=789';
 const hlsFound = [];
 const pageUrl = 'https://luluvdo.com/e/test-id';
 const body = JSON.stringify({ data: { playlist: hlsFetch }, text: 'source=' + hlsXhr });
@@ -138,11 +140,12 @@ assert.equal(hlsFound[0].origin, 'https://luluvdo.com', 'LuluStream frame origin
 // Verify XHR JSON response discovery.
 const xhr = new FakeXHR();
 assert.equal(xhr.open('GET', 'https://api.lulustream.com/player/source?id=test'), 'open-result');
-xhr.response = { result: { hls: hlsXhr } };
+xhr.response = { result: { hls: hlsXhrOnly } };
 assert.equal(xhr.send(null), 'send-result');
 assert.deepEqual(xhr.openArgs, ['GET', 'https://api.lulustream.com/player/source?id=test']);
 assert.deepEqual(xhr.sendArgs, [null]);
-assert.equal(hlsFound.length, 2, 'duplicate HLS URL is deduplicated');
+assert.equal(hlsFound.length, 3, 'XHR JSON HLS URL is discovered in addition to deduplicated Fetch URLs');
+assert.equal(hlsFound[2].url, hlsXhrOnly, 'XHR-discovered HLS URL is preserved exactly');
 
 // The Lulu hook must not wrap Fetch or XHR on unrelated player hosts.
 class OtherXHR {
