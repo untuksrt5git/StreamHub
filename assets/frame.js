@@ -847,11 +847,30 @@
   const absolute = value => {
     try { return new URL(value, location.href).href; } catch (e) { return ''; }
   };
+  const doodHost = host => /(?:^|\.)(?:dood|doodstream|doods|dooood|do0od|d00d|d000d|d0000d|ds2play|ds2video|dsvplay|vide0|myvidplay|playmogo)(?:\.|$)/i.test(String(host || '').toLowerCase());
+  const doodDirect = value => {
+    try {
+      if (!doodHost(location.hostname) || !value) return false;
+      const media = new URL(value, location.href);
+      if (media.protocol !== 'https:' && media.protocol !== 'http:') return false;
+      if (/\.(m3u8|mpd|mp4|vtt|srt)$/i.test(media.pathname)) return false;
+      return !!media.searchParams.get('token');
+    } catch (e) { return false; }
+  };
   const harvest = () => {
     for (const video of document.querySelectorAll('video')) {
       const sources = [...video.querySelectorAll('source[src]')];
       let raw = video.currentSrc || video.src || '';
       let sourceType = '';
+      // DoodStream builds the final direct MP4 URL after its /pass_md5/ request.
+      // If currentSrc is blob: but a tokenized source is still exposed, forward that exact source.
+      if (doodHost(location.hostname)) {
+        const direct = sources.find(source => doodDirect(absolute(source.src)));
+        if (direct && (!raw || /^blob:/i.test(raw))) {
+          raw = direct.src;
+          sourceType = direct.type || 'video/mp4';
+        }
+      }
 
       // currentSrc is normally already populated when loadedmetadata fires.
       // Retain the MIME type from the matching <source>, not only from <video>.
@@ -886,10 +905,11 @@
         streamtapeDirect = (mediaHost === 'streamtape.com' || mediaHost.endsWith('.streamtape.com'))
           && mediaUrl.pathname.toLowerCase() === '/get_video' && !!mediaUrl.search;
       } catch (e) { }
-      if (!/\.mp4$/i.test(path) && !mp4Type && !hlsType && !hlsEndpoint && !streamtapeDirect) continue;
+      const doodVideo = doodDirect(url);
+      if (!/\.mp4$/i.test(path) && !mp4Type && !hlsType && !hlsEndpoint && !streamtapeDirect && !doodVideo) continue;
 
       seen.add(url);
-      AnantPlay.html5(url, streamtapeDirect ? 'video/mp4'
+      AnantPlay.html5(url, streamtapeDirect || doodVideo ? 'video/mp4'
         : hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
       if (seen.size >= 8) break;
     }
