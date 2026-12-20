@@ -73,13 +73,16 @@ final class Sniffer {
         fresh();
     }
 
-    /** A main-frame navigation invalidates the previous scan even when it reloads the same path. */
+    /** A same-path main-frame load is a reload: allow the same media URL to be captured again. */
     synchronized void navigate(String url) {
         String k = path(url);
         boolean same = k.equals(key);
         key = k;
         if (same) {
-            if (handed.isEmpty()) fresh(); else switching();
+            // switching() deliberately marks the previous stream stale for SPA episode changes.
+            // A main-frame reload of this same page must not reject that exact stream URL.
+            stale.clear();
+            fresh();
         } else if (handed.isEmpty()) fresh();
         else switching();
     }
