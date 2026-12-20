@@ -39,18 +39,18 @@ public final class GeminiSubtitleActivity extends Activity {
     private static final int BATCH_SIZE = 24;
     private static final long ANSWER_TIMEOUT_MS = 150000L;
     private static final String DEFAULT_PROMPT =
-        "Terjemahkan VALUE (\\"t\\") dari JSON berikut dari {BAHASA_ASLI_SUBTITLE} ke Bahasa Indonesia yang sangat natural, sensual, menggoda, penuh hasrat, dan ekspresif (konteks film dewasa JAV). Gunakan bahasa informal sehari-hari yang intim, BUKAN bahasa baku yang kaku. Terjemahan harus ringkas seperti subtitle.\\n\\n" +
-        "ATURAN KHUSUS KONTEKS & AUDIO:\\n" +
-        "- Jika ada teks hasil Whisper yang terdengar seperti salah tangkap/kata ngawur/nama benda aneh karena kesalahan dengar audio AI, abaikan arti harfiahnya dan sesuaikan agar masuk akal dengan konteks adegan, atau buat sekecil/sesenatural mungkin.\\n\\n" +
-        "IKUTI ATURAN KETAT BERIKUT TANPA KECUALI:\\n" +
-        "1. JUMLAH OBJEK HARUS SAMA PERSIS: Dilarang menambah, menghapus, menggabungkan, atau memisahkan objek.\\n" +
-        "2. URUTAN HARUS SAMA PERSIS: Urutan objek identik dengan input berdasarkan nilai \\"i\\".\\n" +
-        "3. JANGAN UBAH \\"i\\": Nilai properti \\"i\\" wajib sama persis seperti aslinya.\\n" +
-        "4. TERJEMAHKAN SEMUA & JANGAN KOSONG: Setiap nilai \\"t\\" wajib diterjemahkan individual. Interjeksi/desahan gunakan padanan natural Bahasa Indonesia.\\n" +
-        "5. STRUKTUR JSON: Kembalikan seluruh data sebagai array of objects dengan struktur identik seperti input, dibungkus dalam satu blok kode javascript.\\n" +
-        "6. HANYA JSON SAJA: Di dalam blok kode, hanya array JSON hasil akhir tanpa penjelasan atau catatan.\\n" +
-        "7. PANJANG BARIS: Maksimal sekitar 40 karakter per baris dan maksimal 2 baris. Jika perlu, pisahkan dengan \\n di dalam nilai \\"t\\".\\n" +
-        "8. KONTEKS: Dialog film; pembicara bisa laki-laki atau perempuan.\\n" +
+        "Terjemahkan VALUE (\"t\") dari JSON berikut dari {BAHASA_ASLI_SUBTITLE} ke Bahasa Indonesia yang sangat natural, sensual, menggoda, penuh hasrat, dan ekspresif (konteks film dewasa JAV). Gunakan bahasa informal sehari-hari yang intim, BUKAN bahasa baku yang kaku. Terjemahan harus ringkas seperti subtitle.\n\n" +
+        "ATURAN KHUSUS KONTEKS & AUDIO:\n" +
+        "- Jika ada teks hasil Whisper yang terdengar seperti salah tangkap/kata ngawur/nama benda aneh karena kesalahan dengar audio AI, abaikan arti harfiahnya dan sesuaikan agar masuk akal dengan konteks adegan, atau buat sekecil/sesenatural mungkin.\n\n" +
+        "IKUTI ATURAN KETAT BERIKUT TANPA KECUALI:\n" +
+        "1. JUMLAH OBJEK HARUS SAMA PERSIS: Dilarang menambah, menghapus, menggabungkan, atau memisahkan objek.\n" +
+        "2. URUTAN HARUS SAMA PERSIS: Urutan objek identik dengan input berdasarkan nilai \"i\".\n" +
+        "3. JANGAN UBAH \"i\": Nilai properti \"i\" wajib sama persis seperti aslinya.\n" +
+        "4. TERJEMAHKAN SEMUA & JANGAN KOSONG: Setiap nilai \"t\" wajib diterjemahkan individual. Interjeksi/desahan gunakan padanan natural Bahasa Indonesia.\n" +
+        "5. STRUKTUR JSON: Kembalikan seluruh data sebagai array of objects dengan struktur identik seperti input, dibungkus dalam satu blok kode javascript.\n" +
+        "6. HANYA JSON SAJA: Di dalam blok kode, hanya array JSON hasil akhir tanpa penjelasan atau catatan.\n" +
+        "7. PANJANG BARIS: Maksimal sekitar 40 karakter per baris dan maksimal 2 baris. Jika perlu, pisahkan dengan \n di dalam nilai \"t\".\n" +
+        "8. KONTEKS: Dialog film; pembicara bisa laki-laki atau perempuan.\n" +
         "9. TANDA BACA: Jika teks hanya tanda baca/simbol murni, pertahankan apa adanya.";
 
     private WebView web;
@@ -216,8 +216,9 @@ public final class GeminiSubtitleActivity extends Activity {
             if (b == Character.UnicodeBlock.HIRAGANA || b == Character.UnicodeBlock.KATAKANA) kana++;
             else if (b == Character.UnicodeBlock.HANGUL_SYLLABLES || b == Character.UnicodeBlock.HANGUL_JAMO || b == Character.UnicodeBlock.HANGUL_COMPATIBILITY_JAMO) hangul++;
             else if (b == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS || b == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A) han++;
-            else if (b == Character.UnicodeBlock.BASIC_LATIN || b == Character.UnicodeBlock.LATIN_1_SUPPLEMENT || b == Character.UnicodeBlock.LATIN_EXTENDED_A || b == Character.UnicodeBlock.LATIN_EXTENDED_B) if (Character.isLetter(s.charAt(i))) latin++;
-            else if (b == Character.UnicodeBlock.CYRILLIC) cyrillic++;
+            else if (b == Character.UnicodeBlock.BASIC_LATIN || b == Character.UnicodeBlock.LATIN_1_SUPPLEMENT || b == Character.UnicodeBlock.LATIN_EXTENDED_A || b == Character.UnicodeBlock.LATIN_EXTENDED_B) {
+                if (Character.isLetter(s.charAt(i))) latin++;
+            } else if (b == Character.UnicodeBlock.CYRILLIC) cyrillic++;
             else if (b == Character.UnicodeBlock.ARABIC) arabic++;
         }
         if (kana > 0) return "bahasa Jepang";
