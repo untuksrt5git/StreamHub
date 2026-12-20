@@ -1390,8 +1390,8 @@ public class WebActivity extends Activity {
         String m = String.valueOf(mime).toLowerCase(java.util.Locale.ROOT);
         if (n.matches("(?s).*\\.(srt|vtt|ass|ssa)$") || hasSubtitleExtension(url)) return true;
         if (m.contains("subrip") || m.contains("text/vtt") || m.contains("x-ssa") || m.contains("x-ass")) return true;
-        // Zimubaba sometimes exposes generated subtitle files as a text/plain or blob download.
-        return m.startsWith("text/plain") && (url.startsWith("blob:") || url.startsWith("data:") || true);
+        // Zimubaba may send generated captions as text/plain or generic binary attachments.
+        return m.startsWith("text/plain") || m.contains("octet-stream");
     }
 
     void download(String url, String ua, String disposition, String mime, long length) {
@@ -1546,6 +1546,7 @@ public class WebActivity extends Activity {
         if (safeName.trim().isEmpty() || safeName.equals("null")) safeName = "zimubaba." + ext;
         if (!safeName.toLowerCase(java.util.Locale.ROOT).matches("(?s).*\\.(srt|vtt|ass|ssa)$"))
             safeName += "." + ext;
+        final String resultName = safeName;
         File ready = new File(temp.getParentFile(), "zimubaba_" + System.currentTimeMillis() + "." + ext);
         if (!temp.renameTo(ready)) {
             try (java.io.FileInputStream in = new java.io.FileInputStream(temp);
@@ -1558,7 +1559,7 @@ public class WebActivity extends Activity {
         runOnUiThread(() -> {
             if (!request.active()) { ready.delete(); return; }
             setResult(RESULT_OK, new Intent().putExtra("subtitle_file", ready.getAbsolutePath())
-                .putExtra("subtitle_name", safeName));
+                .putExtra("subtitle_name", resultName));
             Toast.makeText(this, "Subtitle Zimubaba siap dipasang", Toast.LENGTH_LONG).show();
             finish();
         });
