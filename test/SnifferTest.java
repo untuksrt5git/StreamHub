@@ -111,10 +111,13 @@ public class SnifferTest {
         netshortPage.s.request(X, null);  // the page may request a manifest before its actual file URL
         netshortPage.s.request(netshort, java.util.Collections.singletonMap("Accept", "*/*"));
         Handler.drain();
+        check("NetShort MIME query is recognized", Sniffer.hasMp4Mime(netshort), true);
         check("opaque NetShort URL is classified as progressive MP4", Sniffer.isMp4(netshort), true);
         check("NetShort MP4 outranks an earlier HLS manifest", netshortPage.s.best().url, netshort);
         check("NetShort URL remains byte-for-byte intact, including its signed query", netshortPage.s.best().url, netshort);
+        check("NetShort request headers remain attached", netshortPage.s.best().headers.get("Accept"), "*/*");
         check("NetShort candidate carries the MP4 flag", netshortPage.s.best().mp4, true);
+        check("explicit NetShort MIME avoids a separate Range probe", Warp.connectCalls, 0);
 
         Rig promo = new Rig().play(SITE1, "https://cdn.e/promo/site-4k/v2/master.m3u8");
         check("a site's promo clip is not a stream", promo.found, 0);
