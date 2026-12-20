@@ -1121,18 +1121,22 @@
       const base = responseUrl || location.href;
       const url = new URL(raw, base);
       const path = url.pathname.toLowerCase();
-      // Lulu's JWPlayer script exposes HLS as .m3u8, and some mirrors use master.txt.
-      if ((url.protocol !== 'https:' && url.protocol !== 'http:') ||
-          !(path.endsWith('.m3u8') || /(?:^|\/)master\.txt$/.test(path))) return;
+      // JWPlayer sources can be HLS (.m3u8/master.txt) or progressive MP4.
+      const hls = path.endsWith('.m3u8') || /(?:^|\/)master\.txt$/.test(path);
+      const mp4 = path.endsWith('.mp4');
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || (!hls && !mp4)) return;
       offered.add(raw);
       if (offered.size > 16) {
         const first = offered.values().next().value;
         if (first) offered.delete(first);
       }
       const bridge = window.AnantPlay;
-      if (bridge && typeof bridge.stream === 'function')
+      if (mp4) {
+        if (bridge && typeof bridge.html5 === 'function') bridge.html5(url.href, 'video/mp4', location.href);
+      } else if (bridge && typeof bridge.stream === 'function') {
         bridge.stream(url.href, false, location.href,
           url.origin !== location.origin ? location.origin : '');
+      }
     } catch (e) { }
   };
 
@@ -1140,12 +1144,12 @@
     if (typeof value !== 'string' || value.length > MAX_RESPONSE_CHARS) return;
     const text = value.replace(/\\\//g, '/').replace(/&amp;/gi, '&');
     // Absolute, protocol-relative and root-relative media URLs.
-    const absoluteOrRoot = /(?:(?:https?:)?\/\/|\/)[^\s"'<>\\]+?(?:\.m3u8|master\.txt)(?:\?[^\s"'<>\\]*)?/gi;
+    const absoluteOrRoot = /(?:(?:https?:)?\/\/|\/)[^\s"'<>\\]+?(?:\.m3u8|master\.txt|\.mp4)(?:\?[^\s"'<>\\]*)?/gi;
     let match, found = 0;
     while ((match = absoluteOrRoot.exec(text)) && found++ < 48)
       offer(match[0].replace(/[),.;\]}]+$/, ''), responseUrl);
     // JWPlayer can use a path without the leading slash in its "file" property.
-    const quoted = /["']([^"'<>\\\s]{1,8192}?(?:\.m3u8|master\.txt)(?:\?[^"'<>\\\s]*)?)["']/gi;
+    const quoted = /["']([^"'<>\\\s]{1,8192}?(?:\.m3u8|master\.txt|\.mp4)(?:\?[^"'<>\\\s]*)?)["']/gi;
     while ((match = quoted.exec(text)) && found++ < 64)
       offer(match[1].replace(/[),.;\]}]+$/, ''), responseUrl);
   };
@@ -1264,7 +1268,7 @@
         const scripts = document.querySelectorAll('script');
         for (const script of scripts) {
           const text = String(script.textContent || script.innerText || '');
-          if (!text || text.length > MAX_RESPONSE_CHARS || !/(vplayer|jwplayer|m3u8|master\\.txt)/i.test(text)) continue;
+          if (!text || text.length > MAX_RESPONSE_CHARS || !/(vplayer|jwplayer|m3u8|master\\.txt|\\.mp4)/i.test(text)) continue;
           scanString(text, location.href);
         }
       } catch (e) { }
