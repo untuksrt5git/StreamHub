@@ -879,10 +879,18 @@
       const hlsType = /(?:application\/x-mpegURL|application\/vnd\.apple\.mpegurl|application\/mpegurl)/i.test(type);
       const hlsEndpoint = /(?:stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=)/i.test(url);
       const mp4Type = /video\/mp4/i.test(type);
-      if (!/\.mp4$/i.test(path) && !mp4Type && !hlsType && !hlsEndpoint) continue;
+      let streamtapeDirect = false;
+      try {
+        const mediaUrl = new URL(url);
+        const mediaHost = mediaUrl.hostname.toLowerCase();
+        streamtapeDirect = (mediaHost === 'streamtape.com' || mediaHost.endsWith('.streamtape.com'))
+          && mediaUrl.pathname.toLowerCase() === '/get_video' && !!mediaUrl.search;
+      } catch (e) { }
+      if (!/\.mp4$/i.test(path) && !mp4Type && !hlsType && !hlsEndpoint && !streamtapeDirect) continue;
 
       seen.add(url);
-      AnantPlay.html5(url, hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
+      AnantPlay.html5(url, streamtapeDirect ? 'video/mp4'
+        : hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
       if (seen.size >= 8) break;
     }
   };
@@ -1043,3 +1051,124 @@
   } catch (e) { }
 })();
 // END NetShort API response discovery
+
+// BEGIN LuluStream HLS response discovery
+(() => {
+  if (window.__shLuluHlsHook) return;
+  const host = String(location.hostname || '').toLowerCase();
+  const isLuluHost = host === 'lulustream.com' || host.endsWith('.lulustream.com')
+    || host === 'luluvdo.com' || host.endsWith('.luluvdo.com')
+    || host === 'luluvid.com' || host.endsWith('.luluvid.com')
+    || host === 'lulu.st' || host.endsWith('.lulu.st');
+  if (!isLuluHost) return;
+  window.__shLuluHlsHook = true;
+
+  const MAX_RESPONSE_CHARS = 1024 * 1024;
+  const offered = new Set();
+  const offer = value => {
+    if (typeof value !== 'string' || value.length > 8192) return;
+    const raw = value.trim();
+    if (!/^https?:\/\//i.test(raw) || offered.has(raw)) return;
+    try {
+      const url = new URL(raw);
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') ||
+          !/\.m3u8$/i.test(url.pathname)) return;
+      offered.add(raw);
+      if (offered.size > 12) {
+        const first = offered.values().next().value;
+        if (first) offered.delete(first);
+      }
+      const bridge = window.AnantPlay;
+      if (bridge && typeof bridge.stream === 'function')
+        bridge.stream(raw, false, location.href,
+          url.origin !== location.origin ? location.origin : '');
+    } catch (e) { }
+  };
+
+  const scan = (value, depth, seen, budget) => {
+    if (depth > 12 || budget.count++ > 5000 || value == null) return;
+    if (typeof value === 'string') {
+      if (value.length > MAX_RESPONSE_CHARS) return;
+      const normalized = value.replace(/\\\//g, '/');
+      const pattern = /https?:\/\/[^\s"'<>\\]+/gi;
+      let match, found = 0;
+      while ((match = pattern.exec(normalized)) && found++ < 32)
+        offer(match[0].replace(/[),.;\]}]+$/, ''));
+      const trimmed = value.trim();
+      if (/^[\[{]/.test(trimmed)) {
+        try { scan(JSON.parse(trimmed), depth + 1, seen, budget); } catch (e) { }
+      }
+      return;
+    }
+    if (typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    let keys;
+    try { keys = Object.keys(value).slice(0, 5000); } catch (e) { return; }
+    for (const key of keys) {
+      try { scan(value[key], depth + 1, seen, budget); } catch (e) { }
+    }
+  };
+  const scanText = value => {
+    if (typeof value !== 'string' || value.length > MAX_RESPONSE_CHARS) return;
+    try { scan(JSON.parse(value), 0, new WeakSet(), { count: 0 }); }
+    catch (e) { scan(value, 0, new WeakSet(), { count: 0 }); }
+  };
+
+  // Only inspect cloned JSON/text responses; the page's original response and playback flow are untouched.
+  try {
+    const originalFetch = window.fetch;
+    if (typeof originalFetch === 'function') {
+      window.fetch = function () {
+        const result = Reflect.apply(originalFetch, this, arguments);
+        if (result && typeof result.then === 'function') {
+          result.then(response => {
+            try {
+              const status = Number(response && response.status || 0);
+              if (!response || (status && (status < 200 || status >= 300)) ||
+                  typeof response.clone !== 'function') return;
+              const headers = response.headers;
+              const type = String(headers && headers.get('content-type') || '');
+              const length = Number(headers && headers.get('content-length') || 0);
+              if (length > MAX_RESPONSE_CHARS ||
+                  !/(json|javascript|text\/)/i.test(type)) return;
+              response.clone().text().then(scanText).catch(() => { });
+            } catch (e) { }
+          }, () => { });
+        }
+        return result;
+      };
+    }
+  } catch (e) { }
+
+  try {
+    const proto = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+    if (proto && typeof proto.open === 'function' && typeof proto.send === 'function') {
+      const originalOpen = proto.open;
+      const originalSend = proto.send;
+      proto.open = function () {
+        this.__shLuluHlsScan = true;
+        return Reflect.apply(originalOpen, this, arguments);
+      };
+      proto.send = function () {
+        if (this.__shLuluHlsScan && typeof this.addEventListener === 'function') {
+          const xhr = this;
+          try {
+            xhr.addEventListener('load', function () {
+              try {
+                const status = Number(xhr.status || 0);
+                if (status && (status < 200 || status >= 300)) return;
+                if (xhr.responseType === 'json') scan(xhr.response, 0, new WeakSet(), { count: 0 });
+                else if (xhr.responseType === '' || xhr.responseType === 'text') scanText(xhr.responseText);
+                else if (xhr.responseType === 'arraybuffer' && xhr.response && xhr.response.byteLength <= MAX_RESPONSE_CHARS)
+                  scanText(new TextDecoder().decode(xhr.response));
+              } catch (e) { }
+            }, { once: true });
+          } catch (e) { }
+        }
+        return Reflect.apply(originalSend, this, arguments);
+      };
+    }
+  } catch (e) { }
+})();
+// END LuluStream HLS response discovery
+
