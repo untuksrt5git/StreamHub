@@ -15,10 +15,10 @@ final class Sniffer {
         final boolean dash, master, mp4;
         final Map<String, String> headers;
 
-        Hit(String url, boolean dash, Map<String, String> headers) {
+        Hit(String url, boolean dash, Map<String, String> headers, boolean confirmedMp4) {
             this.url = url;
             this.dash = dash;
-            this.mp4 = isMp4(url);
+            this.mp4 = confirmedMp4 || isMp4(url);
             // by the file's name, not the whole address: a show called "MasterChef" in the folder made every quality a "master"
             String p = path(url);
             this.master = !dash && p.substring(p.lastIndexOf('/') + 1).contains("master");
@@ -151,8 +151,9 @@ final class Sniffer {
     }
 
     private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
-    // HTML5 bridge confirmation is keyed by the complete URL, including its signed query.
+    // HTML5 bridge confirmation and player-referer request confirmation are keyed by the complete signed URL.
     private final java.util.Set<String> html5Confirmed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private final java.util.Set<String> confirmedMp4 = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private final Map<String, Object> probeLocks = new java.util.concurrent.ConcurrentHashMap<>();
 
     void request(String url, Map<String, String> headers) {
@@ -164,12 +165,24 @@ final class Sniffer {
         if (generation != expectedGeneration) return;
         boolean mp4 = isMp4(url);
         if (mp4 && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
-        boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");
+
+        // LuluStream can publish a JWPlayer playlist as /master.txt instead of .m3u8.
+        boolean hls = p.endsWith(".m3u8") || p.endsWith("/master.txt") || p.endsWith("master.txt");
+        boolean dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");
         if (hls || dash || flv) manifest(url, dash, headers, expectedGeneration);
         // NetShort identifies its opaque progressive URL explicitly in the query. It is already a real media request,
         // so do not issue a separate Range probe (which can race the signed URL/cache request).
-        else if (hasMp4Mime(url)) manifest(url, false, headers, expectedGeneration);
-        else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
+        else if (hasMp4Mime(url)) {
+            confirmedMp4.add(url);
+            manifest(url, false, headers, expectedGeneration);
+        } else if (isOpaquePlayerVideoRequest(url, headers)) {
+            // Dood/Lulu may use an extensionless CDN URL after their player resolves a token.
+            // Only a video/range request carrying a token and a trusted provider-page Referer is eligible.
+            confirmedMp4.add(url);
+            html5Confirmed.add(url);
+            if (headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
+            manifest(url, false, headers, expectedGeneration);
+        } else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
             if (wholeMovie(url, headers) && generation == expectedGeneration)
                 manifest(url, false, headers, expectedGeneration);
         });
@@ -178,10 +191,16 @@ final class Sniffer {
 
     /** A real HTML5 video source is sufficient evidence; never probe that same signed URL. */
     void html5(String url, Map<String, String> headers) {
+        html5(url, headers, isMp4(url));
+    }
+
+    /** Preserve the explicit MP4 type reported by HTMLMediaElement even when the CDN URL has no file suffix. */
+    void html5(String url, Map<String, String> headers, boolean progressiveMp4) {
         if (url == null) return;
         Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
         synchronized (lock) {
             html5Confirmed.add(url);
+            if (progressiveMp4) confirmedMp4.add(url);
             manifest(url, false, headers, generation);
         }
     }
@@ -269,7 +288,7 @@ final class Sniffer {
             callbackGeneration = generation;
         }
         final int notifyGeneration = callbackGeneration;
-        Hit hit = new Hit(url, dash, headers);
+        Hit hit = new Hit(url, dash, headers, confirmedMp4.contains(url));
         last = hit;
         requestSerial++;
         // A repeated URL may be requested again for a new Shorts clip; refresh last/serial even
@@ -345,7 +364,7 @@ final class Sniffer {
     // A proxy carries the real address in its query (/proxy/hls?url=https%3A%2F%2Fcdn/.../master.m3u8): that address is the stream
     static final java.util.regex.Pattern CARRIED = java.util.regex.Pattern.compile("[?&][^=&]+=(https?(?::|%3A)[^&]+)", java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("(?i)\\.(m3u8|mpd|flv|mp4|vtt|srt)$");
+    static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("(?i)\\.(m3u8|mpd|flv|mp4|vtt|srt)$|/master\\.txt$");
 
     /** Detect Streamtape's direct media endpoint only when it is used on the Streamtape host. */
     static boolean isStreamtapeGetVideo(String url) {
@@ -363,6 +382,52 @@ final class Sniffer {
     /** Detect progressive MP4 by its path, explicit MIME query, or Streamtape's direct get_video endpoint. */
     static boolean isMp4(String url) {
         return url != null && (path(url).endsWith(".mp4") || hasMp4Mime(url) || isStreamtapeGetVideo(url));
+    }
+
+    private static String header(Map<String, String> headers, String name) {
+        if (headers == null || name == null) return null;
+        for (Map.Entry<String, String> entry : headers.entrySet())
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) return entry.getValue();
+        return null;
+    }
+
+    static boolean isLuluPlayerHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        for (String domain : new String[]{"lulustream.com", "luluvdo.com", "luluvdoo.com", "luluvid.com", "lulu.st", "kinoger.pw"})
+            if (h.equals(domain) || h.endsWith("." + domain)) return true;
+        return false;
+    }
+
+    static boolean isDoodPlayerHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        for (String domain : new String[]{"dood.la", "doods.pro", "dsvplay.com", "d0000d.com", "d000d.com",
+                "doodstream.com", "dooood.com", "dood.wf", "dood.cx", "dood.sh", "dood.watch", "dood.pm",
+                "dood.to", "dood.so", "dood.ws", "dood.yt", "dood.li", "ds2play.com", "ds2video.com",
+                "vide0.net", "myvidplay.com", "playmogo.com"})
+            if (h.equals(domain) || h.endsWith("." + domain)) return true;
+        return false;
+    }
+
+    /** True only for tokenized video/range requests referred by a known LuluStream or DoodStream player page. */
+    static boolean isOpaquePlayerVideoRequest(String url, Map<String, String> headers) {
+        if (url == null || headers == null) return false;
+        String referer = header(headers, "Referer");
+        if (referer == null || referer.isEmpty()) return false;
+        try {
+            String refHost = new java.net.URL(referer).getHost();
+            if (!isLuluPlayerHost(refHost) && !isDoodPlayerHost(refHost)) return false;
+            String token = Uri.parse(url).getQueryParameter("token");
+            if (token == null || token.trim().isEmpty()) return false;
+            String destination = header(headers, "Sec-Fetch-Dest");
+            String range = header(headers, "Range");
+            boolean videoDestination = destination != null && destination.equalsIgnoreCase("video");
+            boolean ranged = range != null && range.toLowerCase(java.util.Locale.ROOT).startsWith("bytes=");
+            return videoDestination || ranged;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     static boolean hasMp4Mime(String url) {
