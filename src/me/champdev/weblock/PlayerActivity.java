@@ -74,7 +74,7 @@ public class PlayerActivity extends Activity {
     static long carryMs, carryAt;
     static String carryIdentity = "";
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
-    static final int REQ_CAST = 7, REQ_SUBTITLE = 8;
+    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9;
     String casting;                  // the TV this video was sent to, while the phone is its remote
     static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f};
     static final int GESTURE_BAR_DP = 140;
@@ -82,6 +82,7 @@ public class PlayerActivity extends Activity {
     ExoPlayer player;
     // Invalidates delayed work when the active media item is replaced or reconfigured.
     int playbackGeneration;
+    int zimubabaGeneration = -1;
     boolean sessionEnding;
     long historySessionToken;
     int subtitleRequestGeneration, syncGeneration = -1, castRequest;
@@ -2907,7 +2908,9 @@ public class PlayerActivity extends Activity {
             if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
             if (source == 1) {
                 String root = "https://zimubaba.xyz/";
-                startActivity(WebActivity.open(this, "Zimubaba.xyz", root, root));
+                zimubabaGeneration = expectedGeneration;
+                startActivityForResult(WebActivity.open(this, "Zimubaba.xyz", root, root)
+                    .putExtra("subtitle_download_return", true), REQ_ZIMUBABA);
                 return;
             }
             if (source != 0) return;
@@ -3679,6 +3682,8 @@ public class PlayerActivity extends Activity {
             java.io.File copied = null;
             String display = "subtitle";
             try {
+                if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getLastPathSegment() != null)
+                    display = uri.getLastPathSegment();
                 android.database.Cursor c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
                 if (c != null) {
                     try { if (c.moveToFirst()) { String n = c.getString(0); if (n != null && !n.trim().isEmpty()) display = n; } }
@@ -3738,6 +3743,25 @@ public class PlayerActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_ZIMUBABA) {
+            int expectedGeneration = zimubabaGeneration;
+            zimubabaGeneration = -1;
+            if (res == RESULT_OK && data != null && playerUiActive()
+                    && expectedGeneration >= 0 && playbackGeneration == expectedGeneration) {
+                String path = data.getStringExtra("subtitle_file");
+                if (path != null) {
+                    java.io.File downloaded = new java.io.File(path);
+                    java.io.File allowedDir = new java.io.File(getCacheDir(), "zimubaba-subs");
+                    try {
+                        String allowed = allowedDir.getCanonicalPath() + java.io.File.separator;
+                        if (downloaded.isFile() && downloaded.getCanonicalPath().startsWith(allowed))
+                            installLocalSubtitle(Uri.fromFile(downloaded));
+                        else say("Subtitle Zimubaba tidak valid");
+                    } catch (IOException e) { say("Subtitle Zimubaba tidak valid"); }
+                }
+            }
+            return;
+        }
         if (req == REQ_SUBTITLE) {
             if (res == RESULT_OK && data != null && data.getData() != null) installLocalSubtitle(data.getData());
             return;
