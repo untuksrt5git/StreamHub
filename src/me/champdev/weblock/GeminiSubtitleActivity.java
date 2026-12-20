@@ -39,10 +39,19 @@ public final class GeminiSubtitleActivity extends Activity {
     private static final int BATCH_SIZE = 24;
     private static final long ANSWER_TIMEOUT_MS = 150000L;
     private static final String DEFAULT_PROMPT =
-        "Terjemahkan teks subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. " +
-        "Pertahankan makna, nama tokoh, istilah penting, dan gaya dialog. Jangan terjemahkan ID. " +
-        "Kembalikan HANYA JSON array dengan struktur yang sama: setiap objek wajib memiliki id dan text. " +
-        "Jumlah objek, urutan id, dan seluruh id harus identik dengan input. Jangan sertakan markdown atau penjelasan.";
+        "Terjemahkan VALUE (\\"t\\") dari JSON berikut dari {BAHASA_ASLI_SUBTITLE} ke Bahasa Indonesia yang sangat natural, sensual, menggoda, penuh hasrat, dan ekspresif (konteks film dewasa JAV). Gunakan bahasa informal sehari-hari yang intim, BUKAN bahasa baku yang kaku. Terjemahan harus ringkas seperti subtitle.\\n\\n" +
+        "ATURAN KHUSUS KONTEKS & AUDIO:\\n" +
+        "- Jika ada teks hasil Whisper yang terdengar seperti salah tangkap/kata ngawur/nama benda aneh karena kesalahan dengar audio AI, abaikan arti harfiahnya dan sesuaikan agar masuk akal dengan konteks adegan, atau buat sekecil/sesenatural mungkin.\\n\\n" +
+        "IKUTI ATURAN KETAT BERIKUT TANPA KECUALI:\\n" +
+        "1. JUMLAH OBJEK HARUS SAMA PERSIS: Dilarang menambah, menghapus, menggabungkan, atau memisahkan objek.\\n" +
+        "2. URUTAN HARUS SAMA PERSIS: Urutan objek identik dengan input berdasarkan nilai \\"i\\".\\n" +
+        "3. JANGAN UBAH \\"i\\": Nilai properti \\"i\\" wajib sama persis seperti aslinya.\\n" +
+        "4. TERJEMAHKAN SEMUA & JANGAN KOSONG: Setiap nilai \\"t\\" wajib diterjemahkan individual. Interjeksi/desahan gunakan padanan natural Bahasa Indonesia.\\n" +
+        "5. STRUKTUR JSON: Kembalikan seluruh data sebagai array of objects dengan struktur identik seperti input, dibungkus dalam satu blok kode javascript.\\n" +
+        "6. HANYA JSON SAJA: Di dalam blok kode, hanya array JSON hasil akhir tanpa penjelasan atau catatan.\\n" +
+        "7. PANJANG BARIS: Maksimal sekitar 40 karakter per baris dan maksimal 2 baris. Jika perlu, pisahkan dengan \\n di dalam nilai \\"t\\".\\n" +
+        "8. KONTEKS: Dialog film; pembicara bisa laki-laki atau perempuan.\\n" +
+        "9. TANDA BACA: Jika teks hanya tanda baca/simbol murni, pertahankan apa adanya.";
 
     private WebView web;
     private EditText promptEditor;
@@ -170,12 +179,62 @@ public final class GeminiSubtitleActivity extends Activity {
         if (started || finished || cues.isEmpty()) return;
         String prompt = promptEditor.getText().toString().trim();
         if (prompt.isEmpty()) { setStatus("Prompt tidak boleh kosong."); return; }
+        String sourceLanguage = detectSourceLanguage();
+        if (sourceLanguage == null) {
+            final String[] languages = {"Inggris", "Jepang", "Korea", "Mandarin", "Spanyol", "Prancis", "Jerman", "Portugis", "Italia", "Indonesia", "Bahasa lain"};
+            new AlertDialog.Builder(this).setTitle("Pilih bahasa asli subtitle")
+                .setItems(languages, (dialog, which) -> beginWithLanguage(languages[which]))
+                .setNegativeButton("Batal", null).show();
+            return;
+        }
+        beginWithLanguage(sourceLanguage);
+    }
+
+    private void beginWithLanguage(String sourceLanguage) {
+        if (started || finished) return;
+        String prompt = promptEditor.getText().toString().trim();
+        if (prompt.isEmpty()) { setStatus("Prompt tidak boleh kosong."); return; }
+        promptEditor.setText(prompt.replace("{BAHASA_ASLI_SUBTITLE}", sourceLanguage));
         started = true;
         startButton.setEnabled(false);
         promptEditor.setEnabled(false);
         progress.setVisibility(View.VISIBLE);
         setStatus("Membuka Chat Gemini…");
         web.loadUrl("https://gemini.google.com/app");
+    }
+
+    private String detectSourceLanguage() {
+        StringBuilder sample = new StringBuilder();
+        for (Cue cue : cues) {
+            if (sample.length() >= 12000) break;
+            sample.append(' ').append(cue.text);
+        }
+        String s = sample.toString();
+        int kana = 0, hangul = 0, han = 0, latin = 0, cyrillic = 0, arabic = 0;
+        for (int i = 0; i < s.length(); i++) {
+            Character.UnicodeBlock b = Character.UnicodeBlock.of(s.charAt(i));
+            if (b == Character.UnicodeBlock.HIRAGANA || b == Character.UnicodeBlock.KATAKANA) kana++;
+            else if (b == Character.UnicodeBlock.HANGUL_SYLLABLES || b == Character.UnicodeBlock.HANGUL_JAMO || b == Character.UnicodeBlock.HANGUL_COMPATIBILITY_JAMO) hangul++;
+            else if (b == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS || b == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A) han++;
+            else if (b == Character.UnicodeBlock.BASIC_LATIN || b == Character.UnicodeBlock.LATIN_1_SUPPLEMENT || b == Character.UnicodeBlock.LATIN_EXTENDED_A || b == Character.UnicodeBlock.LATIN_EXTENDED_B) if (Character.isLetter(s.charAt(i))) latin++;
+            else if (b == Character.UnicodeBlock.CYRILLIC) cyrillic++;
+            else if (b == Character.UnicodeBlock.ARABIC) arabic++;
+        }
+        if (kana > 0) return "bahasa Jepang";
+        if (hangul > 0) return "bahasa Korea";
+        if (han > 0 && latin == 0) return "bahasa Mandarin";
+        if (cyrillic > 0) return "bahasa Rusia";
+        if (arabic > 0) return "bahasa Arab";
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (latin > 0) {
+            if (lower.matches("(?s).*\\b(el|la|los|las|que|una|pero|para)\\b.*")) return "bahasa Spanyol";
+            if (lower.matches("(?s).*\\b(le|les|des|une|est|pas|vous|nous)\\b.*")) return "bahasa Prancis";
+            if (lower.matches("(?s).*\\b(der|die|das|und|nicht|ich|ist)\\b.*")) return "bahasa Jerman";
+            if (lower.matches("(?s).*\\b(o|os|as|uma|não|voce|vocês)\\b.*")) return "bahasa Portugis";
+            if (lower.matches("(?s).*\\b(il|lo|gli|che|non|una)\\b.*")) return "bahasa Italia";
+            if (lower.matches("(?s).*\\b(the|you|and|what|this|that|is|are|don't|can't)\\b.*")) return "bahasa Inggris";
+        }
+        return null;
     }
 
     private void parseSrt(File file) throws Exception {
@@ -215,8 +274,8 @@ public final class GeminiSubtitleActivity extends Activity {
         try {
             for (int i = batchAt; i < end; i++) {
                 JSONObject item = new JSONObject();
-                item.put("id", i + 1);
-                item.put("text", cues.get(i).text);
+                item.put("i", i + 1);
+                item.put("t", cues.get(i).text);
                 payload.put(item);
             }
             String instruction = promptEditor.getText().toString().trim()
@@ -238,8 +297,8 @@ public final class GeminiSubtitleActivity extends Activity {
             List<String> values = new ArrayList<>();
             for (int i = 0; i < count; i++) {
                 JSONObject obj = arr.getJSONObject(i);
-                if (obj.getInt("id") != batchAt + i + 1) throw new IllegalArgumentException("ID atau urutan subtitle berubah.");
-                String text = obj.getString("text").trim();
+                if (obj.getInt("i") != batchAt + i + 1) throw new IllegalArgumentException("Nilai i atau urutan subtitle berubah.");
+                String text = obj.getString("t").trim();
                 if (text.isEmpty() || text.length() > 5000) throw new IllegalArgumentException("Teks terjemahan kosong/tidak valid.");
                 values.add(text);
             }
@@ -253,7 +312,7 @@ public final class GeminiSubtitleActivity extends Activity {
             if (invalidAttempts++ == 0) {
                 waiting = true;
                 String retry = "Jawaban sebelumnya tidak valid: " + e.getMessage()
-                    + ". Ulangi batch yang sama. Kembalikan hanya JSON array valid dengan id dan text yang persis sama.";
+                    + ". Ulangi batch yang sama. Kembalikan hanya array JSON valid dengan properti i dan t yang persis sama.";
                 web.evaluateJavascript("window.__shGeminiSend(" + JSONObject.quote(retry + "\n\n" + currentPayload()) + "," + ANSWER_TIMEOUT_MS + ")", null);
                 setStatus("Format jawaban tidak cocok. Meminta Gemini mengulang sekali…");
             } else fail("Terjemahan dihentikan karena jawaban Gemini tidak valid: " + e.getMessage());
@@ -265,7 +324,7 @@ public final class GeminiSubtitleActivity extends Activity {
         try {
             int end = Math.min(cues.size(), batchAt + BATCH_SIZE);
             for (int i = batchAt; i < end; i++) {
-                JSONObject o = new JSONObject(); o.put("id", i + 1); o.put("text", cues.get(i).text); arr.put(o);
+                JSONObject o = new JSONObject(); o.put("i", i + 1); o.put("t", cues.get(i).text); arr.put(o);
             }
         } catch (Exception ignored) {}
         return arr.toString();
