@@ -927,9 +927,9 @@ public class WebActivity extends Activity {
     }
 
     void keepLuluPageControlsClear() {
-        if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
-        // The in-page StreamHub chip and the Android overlay can cover LuluStream's
-        // own gear/settings menu. Remove the chip and let the site's controls stay clear.
+        // Keep the page's own gear/settings controls unobstructed by removing the in-page chip,
+        // but leave the separate native-player shortcut available for the user.
+        if (nativePlayButton != null) nativePlayButton.setVisibility(View.VISIBLE);
         web.evaluateJavascript("var b=document.getElementById('fp-native');if(b)b.remove()", null);
     }
 
@@ -983,13 +983,7 @@ public class WebActivity extends Activity {
         Sniffer.Hit h = sniffer.lastSeen();   // also the stream held back by a switch that did not happen
         if (!webCallbackActive(web) || !resumed) return;
         if (h == null) { toast(App.t(R.string.web_no_video)); return; }
-        if (isLuluCdn(h)) {
-            // Do not place any StreamHub overlay over LuluStream's own controls.
-            keepLuluPageControlsClear();
-            hideOpening();
-            toast("Gunakan tombol dan pengaturan player LuluStream di halaman ini.");
-            return;
-        }
+        if (isLuluCdn(h)) keepLuluPageControlsClear();
         if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
         sniffer.handedOff(h);
         if (fullscreen != null) chrome.onHideCustomView();
@@ -1593,7 +1587,7 @@ public class WebActivity extends Activity {
                     if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 } catch (Exception ignored) { }
             }
-            validateMediaUrlAsync(url, this, () -> sniffer.html5(url, h));
+            validateMediaUrlAsync(url, this, () -> sniffer.html5(url, h, mp4));
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
