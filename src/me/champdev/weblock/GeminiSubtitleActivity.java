@@ -413,7 +413,7 @@ public final class GeminiSubtitleActivity extends Activity {
       + "a.sort((x,y)=>x.compareDocumentPosition(y)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);return a.length?(a[a.length-1].innerText||'').trim():''};"
       + "const generating=()=>[...document.querySelectorAll('button')].some(b=>visible(b)&&/stop generating|stop response|berhenti membuat|hentikan respons/i.test((b.getAttribute('aria-label')||'')+' '+(b.innerText||'')));"
       + "const norm=s=>(s||'').replace(/\\u00a0/g,' ').replace(/\\s+/g,' ').trim();"
-      + "const sendButton=()=>{const selectors=['button[data-testid*='send']','button[aria-label*='Send' i]','button[aria-label*='Kirim' i]','button[title*='Send' i]','button[mattooltip*='Send' i]','button[mattooltip*='Kirim' i]'];"
+      + "const sendButton=()=>{const selectors=['button[data-testid*=\"send\"]','button[aria-label*=\"Send\" i]','button[aria-label*=\"Kirim\" i]','button[title*=\"Send\" i]','button[mattooltip*=\"Send\" i]','button[mattooltip*=\"Kirim\" i]'];"
       + "for(const sel of selectors){const b=[...document.querySelectorAll(sel)].find(x=>visible(x)&&!x.disabled&&x.getAttribute('aria-disabled')!=='true');if(b)return b;}"
       + "return [...document.querySelectorAll('button')].find(b=>visible(b)&&!b.disabled&&/^(send|kirim|send message|kirim pesan)$/i.test(norm((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('data-tooltip')||'')+' '+(b.getAttribute('title')||''))) );};"
       + "window.__shGeminiSend=async function(text,timeout){const ed=editor();if(!ed){StreamHubGemini.onError('Kolom pesan Gemini hilang sebelum batch dikirim.');return;}"
