@@ -36,7 +36,22 @@ public final class SnifferNetShortTest {
         check("observed request headers are retained", selected == null ? null : selected.headers.get("Accept"), "*/*");
         check("explicit MIME request does not issue a Range size probe", Warp.connectCalls, 0);
 
-        System.out.println(failures == 0 ? "all NetShort MP4 expectations pass" : failures + " NetShort MP4 expectation(s) failed");
+        // Streamtape exposes its media through an extensionless get_video endpoint.
+        // It is a progressive MP4 only on the Streamtape host and when confirmed by the HTML5 bridge.
+        String streamtape = "https://streamtape.com/get_video?id=sample-file&expires=1798269753&token=signed-token";
+        Sniffer streamtapeSniffer = new Sniffer(generation -> { }, generation -> { });
+        streamtapeSniffer.page(page);
+        streamtapeSniffer.html5(streamtape, Collections.singletonMap("Referer", page));
+        Handler.drain();
+        Sniffer.Hit streamtapeHit = streamtapeSniffer.best();
+        check("Streamtape get_video endpoint is recognized as MP4", Sniffer.isStreamtapeGetVideo(streamtape), true);
+        check("Streamtape URL is classified as MP4", Sniffer.isMp4(streamtape), true);
+        check("Streamtape signed query is preserved", streamtapeHit == null ? null : streamtapeHit.url, streamtape);
+        check("Streamtape HTML5 source reaches MP4 handoff", streamtapeHit == null ? null : streamtapeHit.mp4, true);
+        check("unrelated get_video endpoint is not classified as MP4",
+            Sniffer.isMp4("https://cdn.example/get_video?id=sample-file"), false);
+
+        System.out.println(failures == 0 ? "all NetShort / Streamtape MP4 expectations pass" : failures + " media expectation(s) failed");
         if (failures > 0) System.exit(1);
     }
 }
