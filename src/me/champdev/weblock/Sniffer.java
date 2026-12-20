@@ -105,8 +105,10 @@ final class Sniffer {
     /** Another episode is coming: forget the current stream but ignore it (its playlists, its folder) until a different one shows up. */
     synchronized void switching() {
         stale.clear();
-        for (Hit h : manifests) stale.add(path(h.url));
-        if (!handed.isEmpty()) stale.add(handed);
+        // Remember exact requests, including their query strings. A server switch may reuse
+        // the same CDN path with a fresh signed token; path-only matching rejects that new stream.
+        for (Hit h : manifests) stale.add(h.url);
+        if (last != null) stale.add(last.url);
         staleAt = System.currentTimeMillis();
         fresh();
     }
@@ -114,12 +116,9 @@ final class Sniffer {
     private boolean isStale(String url) {
         if (stale.isEmpty()) return false;
         if (System.currentTimeMillis() - staleAt > 90000) { stale.clear(); return false; }
-        String p = path(url);
-        for (String s : stale) {
-            if (!s.endsWith("/")) { if (s.equals(p)) return true; }
-            // a folder counts only when it is a directory or more below the host (a host root would block every stream there)
-            else if (p.startsWith(s) && s.indexOf('/', s.indexOf("//") + 2) < s.length() - 1) return true;
-        }
+        // Block only the exact old signed URL. Do not treat a new token on the same
+        // host/path as the old stream, and do not block an entirely different server.
+        for (String old : stale) if (old.equals(url)) return true;
         return false;
     }
 
