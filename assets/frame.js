@@ -898,3 +898,145 @@
     if (++ticks >= 90) clearInterval(timer);
   }, 1000);
 })();
+// BEGIN NetShort API response discovery
+
+(() => {
+  if (window.__shNetShortApiHook) return;
+  window.__shNetShortApiHook = true;
+
+  const MAX_RESPONSE_CHARS = 1024 * 1024;
+  const MAX_URL_LENGTH = 8192;
+  const offered = new Set();
+
+  // Watch only the known NetShort API endpoint. Other providers and site requests are untouched.
+  const isNetShortApi = value => {
+    try {
+      const raw = typeof value === 'string' ? value : value && value.url;
+      if (!raw) return false;
+      const url = new URL(String(raw), location.href);
+      return url.protocol === 'https:' &&
+        url.hostname.toLowerCase() === 'api.reelfren.net' &&
+        url.pathname === '/api/video' &&
+        String(url.searchParams.get('provider') || '').toLowerCase() === 'netshort';
+    } catch (e) {
+      return false;
+    }
+  };
+
+  // Validate with URL, but pass the original string onward: never rebuild or normalize a signed CDN URL.
+  const offerUrl = value => {
+    if (typeof value !== 'string' || value.length > MAX_URL_LENGTH) return;
+    const raw = value.trim();
+    if (!/^https?:\/\//i.test(raw) || offered.has(raw)) return;
+    try {
+      const url = new URL(raw);
+      const mime = String(url.searchParams.get('mime_type') || '').trim().toLowerCase();
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') ||
+          url.hostname.toLowerCase() !== 'ns-aws-cdn.netshort.com' ||
+          (mime !== 'video_mp4' && mime !== 'video/mp4')) return;
+      offered.add(raw);
+      if (offered.size > 12) {
+        const first = offered.values().next().value;
+        if (first) offered.delete(first);
+      }
+      const bridge = window.AnantPlay;
+      if (bridge && typeof bridge.html5 === 'function')
+        bridge.html5(raw, 'video/mp4', location.href);
+    } catch (e) { }
+  };
+
+  const scanValue = (value, depth, seen, budget) => {
+    if (depth > 12 || budget.count++ > 5000 || value == null) return;
+    if (typeof value === 'string') {
+      if (value.length > MAX_RESPONSE_CHARS) return;
+      const raw = value.trim();
+      if (/^https?:\/\//i.test(raw)) offerUrl(raw);
+      else if (/^[\[{]/.test(raw)) {
+        try { scanValue(JSON.parse(raw), depth + 1, seen, budget); } catch (e) { }
+      }
+      // Also handle an URL embedded in a response string, including JSON-escaped slashes.
+      const normalized = value.replace(/\\\//g, '/');
+      const pattern = /https?:\/\/[^\s"'<>\\]+/gi;
+      let match, found = 0;
+      while ((match = pattern.exec(normalized)) && found++ < 24)
+        offerUrl(match[0].replace(/[),.;\]}]+$/, ''));
+      return;
+    }
+    if (typeof value !== 'object') return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    let keys;
+    try { keys = Object.keys(value).slice(0, 5000); } catch (e) { return; }
+    for (const key of keys) {
+      try { scanValue(value[key], depth + 1, seen, budget); } catch (e) { }
+    }
+  };
+
+  const scanText = text => {
+    if (typeof text !== 'string' || text.length === 0 || text.length > MAX_RESPONSE_CHARS) return;
+    try {
+      scanValue(JSON.parse(text), 0, new WeakSet(), { count: 0 });
+    } catch (e) {
+      scanValue(text, 0, new WeakSet(), { count: 0 });
+    }
+  };
+
+  // Fetch: inspect a clone only. Return the page's original Promise unchanged.
+  try {
+    const originalFetch = window.fetch;
+    if (typeof originalFetch === 'function') {
+      window.fetch = function () {
+        const args = arguments;
+        const target = isNetShortApi(args[0]);
+        const result = Reflect.apply(originalFetch, this, args);
+        if (target && result && typeof result.then === 'function') {
+          result.then(response => {
+            try {
+              const status = Number(response && response.status || 0);
+              if (!response || (status && (status < 200 || status >= 300)) ||
+                  typeof response.clone !== 'function') return;
+              const length = Number(response.headers && response.headers.get('content-length') || 0);
+              if (length > MAX_RESPONSE_CHARS) return;
+              response.clone().text().then(scanText).catch(() => { });
+            } catch (e) { }
+          }, () => { });
+        }
+        return result;
+      };
+    }
+  } catch (e) { }
+
+  // XHR: add a passive load listener for the same API only; do not change open/send arguments or results.
+  try {
+    const XHR = window.XMLHttpRequest;
+    const proto = XHR && XHR.prototype;
+    if (proto && typeof proto.open === 'function' && typeof proto.send === 'function') {
+      const originalOpen = proto.open;
+      const originalSend = proto.send;
+      proto.open = function () {
+        this.__shNetShortApiUrl = isNetShortApi(arguments[1]) ? String(arguments[1]) : '';
+        return Reflect.apply(originalOpen, this, arguments);
+      };
+      proto.send = function () {
+        if (this.__shNetShortApiUrl && typeof this.addEventListener === 'function') {
+          const xhr = this;
+          try {
+            xhr.addEventListener('load', function () {
+              try {
+                const status = Number(xhr.status || 0);
+                if (status && (status < 200 || status >= 300)) return;
+                if (xhr.responseType === 'json') scanValue(xhr.response, 0, new WeakSet(), { count: 0 });
+                else if (xhr.responseType === '' || xhr.responseType === 'text') {
+                  const body = xhr.responseText;
+                  if (typeof body === 'string' && body.length <= MAX_RESPONSE_CHARS) scanText(body);
+                }
+              } catch (e) { }
+            }, { once: true });
+          } catch (e) { }
+        }
+        return Reflect.apply(originalSend, this, arguments);
+      };
+    }
+  } catch (e) { }
+})();
+// END NetShort API response discovery
