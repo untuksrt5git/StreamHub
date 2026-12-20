@@ -71,6 +71,12 @@ const doodBlob = runHtml5Scanner('blob:https://doodstream.com/player/session', '
 assert.equal(doodBlob.length, 1, 'DoodStream tokenized source is recovered from source element when currentSrc is blob');
 assert.equal(doodBlob[0].url, doodUrl, 'DoodStream source-element token URL is preserved');
 
+const doodMp4Source = 'https://cdn-video.example/direct/video.mp4?token=mp4-token&expires=456';
+const doodMp4Blob = runHtml5Scanner('blob:https://doodstream.com/player/session', 'doodstream.com', '', doodMp4Source);
+assert.equal(doodMp4Blob.length, 1, 'DoodStream .mp4 source element is recovered when currentSrc is blob');
+assert.equal(doodMp4Blob[0].url, doodMp4Source, 'DoodStream .mp4 source URL is preserved');
+assert.equal(doodMp4Blob[0].type, 'video/mp4', 'DoodStream .mp4 source type is retained');
+
 const unrelatedToken = runHtml5Scanner('https://cdn.example/opaque?token=not-dood', 'other-stream.example');
 assert.equal(unrelatedToken.length, 0, 'tokenized extensionless URL on unrelated pages is ignored');
 
