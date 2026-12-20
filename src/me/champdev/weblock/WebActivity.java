@@ -732,7 +732,12 @@ public class WebActivity extends Activity {
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
-                if (!java.util.Objects.equals(bridgeUrl, url)) {
+                if (reload) {
+                    // A deliberate page refresh is a new capture window, not an episode/server switch.
+                    // Re-allow the same media URL so the native-player shortcut can return.
+                    sniffer.reload(url);
+                    rotateBridgeToken(web, url);
+                } else if (!java.util.Objects.equals(bridgeUrl, url)) {
                     cancelCaptureCallbacks();
                     cancelPageActionCallbacks();
                     cancelOpeningGiveUp();
@@ -2512,8 +2517,9 @@ public class WebActivity extends Activity {
 
     private void handlePlayerReturn() {
         if (!pendingPlayerResult || !resumed || !pageReady || !webCallbackActive(web)) return;
-        boolean valid = awaitingPlayerResult && playerReturnUrl != null
-            && java.util.Objects.equals(playerReturnUrl, web.getUrl())
+        boolean sameReturnPage = awaitingPlayerResult && playerReturnUrl != null
+            && samePage(web, playerReturnUrl);
+        boolean valid = sameReturnPage
             && playerReturnSeason == getIntent().getIntExtra("season", 0)
             && playerReturnEpisode == getIntent().getIntExtra("episode", 0)
             && !pageError;
@@ -2521,8 +2527,9 @@ public class WebActivity extends Activity {
         awaitingPlayerResult = pendingPlayerResult = pendingPlayerResume = false;
         playerReturnUrl = null;
         playerReturnSeason = playerReturnEpisode = 0;
+        if (sameReturnPage && sniffer.has() && nativePlayButton != null)
+            nativePlayButton.setVisibility(View.VISIBLE);
         if (!valid) return;
-        if (sniffer.has() && nativePlayButton != null) nativePlayButton.setVisibility(View.VISIBLE);
         getIntent().removeExtra("season");
         getIntent().removeExtra("episode");
         web.evaluateJavascript(CHIP, null);
