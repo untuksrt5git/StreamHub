@@ -902,9 +902,9 @@
         const nodes = document.querySelectorAll('#norobotlink, #robotlink, #videolink, #ideoolink, #ideoooolink');
         for (const node of nodes) {
           const text = String(node.textContent || node.innerText || '').replace(/\\\//g, '/');
-          const match = /(?:https?:)?\\/\\/[a-z0-9.-]+\\/get_video\\?[^\\s"'<>]+/i.exec(text);
+          const match = /(?:https?:)?\/\/[a-z0-9.-]+\/get_video\?[^\s"'<>]+/i.exec(text);
           if (!match) continue;
-          const url = absolute(match[0].replace(/[),.;\\]}]+$/, ''));
+          const url = absolute(match[0].replace(/[),.;\]}]+$/, ''));
           if (!/^https?:/i.test(url) || seen.has(url)) continue;
           const mediaUrl = new URL(url);
           const mediaHost = mediaUrl.hostname.toLowerCase();
