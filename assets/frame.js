@@ -893,6 +893,29 @@
         : hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
       if (seen.size >= 8) break;
     }
+
+    // Some Streamtape player versions keep the ready-to-play get_video URL in a hidden link node
+    // instead of assigning it directly to video.src. Read it only on the Streamtape host.
+    try {
+      const pageHost = location.hostname.toLowerCase();
+      if (pageHost === 'streamtape.com' || pageHost.endsWith('.streamtape.com')) {
+        const nodes = document.querySelectorAll('#norobotlink, #robotlink, #videolink, #ideoolink, #ideoooolink');
+        for (const node of nodes) {
+          const text = String(node.textContent || node.innerText || '').replace(/\\\//g, '/');
+          const match = /(?:https?:)?\\/\\/[a-z0-9.-]+\\/get_video\\?[^\\s"'<>]+/i.exec(text);
+          if (!match) continue;
+          const url = absolute(match[0].replace(/[),.;\\]}]+$/, ''));
+          if (!/^https?:/i.test(url) || seen.has(url)) continue;
+          const mediaUrl = new URL(url);
+          const mediaHost = mediaUrl.hostname.toLowerCase();
+          if ((mediaHost !== 'streamtape.com' && !mediaHost.endsWith('.streamtape.com')) ||
+              mediaUrl.pathname.toLowerCase() !== '/get_video' || !mediaUrl.search) continue;
+          seen.add(url);
+          AnantPlay.html5(url, 'video/mp4', location.href);
+          if (seen.size >= 8) break;
+        }
+      }
+    } catch (e) { }
   };
 
   document.addEventListener('loadedmetadata', () => { try { harvest(); } catch (e) { } }, true);
