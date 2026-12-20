@@ -1481,6 +1481,7 @@ public class PlayerActivity extends Activity {
             ? MimeTypes.APPLICATION_MPD
             : mediaPath.endsWith(".m3u8") || declaredMime.contains("mpegurl") || declaredMime.contains("m3u8") ? MimeTypes.APPLICATION_M3U8
             : mediaPath.endsWith(".mpd") ? MimeTypes.APPLICATION_MPD
+            : declaredMime.equals(MimeTypes.VIDEO_MP4) ? MimeTypes.VIDEO_MP4
             : mediaPath.endsWith(".flv") || declaredMime.contains("x-flv") ? MimeTypes.VIDEO_FLV
             : mediaPath.endsWith(".ts") || declaredMime.contains("mp2t") ? MimeTypes.VIDEO_MP2T
             : "";
