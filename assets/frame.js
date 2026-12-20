@@ -1078,48 +1078,66 @@
 // BEGIN LuluStream HLS response discovery
 (() => {
   if (window.__shLuluHlsHook) return;
-  const host = String(location.hostname || '').toLowerCase();
-  const isLuluHost = host === 'lulustream.com' || host.endsWith('.lulustream.com')
-    || host === 'luluvdo.com' || host.endsWith('.luluvdo.com')
-    || host === 'luluvid.com' || host.endsWith('.luluvid.com')
-    || host === 'lulu.st' || host.endsWith('.lulu.st');
-  if (!isLuluHost) return;
+  const luluHost = host => {
+    host = String(host || '').toLowerCase();
+    return host === 'lulustream.com' || host.endsWith('.lulustream.com')
+      || host === 'luluvdo.com' || host.endsWith('.luluvdo.com')
+      || host === 'luluvdoo.com' || host.endsWith('.luluvdoo.com')
+      || host === 'luluvid.com' || host.endsWith('.luluvid.com')
+      || host === 'lulu.st' || host.endsWith('.lulu.st')
+      || host === 'kinoger.pw' || host.endsWith('.kinoger.pw');
+  };
+  if (!luluHost(location.hostname)) return;
   window.__shLuluHlsHook = true;
 
   const MAX_RESPONSE_CHARS = 1024 * 1024;
   const offered = new Set();
-  const offer = value => {
+
+  const offer = (value, responseUrl) => {
     if (typeof value !== 'string' || value.length > 8192) return;
-    const raw = value.trim();
-    if (!/^https?:\/\//i.test(raw) || offered.has(raw)) return;
+    const raw = value.trim().replace(/\\\//g, '/').replace(/&amp;/gi, '&');
+    if (!raw || offered.has(raw)) return;
     try {
-      const url = new URL(raw);
+      const base = responseUrl || location.href;
+      const url = new URL(raw, base);
+      const path = url.pathname.toLowerCase();
+      // Lulu's JWPlayer script exposes HLS as .m3u8, and some mirrors use master.txt.
       if ((url.protocol !== 'https:' && url.protocol !== 'http:') ||
-          !/\.m3u8$/i.test(url.pathname)) return;
+          !(path.endsWith('.m3u8') || /(?:^|\/)master\.txt$/.test(path))) return;
       offered.add(raw);
-      if (offered.size > 12) {
+      if (offered.size > 16) {
         const first = offered.values().next().value;
         if (first) offered.delete(first);
       }
       const bridge = window.AnantPlay;
       if (bridge && typeof bridge.stream === 'function')
-        bridge.stream(raw, false, location.href,
+        bridge.stream(url.href, false, location.href,
           url.origin !== location.origin ? location.origin : '');
     } catch (e) { }
   };
 
-  const scan = (value, depth, seen, budget) => {
+  const scanString = (value, responseUrl) => {
+    if (typeof value !== 'string' || value.length > MAX_RESPONSE_CHARS) return;
+    const text = value.replace(/\\\//g, '/').replace(/&amp;/gi, '&');
+    // Absolute, protocol-relative and root-relative media URLs.
+    const absoluteOrRoot = /(?:(?:https?:)?\/\/|\/)[^\s"'<>\\]+?(?:\.m3u8|master\.txt)(?:\?[^\s"'<>\\]*)?/gi;
+    let match, found = 0;
+    while ((match = absoluteOrRoot.exec(text)) && found++ < 48)
+      offer(match[0].replace(/[),.;\]}]+$/, ''), responseUrl);
+    // JWPlayer can use a path without the leading slash in its "file" property.
+    const quoted = /["']([^"'<>\\\s]{1,8192}?(?:\.m3u8|master\.txt)(?:\?[^"'<>\\\s]*)?)["']/gi;
+    while ((match = quoted.exec(text)) && found++ < 64)
+      offer(match[1].replace(/[),.;\]}]+$/, ''), responseUrl);
+  };
+
+  const scan = (value, responseUrl, depth, seen, budget) => {
     if (depth > 12 || budget.count++ > 5000 || value == null) return;
     if (typeof value === 'string') {
       if (value.length > MAX_RESPONSE_CHARS) return;
-      const normalized = value.replace(/\\\//g, '/');
-      const pattern = /https?:\/\/[^\s"'<>\\]+/gi;
-      let match, found = 0;
-      while ((match = pattern.exec(normalized)) && found++ < 32)
-        offer(match[0].replace(/[),.;\]}]+$/, ''));
+      scanString(value, responseUrl);
       const trimmed = value.trim();
       if (/^[\[{]/.test(trimmed)) {
-        try { scan(JSON.parse(trimmed), depth + 1, seen, budget); } catch (e) { }
+        try { scan(JSON.parse(trimmed), responseUrl, depth + 1, seen, budget); } catch (e) { }
       }
       return;
     }
@@ -1128,33 +1146,47 @@
     let keys;
     try { keys = Object.keys(value).slice(0, 5000); } catch (e) { return; }
     for (const key of keys) {
-      try { scan(value[key], depth + 1, seen, budget); } catch (e) { }
+      try { scan(value[key], responseUrl, depth + 1, seen, budget); } catch (e) { }
     }
   };
-  const scanText = value => {
-    if (typeof value !== 'string' || value.length > MAX_RESPONSE_CHARS) return;
-    try { scan(JSON.parse(value), 0, new WeakSet(), { count: 0 }); }
-    catch (e) { scan(value, 0, new WeakSet(), { count: 0 }); }
+
+  const scanText = (text, responseUrl) => {
+    if (typeof text !== 'string' || !text.length || text.length > MAX_RESPONSE_CHARS) return;
+    try { scan(JSON.parse(text), responseUrl, 0, new WeakSet(), { count: 0 }); }
+    catch (e) { scan(text, responseUrl, 0, new WeakSet(), { count: 0 }); }
   };
 
-  // Only inspect cloned JSON/text responses; the page's original response and playback flow are untouched.
+  // Current LuluStream embeds submit a form to /dl (op=embed, file_code, auto=1, referer).
+  // The response contains a vplayer/JWPlayer script; observe only that POST response.
+  const isLuluPost = (input, init) => {
+    try {
+      const raw = typeof input === 'string' ? input : input && input.url;
+      if (!raw) return false;
+      const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method !== 'POST') return false;
+      const url = new URL(String(raw), location.href);
+      return luluHost(url.hostname) && url.pathname.replace(/\/+$/, '').toLowerCase() === '/dl';
+    } catch (e) {
+      return false;
+    }
+  };
+
   try {
     const originalFetch = window.fetch;
     if (typeof originalFetch === 'function') {
       window.fetch = function () {
+        const target = isLuluPost(arguments[0], arguments[1]);
         const result = Reflect.apply(originalFetch, this, arguments);
-        if (result && typeof result.then === 'function') {
+        if (target && result && typeof result.then === 'function') {
           result.then(response => {
             try {
               const status = Number(response && response.status || 0);
               if (!response || (status && (status < 200 || status >= 300)) ||
                   typeof response.clone !== 'function') return;
-              const headers = response.headers;
-              const type = String(headers && headers.get('content-type') || '');
-              const length = Number(headers && headers.get('content-length') || 0);
-              if (length > MAX_RESPONSE_CHARS ||
-                  !/(json|javascript|text\/)/i.test(type)) return;
-              response.clone().text().then(scanText).catch(() => { });
+              const length = Number(response.headers && response.headers.get('content-length') || 0);
+              if (length > MAX_RESPONSE_CHARS) return;
+              const responseUrl = response.url || location.href;
+              response.clone().text().then(text => scanText(text, responseUrl)).catch(() => { });
             } catch (e) { }
           }, () => { });
         }
@@ -1169,21 +1201,32 @@
       const originalOpen = proto.open;
       const originalSend = proto.send;
       proto.open = function () {
-        this.__shLuluHlsScan = true;
+        const method = String(arguments[0] || 'GET').toUpperCase();
+        const raw = arguments[1];
+        let target = false;
+        try {
+          const url = new URL(String(raw), location.href);
+          target = method === 'POST' && luluHost(url.hostname)
+            && url.pathname.replace(/\/+$/, '').toLowerCase() === '/dl';
+        } catch (e) { }
+        this.__shLuluPostTarget = target;
         return Reflect.apply(originalOpen, this, arguments);
       };
       proto.send = function () {
-        if (this.__shLuluHlsScan && typeof this.addEventListener === 'function') {
+        if (this.__shLuluPostTarget && typeof this.addEventListener === 'function') {
           const xhr = this;
           try {
             xhr.addEventListener('load', function () {
               try {
                 const status = Number(xhr.status || 0);
                 if (status && (status < 200 || status >= 300)) return;
-                if (xhr.responseType === 'json') scan(xhr.response, 0, new WeakSet(), { count: 0 });
-                else if (xhr.responseType === '' || xhr.responseType === 'text') scanText(xhr.responseText);
-                else if (xhr.responseType === 'arraybuffer' && xhr.response && xhr.response.byteLength <= MAX_RESPONSE_CHARS)
-                  scanText(new TextDecoder().decode(xhr.response));
+                const responseUrl = xhr.responseURL || location.href;
+                if (xhr.responseType === 'json')
+                  scan(xhr.response, responseUrl, 0, new WeakSet(), { count: 0 });
+                else if (xhr.responseType === '' || xhr.responseType === 'text')
+                  scanText(xhr.responseText, responseUrl);
+                else if (xhr.responseType === 'document' && xhr.responseXML)
+                  scanText(xhr.responseXML.documentElement && xhr.responseXML.documentElement.outerHTML, responseUrl);
               } catch (e) { }
             }, { once: true });
           } catch (e) { }
