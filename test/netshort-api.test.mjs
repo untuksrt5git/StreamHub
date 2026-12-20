@@ -81,7 +81,7 @@ const window = {
     return originalFetchPromise;
   }
 };
-const location = { href: pageUrl };
+const location = { href: pageUrl, hostname: 'reelfren.net' };
 
 vm.runInNewContext(hookSource, {
   window,
@@ -134,5 +134,34 @@ ignoredXhr.open('GET', wrongProviderUrl);
 ignoredXhr.response = { url: 'https://ns-aws-cdn.netshort.com/ignored?mime_type=video_mp4' };
 ignoredXhr.send();
 assert.equal(offered.length, 2, 'non-NetShort XHR request is ignored');
+
+
+class UnscopedXHR {
+  open() { return 'native-open'; }
+  send() { return 'native-send'; }
+}
+const unrelatedWindow = {
+  XMLHttpRequest: UnscopedXHR,
+  fetch() { return Promise.resolve(null); }
+};
+const unrelatedFetch = unrelatedWindow.fetch;
+const unrelatedOpen = UnscopedXHR.prototype.open;
+const unrelatedSend = UnscopedXHR.prototype.send;
+vm.runInNewContext(hookSource, {
+  window: unrelatedWindow,
+  location: { href: 'https://other-streaming.example/watch', hostname: 'other-streaming.example' },
+  URL,
+  Reflect,
+  Promise,
+  WeakSet,
+  Set,
+  Number,
+  String,
+  Object,
+  RegExp
+});
+assert.equal(unrelatedWindow.fetch, unrelatedFetch, 'fetch is not wrapped on unrelated sites');
+assert.equal(UnscopedXHR.prototype.open, unrelatedOpen, 'XHR open is not wrapped on unrelated sites');
+assert.equal(UnscopedXHR.prototype.send, unrelatedSend, 'XHR send is not wrapped on unrelated sites');
 
 console.log('all NetShort API response discovery expectations pass');
