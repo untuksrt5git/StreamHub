@@ -92,6 +92,11 @@ public final class SnifferNetShortTest {
         check("token alone is not enough without video/range headers",
             Sniffer.isOpaquePlayerVideoRequest(doodCdn,
                 java.util.Collections.singletonMap("Referer", doodReferer)), false);
+        java.util.Map<String, String> acceptVideoHeaders = new java.util.HashMap<>();
+        acceptVideoHeaders.put("Referer", doodReferer);
+        acceptVideoHeaders.put("Accept", "video/mp4,*/*");
+        check("video Accept header can identify the tokenized player request",
+            Sniffer.isOpaquePlayerVideoRequest(doodCdn, acceptVideoHeaders), true);
         check("video request without token is not treated as opaque MP4",
             Sniffer.isOpaquePlayerVideoRequest("https://cdn-video.example/opaque/movie",
                 doodHeaders), false);
