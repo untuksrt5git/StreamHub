@@ -74,7 +74,7 @@ public class PlayerActivity extends Activity {
     static long carryMs, carryAt;
     static String carryIdentity = "";
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
-    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9;
+    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9, REQ_GEMINI_TRANSLATE = 10;
     String casting;                  // the TV this video was sent to, while the phone is its remote
     static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f};
     static final int GESTURE_BAR_DP = 140;
@@ -83,6 +83,7 @@ public class PlayerActivity extends Activity {
     // Invalidates delayed work when the active media item is replaced or reconfigured.
     int playbackGeneration;
     int zimubabaGeneration = -1;
+    java.io.File lastSubtitleFile, originalSubtitleFile;
     boolean sessionEnding;
     long historySessionToken;
     int subtitleRequestGeneration, syncGeneration = -1, castRequest;
@@ -2562,6 +2563,16 @@ public class PlayerActivity extends Activity {
             acts.add(() -> startActivity(new android.content.Intent(this, DownloadsActivity.class)));
             icons.add(R.drawable.ic_download);
         }
+        if (lastSubtitleFile != null && lastSubtitleFile.isFile()) {
+            labels.add("Terjemahkan subtitle ke Indonesia (Gemini)");
+            acts.add(this::translateCurrentSubtitle);
+            icons.add(R.drawable.ic_p_subs);
+        }
+        if (originalSubtitleFile != null && originalSubtitleFile.isFile()) {
+            labels.add("Gunakan subtitle asli");
+            acts.add(() -> installLocalSubtitle(Uri.fromFile(originalSubtitleFile)));
+            icons.add(R.drawable.ic_p_subs);
+        }
         labels.add(App.t(R.string.player_zoom_now, App.t(ZOOMS[zoom])));
         acts.add(this::cycleZoom);
         icons.add(R.drawable.ic_p_zoom);
@@ -3674,6 +3685,16 @@ public class PlayerActivity extends Activity {
         catch (Exception e) { say("Pemilih file tidak tersedia pada perangkat ini"); }
     }
 
+    private void translateCurrentSubtitle() {
+        if (!playerUiActive() || lastSubtitleFile == null || !lastSubtitleFile.isFile()) {
+            say("File subtitle belum tersedia");
+            return;
+        }
+        Intent in = new Intent(this, GeminiSubtitleActivity.class);
+        in.putExtra(GeminiSubtitleActivity.EXTRA_INPUT, lastSubtitleFile.getAbsolutePath());
+        startActivityForResult(in, REQ_GEMINI_TRANSLATE);
+    }
+
     private void installLocalSubtitle(Uri uri) {
         if (uri == null || !playerUiActive()) return;
         final int expectedGeneration = playbackGeneration;
@@ -3712,6 +3733,7 @@ public class PlayerActivity extends Activity {
                         ready.delete();
                         return;
                     }
+                    lastSubtitleFile = ready;
                     String mime = ext.equals("vtt") ? MimeTypes.TEXT_VTT
                         : ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
                     subList.removeIf(sc -> "local-upload".equals(sc.id) || "opensubtitles".equals(sc.id));
@@ -3758,6 +3780,24 @@ public class PlayerActivity extends Activity {
                             installLocalSubtitle(Uri.fromFile(downloaded));
                         else say("Subtitle Zimubaba tidak valid");
                     } catch (IOException e) { say("Subtitle Zimubaba tidak valid"); }
+                }
+            }
+            return;
+        }
+        if (req == REQ_GEMINI_TRANSLATE) {
+            if (res == RESULT_OK && data != null && playerUiActive()) {
+                String path = data.getStringExtra(GeminiSubtitleActivity.EXTRA_OUTPUT);
+                if (path != null) {
+                    java.io.File translated = new java.io.File(path);
+                    java.io.File allowedDir = new java.io.File(getCacheDir(), "translated-subs");
+                    try {
+                        String allowed = allowedDir.getCanonicalPath() + java.io.File.separator;
+                        if (translated.isFile() && translated.getCanonicalPath().startsWith(allowed)) {
+                            originalSubtitleFile = lastSubtitleFile;
+                            installLocalSubtitle(Uri.fromFile(translated));
+                            say("Subtitle Indonesia berhasil dipasang");
+                        } else say("Hasil terjemahan tidak valid");
+                    } catch (IOException e) { say("Hasil terjemahan tidak valid"); }
                 }
             }
             return;
