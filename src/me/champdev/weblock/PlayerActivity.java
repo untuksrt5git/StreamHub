@@ -2898,19 +2898,34 @@ public class PlayerActivity extends Activity {
         return getIntent().hasExtra("pageTitle") && player != null && !player.isCurrentMediaItemLive();
     }
 
-    /** Search: pick a language (the one picked last, the device's and English first), then a file in it. */
+    /** Pick the built-in subtitle index or open the additional Zimubaba web search. */
     void searchSubs() {
         if (!playerUiActive()) return;
         final ExoPlayer expectedPlayer = player;
         final int expectedGeneration = playbackGeneration;
+        sheet("Sumber pencarian subtitle", new String[]{"OpenSubtitles", "Zimubaba.xyz"}, (d, source) -> {
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+            if (source == 1) {
+                String root = "https://zimubaba.xyz/";
+                startActivity(WebActivity.open(this, "Zimubaba.xyz", root, root));
+                return;
+            }
+            if (source != 0) return;
+            searchOpenSubtitlesLanguage(expectedPlayer, expectedGeneration);
+        });
+    }
+
+    /** Existing native search: choose language, then a matching subtitle release. */
+    private void searchOpenSubtitlesLanguage(ExoPlayer expectedPlayer, int expectedGeneration) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
         List<String> codes = Subs.languages(), names = new ArrayList<>();
         for (String c : codes) names.add(Subs.language(c));
         sheet(App.t(R.string.player_subs_language), names.toArray(new String[0]), (d, i) -> {
-                if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration
-                        || i < 0 || i >= codes.size()) return;
-                say(App.t(R.string.player_searching_subs));
-                findSubs(codes.get(i), found -> pickRelease(codes.get(i), found), true);
-            });
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration
+                    || i < 0 || i >= codes.size()) return;
+            say(App.t(R.string.player_searching_subs));
+            findSubs(codes.get(i), found -> pickRelease(codes.get(i), found), true);
+        });
     }
 
     /** The files in one language for what is playing go to `then` (main thread) when there are any; `loud` says why when there are none. */
