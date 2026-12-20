@@ -51,7 +51,60 @@ public final class SnifferNetShortTest {
         check("unrelated get_video endpoint is not classified as MP4",
             Sniffer.isMp4("https://cdn.example/get_video?id=sample-file"), false);
 
-        System.out.println(failures == 0 ? "all NetShort / Streamtape MP4 expectations pass" : failures + " media expectation(s) failed");
+        // LuluStream sometimes publishes HLS as master.txt rather than master.m3u8.
+        Sniffer luluHls = new Sniffer(generation -> { }, generation -> { });
+        String masterTxt = "https://media.example/lulu/hls/master.txt?token=playlist-token";
+        luluHls.page("https://luluvdo.com/e/sample-id");
+        luluHls.request(masterTxt, Collections.singletonMap("Referer", "https://luluvdo.com/e/sample-id"));
+        Handler.drain();
+        Sniffer.Hit luluHlsHit = luluHls.best();
+        check("Lulu master.txt is detected as HLS", luluHlsHit == null ? null : luluHlsHit.url, masterTxt);
+        check("Lulu master.txt keeps HLS classification", luluHlsHit == null ? null : luluHlsHit.master, true);
+        check("master.txt is recognized as a media path", Sniffer.path(masterTxt).endsWith("/master.txt"), true);
+
+        // Tokenized extensionless MP4 requests are accepted only with a trusted player Referer
+        // and a browser video/range request signal.
+        String doodReferer = "https://doodstream.com/e/abc123";
+        String doodCdn = "https://cdn-video.example/opaque/movie?token=dood-token&expires=12345";
+        java.util.Map<String, String> doodHeaders = new java.util.HashMap<>();
+        doodHeaders.put("Referer", doodReferer);
+        doodHeaders.put("Sec-Fetch-Dest", "video");
+        check("Dood token URL from trusted video request is eligible",
+            Sniffer.isOpaquePlayerVideoRequest(doodCdn, doodHeaders), true);
+        Sniffer doodRequest = new Sniffer(generation -> { }, generation -> { });
+        doodRequest.page(doodReferer);
+        doodRequest.request(doodCdn, doodHeaders);
+        Handler.drain();
+        Sniffer.Hit doodHit = doodRequest.best();
+        check("Dood opaque CDN request reaches Sniffer", doodHit == null ? null : doodHit.url, doodCdn);
+        check("Dood opaque request is typed as MP4", doodHit == null ? null : doodHit.mp4, true);
+        check("Dood browser headers are kept", doodHit == null ? null : doodHit.headers.get("Referer"), doodReferer);
+
+        String luluCdn = "https://media.example/lulu/opaque.mp4?token=lulu-token";
+        java.util.Map<String, String> luluRangeHeaders = new java.util.HashMap<>();
+        luluRangeHeaders.put("Referer", "https://luluvdo.com/e/filecode");
+        luluRangeHeaders.put("Range", "bytes=0-");
+        check("Lulu token URL with Range is eligible",
+            Sniffer.isOpaquePlayerVideoRequest(luluCdn, luluRangeHeaders), true);
+        check("unrelated Referer cannot activate opaque media detection",
+            Sniffer.isOpaquePlayerVideoRequest(doodCdn,
+                java.util.Collections.singletonMap("Referer", "https://unrelated.example/watch")), false);
+        check("token alone is not enough without video/range headers",
+            Sniffer.isOpaquePlayerVideoRequest(doodCdn,
+                java.util.Collections.singletonMap("Referer", doodReferer)), false);
+        check("video request without token is not treated as opaque MP4",
+            Sniffer.isOpaquePlayerVideoRequest("https://cdn-video.example/opaque/movie",
+                doodHeaders), false);
+
+        Sniffer typedHtml5 = new Sniffer(generation -> { }, generation -> { });
+        String explicitMp4 = "https://cdn-video.example/direct/file?token=explicit";
+        typedHtml5.page(doodReferer);
+        typedHtml5.html5(explicitMp4, doodHeaders, true);
+        Handler.drain();
+        check("explicit HTML5 video/mp4 type survives an opaque URL",
+            typedHtml5.best() == null ? null : typedHtml5.best().mp4, true);
+
+        System.out.println(failures == 0 ? "all media host handoff expectations pass" : failures + " media expectation(s) failed");
         if (failures > 0) System.exit(1);
     }
 }
