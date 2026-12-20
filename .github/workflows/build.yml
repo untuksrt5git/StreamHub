@@ -86,7 +86,7 @@ jobs:
       - name: Test NetShort API response discovery
         run: node test/netshort-api.test.mjs
 
-      - name: Test LuluStream and Streamtape discovery
+      - name: Test LuluStream, DoodStream and Streamtape discovery
         run: node test/lulu-streamtape.test.mjs
 
       - name: Test Nuvio network guard
