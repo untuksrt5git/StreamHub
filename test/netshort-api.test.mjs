@@ -111,16 +111,8 @@ assert.equal(offered[0].type, 'video/mp4', 'fetch candidate is marked as MP4');
 assert.equal(offered[0].page, pageUrl, 'fetch candidate retains the watch page as referer context');
 
 // A request to a different provider must not be inspected, even if its JSON contains a matching CDN URL.
-const unrelatedPromise = Promise.resolve({
-  status: 200,
-  headers: { get: () => 'application/json' },
-  clone: () => ({ text: () => Promise.resolve(JSON.stringify({ url: xhrUrl })) })
-});
-window.fetch = function (input) {
-  originalFetchPromise = unrelatedPromise;
-  return unrelatedPromise;
-};
-await window.fetch(wrongProviderUrl);
+const unrelatedPromise = window.fetch(wrongProviderUrl);
+await unrelatedPromise;
 await new Promise(resolve => setTimeout(resolve, 0));
 assert.equal(offered.length, 1, 'a non-NetShort provider response is ignored');
 
