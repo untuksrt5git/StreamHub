@@ -36,6 +36,16 @@ public final class SnifferNetShortTest {
         check("observed request headers are retained", selected == null ? null : selected.headers.get("Accept"), "*/*");
         check("explicit MIME request does not issue a Range size probe", Warp.connectCalls, 0);
 
+        // A full refresh of the same page after native hand-off must allow the
+        // identical signed media URL to be captured again (not classified stale).
+        sniffer.handedOff(selected);
+        sniffer.navigate(page);
+        sniffer.request(netshort, Collections.singletonMap("Accept", "*/*"));
+        Handler.drain();
+        check("same-page refresh offers the same stream again", offered[0], 2);
+        check("same-page refresh re-captures identical media URL",
+            sniffer.best() == null ? null : sniffer.best().url, netshort);
+
         // Streamtape exposes its media through an extensionless get_video endpoint.
         // It is a progressive MP4 only on the Streamtape host and when confirmed by the HTML5 bridge.
         String streamtape = "https://streamtape.com/get_video?id=sample-file&expires=1798269753&token=signed-token";
