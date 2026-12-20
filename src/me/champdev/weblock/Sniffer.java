@@ -12,12 +12,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 final class Sniffer {
     static final class Hit {
         final String url;
-        final boolean dash, master;
+        final boolean dash, master, mp4;
         final Map<String, String> headers;
 
         Hit(String url, boolean dash, Map<String, String> headers) {
             this.url = url;
             this.dash = dash;
+            this.mp4 = isMp4(url);
             // by the file's name, not the whole address: a show called "MasterChef" in the folder made every quality a "master"
             String p = path(url);
             this.master = !dash && p.substring(p.lastIndexOf('/') + 1).contains("master");
@@ -161,9 +162,13 @@ final class Sniffer {
     void request(String url, Map<String, String> headers, int expectedGeneration) {
         String p = path(url);
         if (generation != expectedGeneration) return;
-        if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
-        boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
+        boolean mp4 = isMp4(url);
+        if (mp4 && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
+        boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");
         if (hls || dash || flv) manifest(url, dash, headers, expectedGeneration);
+        // NetShort identifies its opaque progressive URL explicitly in the query. It is already a real media request,
+        // so do not issue a separate Range probe (which can race the signed URL/cache request).
+        else if (hasMp4Mime(url)) manifest(url, false, headers, expectedGeneration);
         else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
             if (wholeMovie(url, headers) && generation == expectedGeneration)
                 manifest(url, false, headers, expectedGeneration);
@@ -309,13 +314,17 @@ final class Sniffer {
 
     /** HLS before DASH; among HLS the newest master playlist, else the first one asked for. */
     Hit best() {
-        Hit firstHls = null, masterHls = null, firstDash = null;
+        Hit latestMp4 = null, firstHls = null, masterHls = null, firstDash = null;
         Hit[] all = manifests.toArray(new Hit[0]);
         // An empty window means there is no new stream yet. Never fall back to the
         // previous window: that is how a Shorts page can replay the first clip forever.
         int start = Math.max(0, Math.min(since, all.length));
         for (int i = start; i < all.length; i++) {
             Hit h = all[i];
+            if (h.mp4) {
+                latestMp4 = h;
+                continue;
+            }
             if (h.dash) {
                 if (firstDash == null) firstDash = h;
                 continue;
@@ -323,8 +332,10 @@ final class Sniffer {
             if (firstHls == null) firstHls = h;
             if (h.master) masterHls = h;
         }
-        // Match AnantPlay: the latest master HLS, otherwise the first HLS, otherwise DASH.
-        return masterHls != null ? masterHls : firstHls != null ? firstHls : firstDash;
+        // A MIME-confirmed progressive MP4 (including NetShort's opaque CDN URL) is an exact file stream.
+        // Prefer it over secondary manifests requested by the same page; retain the established HLS/DASH order otherwise.
+        return latestMp4 != null ? latestMp4
+            : masterHls != null ? masterHls : firstHls != null ? firstHls : firstDash;
     }
 
     List<String> subtitles() {
@@ -334,7 +345,23 @@ final class Sniffer {
     // A proxy carries the real address in its query (/proxy/hls?url=https%3A%2F%2Fcdn/.../master.m3u8): that address is the stream
     static final java.util.regex.Pattern CARRIED = java.util.regex.Pattern.compile("[?&][^=&]+=(https?(?::|%3A)[^&]+)", java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("(?i)\\.(m3u8|mpd|flv|vtt|srt)$");
+    static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("(?i)\\.(m3u8|mpd|flv|mp4|vtt|srt)$");
+
+    /** Detect progressive MP4 by its path or by the explicit MIME query used by opaque CDNs such as NetShort. */
+    static boolean isMp4(String url) {
+        return url != null && (path(url).endsWith(".mp4") || hasMp4Mime(url));
+    }
+
+    static boolean hasMp4Mime(String url) {
+        if (url == null) return false;
+        try {
+            String mime = Uri.parse(url).getQueryParameter("mime_type");
+            return mime != null && ("video_mp4".equalsIgnoreCase(mime.trim())
+                || "video/mp4".equalsIgnoreCase(mime.trim()));
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
 
     static String path(String url) {
         java.util.regex.Matcher m = CARRIED.matcher(url);
