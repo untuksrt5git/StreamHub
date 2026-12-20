@@ -347,9 +347,22 @@ final class Sniffer {
 
     static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("(?i)\\.(m3u8|mpd|flv|mp4|vtt|srt)$");
 
-    /** Detect progressive MP4 by its path or by the explicit MIME query used by opaque CDNs such as NetShort. */
+    /** Detect Streamtape's direct media endpoint only when it is used on the Streamtape host. */
+    static boolean isStreamtapeGetVideo(String url) {
+        if (url == null) return false;
+        try {
+            String host = Uri.parse(url).getHost();
+            return host != null
+                && (host.equalsIgnoreCase("streamtape.com") || host.toLowerCase(java.util.Locale.ROOT).endsWith(".streamtape.com"))
+                && path(url).endsWith("/get_video");
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /** Detect progressive MP4 by its path, explicit MIME query, or Streamtape's direct get_video endpoint. */
     static boolean isMp4(String url) {
-        return url != null && (path(url).endsWith(".mp4") || hasMp4Mime(url));
+        return url != null && (path(url).endsWith(".mp4") || hasMp4Mime(url) || isStreamtapeGetVideo(url));
     }
 
     static boolean hasMp4Mime(String url) {
