@@ -647,6 +647,11 @@ public class WebActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String url = r.getUrl().toString(), link = clickedLink();
                 String scheme = String.valueOf(r.getUrl().getScheme()).toLowerCase();
+                // In Zimubaba return mode, a directly opened subtitle file is a hand-off, not a page to render as text.
+                if (r.isForMainFrame() && subtitleReturnMode() && hasSubtitleExtension(url)) {
+                    download(url, v.getSettings().getUserAgentString(), "", "application/octet-stream", -1L);
+                    return true;
+                }
                 if ("streamhub".equals(scheme)) {
                     if (r.isForMainFrame() && "open-native".equalsIgnoreCase(r.getUrl().getHost())
                             && SystemClock.uptimeMillis() - userGestureAt <= 3000L)
@@ -987,13 +992,57 @@ public class WebActivity extends Activity {
         Sniffer.Hit h = sniffer.lastSeen();   // also the stream held back by a switch that did not happen
         if (!webCallbackActive(web) || !resumed) return;
         if (h == null) { toast(App.t(R.string.web_no_video)); return; }
+        // Some LuluStream tnmr.org manifests are signed against the exact browser User-Agent and Accept-Language.
+        // WebResourceRequest may not expose the latter, so obtain the page's actual navigator language list as a fallback.
+        if (isLuluCdn(h) && header(h.headers, "Accept-Language") == null) {
+            final WebView expectedWeb = web;
+            final int expectedGeneration = sniffer.generation();
+            expectedWeb.evaluateJavascript("JSON.stringify(Array.from(navigator.languages||[navigator.language||'']))", value -> {
+                if (!webCallbackActive(expectedWeb) || !resumed || sniffer.generation() != expectedGeneration
+                        || sniffer.lastSeen() != h) return;
+                playNative(h, acceptLanguageFromNavigator(value));
+            });
+            return;
+        }
+        playNative(h, null);
+    }
+
+    private static String acceptLanguageFromNavigator(String value) {
+        if (value == null || value.trim().isEmpty() || "null".equals(value)) return null;
+        try {
+            String json = new JSONArray("[" + value + "]").getString(0);
+            JSONArray languages = new JSONArray(json);
+            java.util.LinkedHashSet<String> unique = new java.util.LinkedHashSet<>();
+            for (int i = 0; i < languages.length() && unique.size() < 10; i++) {
+                String tag = languages.optString(i, "").trim();
+                if (tag.matches("(?i)(?:[a-z]{1,8})(?:-[a-z0-9]{1,8})*")) unique.add(tag);
+            }
+            if (unique.isEmpty()) return null;
+            StringBuilder header = new StringBuilder();
+            int i = 0;
+            for (String tag : unique) {
+                if (header.length() > 0) header.append(", ");
+                header.append(tag);
+                if (i > 0) {
+                    float quality = Math.max(0.1f, 1.0f - (i * 0.1f));
+                    header.append(";q=").append(String.format(java.util.Locale.US, "%.1f", quality));
+                }
+                i++;
+            }
+            return header.toString();
+        } catch (Exception ignored) { return null; }
+    }
+
+    private void playNative(Sniffer.Hit h, String acceptLanguageFallback) {
+        if (!webCallbackActive(web) || !resumed || h == null || sniffer.lastSeen() != h) return;
         if (isLuluCdn(h)) keepLuluPageControlsClear();
         if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
         sniffer.handedOff(h);
         if (fullscreen != null) chrome.onHideCustomView();
-        // The CDN trusts the page that embedded the player, so replay what the WebView sent for the stream (Referer, Origin)
+        // Match the WebView request identity so Lulu's signed manifest sees the same browser context.
         Map<String, String> hd = new HashMap<>();
-        hd.put("User-Agent", web.getSettings().getUserAgentString());
+        String observedUserAgent = header(h.headers, "User-Agent");
+        hd.put("User-Agent", observedUserAgent == null ? web.getSettings().getUserAgentString() : observedUserAgent);
         // Reuse the browser-like headers observed on the actual manifest request.
         // Some CDN/WAF configurations reject a bare ExoPlayer request even when
         // Referer and cookies are present. Only copy ordinary representation and
@@ -1014,12 +1063,19 @@ public class WebActivity extends Activity {
         if (ref != null) hd.put("Referer", ref);
         if (origin == null && ref != null && !originOf(ref).equals(originOf(h.url))) origin = originOf(ref);
         if (origin != null) hd.put("Origin", origin);
+        String observedAcceptLanguage = header(h.headers, "Accept-Language");
+        if (observedAcceptLanguage == null && acceptLanguageFallback != null)
+            hd.put("Accept-Language", acceptLanguageFallback);
         // Some LuluStream CDN hosts require the session cookies that WebView sends
         // with its media request. The sniffer records Referer / Origin, but cookies
         // are not exposed in WebResourceRequest headers, so read them from CookieManager.
         String streamCookie = CookieManager.getInstance().getCookie(h.url);
         if (streamCookie != null && !streamCookie.trim().isEmpty()) hd.put("Cookie", streamCookie);
-        hd.put("Accept", "*/*");
+        if (header(h.headers, "Accept") == null) hd.put("Accept", "*/*");
+        if (isLuluCdn(h)) android.util.Log.i("StreamHubMedia", "Lulu handoff header parity userAgent="
+            + (observedUserAgent == null ? "webview" : "captured") + " acceptLanguage="
+            + (observedAcceptLanguage != null ? "captured" : acceptLanguageFallback != null ? "navigator-fallback" : "missing")
+            + " referer=" + (ref != null) + " origin=" + (origin != null) + " cookie=" + (streamCookie != null && !streamCookie.trim().isEmpty()));
         // Keep the page's own player quiet underneath
         web.evaluateJavascript("postMessage({fp:'pause',hold:1},'*');document.querySelectorAll('video,audio').forEach(m=>m.pause());var c=document.getElementById('fp-native');c&&c.remove()", null);
         Intent in = getIntent();
@@ -1317,12 +1373,38 @@ public class WebActivity extends Activity {
         pending.show();
     }
 
+    private boolean subtitleReturnMode() {
+        return getIntent().getBooleanExtra("subtitle_download_return", false);
+    }
+
+    private static boolean hasSubtitleExtension(String value) {
+        if (value == null) return false;
+        try {
+            String path = new java.net.URL(value).getPath().toLowerCase(java.util.Locale.ROOT);
+            return path.matches("(?s).*\\.(srt|vtt|ass|ssa)$");
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static boolean isSubtitleDownloadCandidate(String url, String name, String mime) {
+        String n = String.valueOf(name).toLowerCase(java.util.Locale.ROOT);
+        String m = String.valueOf(mime).toLowerCase(java.util.Locale.ROOT);
+        if (n.matches("(?s).*\\.(srt|vtt|ass|ssa)$") || hasSubtitleExtension(url)) return true;
+        if (m.contains("subrip") || m.contains("text/vtt") || m.contains("x-ssa") || m.contains("x-ass")) return true;
+        // Zimubaba sometimes exposes generated subtitle files as a text/plain or blob download.
+        return m.startsWith("text/plain") && (url.startsWith("blob:") || url.startsWith("data:") || true);
+    }
+
     void download(String url, String ua, String disposition, String mime, long length) {
         WebView expectedWeb = web;
         if (!webCallbackActive(expectedWeb) || !resumed || url == null || url.isEmpty()) return;
         PendingDownload request = new PendingDownload(expectedWeb, navigationGeneration, episodeRequestGeneration,
             expectedWeb.getUrl(), url, ua, disposition, mime, length);
         if (!request.active()) return;
+        String guessedName = URLUtil.guessFileName(url, disposition, mime);
+        if (subtitleReturnMode() && isSubtitleDownloadCandidate(url, guessedName, mime)) {
+            startSubtitleDownload(request);
+            return;
+        }
         if (Build.VERSION.SDK_INT < 29 && !granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
             pendingDownload = request;
             storagePermissionRequestActive = true;
@@ -1339,6 +1421,147 @@ public class WebActivity extends Activity {
             return;
         }
         startDownload(request);
+    }
+
+    /** Capture a Zimubaba subtitle download inside the app and return it to the active native player. */
+    private void startSubtitleDownload(PendingDownload request) {
+        if (request == null || !request.active()) return;
+        String name = URLUtil.guessFileName(request.url, request.disposition, request.mime);
+        if (request.url.startsWith("blob:") || request.url.startsWith("data:")) {
+            request.expectedWeb.evaluateJavascript("(async()=>{try{const r=await fetch(" + JSONObject.quote(request.url)
+                + ");if(!r.ok)throw new Error('HTTP '+r.status);const b=await r.blob();if(b.size>31457280)throw new Error('File melebihi 30 MB');"
+                + "const f=new FileReader();return await new Promise((resolve,reject)=>{f.onload=()=>resolve(JSON.stringify({data:f.result,name:window.__dl||"
+                + JSONObject.quote(name) + "}));f.onerror=reject;f.readAsDataURL(b)})}catch(e){return JSON.stringify({error:String(e)})}})()",
+                value -> {
+                    if (!request.active() || value == null || "null".equals(value)) return;
+                    try {
+                        JSONObject result = new JSONObject(new JSONArray("[" + value + "]").getString(0));
+                        if (result.has("error")) {
+                            toast(App.t(R.string.web_download_failed, result.optString("error")));
+                            return;
+                        }
+                        String data = result.optString("data", "");
+                        int comma = data.indexOf(',');
+                        if (comma < 0 || !data.substring(0, comma).toLowerCase(java.util.Locale.ROOT).contains(";base64"))
+                            throw new IOException("Data subtitle tidak valid");
+                        byte[] bytes = Base64.decode(data.substring(comma + 1), Base64.DEFAULT);
+                        if (bytes.length > 30 * 1024 * 1024) throw new IOException("Subtitle melebihi 30 MB");
+                        String fileName = result.optString("name", name).replaceAll("[\\\\/:*?\"<>|]", "_");
+                        if (fileName.trim().isEmpty()) fileName = name;
+                        writeSubtitleBytes(request, fileName, bytes);
+                    } catch (Exception e) {
+                        if (request.active()) toast(App.t(R.string.web_download_failed, e.getMessage()));
+                    }
+                });
+            return;
+        }
+
+        App.io.execute(() -> {
+            File temp = null;
+            androidx.media3.datasource.DataSource source = null;
+            try {
+                File dir = new File(getCacheDir(), "zimubaba-subs");
+                if (!dir.exists() && !dir.mkdirs()) throw new IOException("Folder cache subtitle tidak dapat dibuat");
+                temp = new File(dir, "pending_" + System.currentTimeMillis() + ".tmp");
+                Map<String, String> headers = new HashMap<>();
+                if (request.ua != null && !request.ua.trim().isEmpty()) headers.put("User-Agent", request.ua);
+                if (request.pageUrl != null && request.pageUrl.matches("(?i)^https?://.+")) {
+                    headers.put("Referer", request.pageUrl);
+                    try {
+                        Uri page = Uri.parse(request.pageUrl);
+                        headers.put("Origin", page.getScheme() + "://" + page.getAuthority());
+                    } catch (Exception ignored) { }
+                }
+                source = new PublicMediaDataSource.Factory(WebActivity.this, request.ua, headers).createDataSource();
+                androidx.media3.datasource.DataSpec spec = new androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(Uri.parse(request.url)).setHttpRequestHeaders(headers).build();
+                source.open(spec);
+                try (FileOutputStream out = new FileOutputStream(temp)) {
+                    byte[] buffer = new byte[16384];
+                    int count;
+                    long total = 0;
+                    while ((count = source.read(buffer, 0, buffer.length)) != -1) {
+                        total += count;
+                        if (total > 30L * 1024L * 1024L) throw new IOException("Subtitle melebihi 30 MB");
+                        out.write(buffer, 0, count);
+                    }
+                }
+                source.close();
+                source = null;
+                finishSubtitleFile(request, temp, name, request.mime);
+            } catch (Exception e) {
+                if (source != null) try { source.close(); } catch (Exception ignored) { }
+                if (temp != null) temp.delete();
+                String message = e.getMessage() == null ? "Unduhan subtitle gagal" : e.getMessage();
+                runOnUiThread(() -> { if (request.active()) toast(App.t(R.string.web_download_failed, message)); });
+            }
+        });
+    }
+
+    private void writeSubtitleBytes(PendingDownload request, String name, byte[] bytes) {
+        App.io.execute(() -> {
+            File temp = null;
+            try {
+                File dir = new File(getCacheDir(), "zimubaba-subs");
+                if (!dir.exists() && !dir.mkdirs()) throw new IOException("Folder cache subtitle tidak dapat dibuat");
+                temp = new File(dir, "pending_" + System.currentTimeMillis() + ".tmp");
+                try (FileOutputStream out = new FileOutputStream(temp)) { out.write(bytes); }
+                finishSubtitleFile(request, temp, name, request.mime);
+            } catch (Exception e) {
+                if (temp != null) temp.delete();
+                String message = e.getMessage() == null ? "File subtitle tidak valid" : e.getMessage();
+                runOnUiThread(() -> { if (request.active()) toast(App.t(R.string.web_download_failed, message)); });
+            }
+        });
+    }
+
+    private void finishSubtitleFile(PendingDownload request, File temp, String name, String mime) throws IOException {
+        if (temp == null || !temp.isFile() || temp.length() <= 0 || temp.length() > 30L * 1024L * 1024L)
+            throw new IOException("Ukuran subtitle tidak valid");
+        byte[] prefix = new byte[(int) Math.min(8192L, temp.length())];
+        int read;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(temp)) { read = in.read(prefix); }
+        if (read <= 0) throw new IOException("File subtitle kosong");
+        String text;
+        if (read >= 2 && (prefix[0] & 255) == 0xFF && (prefix[1] & 255) == 0xFE)
+            text = new String(prefix, 2, read - 2, java.nio.charset.StandardCharsets.UTF_16LE);
+        else if (read >= 2 && (prefix[0] & 255) == 0xFE && (prefix[1] & 255) == 0xFF)
+            text = new String(prefix, 2, read - 2, java.nio.charset.StandardCharsets.UTF_16BE);
+        else text = new String(prefix, 0, read, java.nio.charset.StandardCharsets.UTF_8);
+        String clean = text.replace("\uFEFF", "").replace("\u0000", "").trim();
+        String lower = clean.toLowerCase(java.util.Locale.ROOT);
+        String fileLower = String.valueOf(name).toLowerCase(java.util.Locale.ROOT);
+        String ext = fileLower.matches("(?s).*\\.(srt|vtt|ass|ssa)$")
+            ? fileLower.substring(fileLower.lastIndexOf('.') + 1) : "";
+        String type = String.valueOf(mime).toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("webvtt")) ext = "vtt";
+        else if (lower.startsWith("[script info]") || lower.contains("\n[events]")) {
+            if (!ext.equals("ssa")) ext = "ass";
+        } else if (clean.contains("-->")) {
+            if (!ext.equals("vtt") && !type.contains("vtt")) ext = "srt";
+            else ext = "vtt";
+        } else throw new IOException("Unduhan bukan subtitle SRT/VTT/ASS/SSA");
+
+        String safeName = String.valueOf(name).replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (safeName.trim().isEmpty() || safeName.equals("null")) safeName = "zimubaba." + ext;
+        if (!safeName.toLowerCase(java.util.Locale.ROOT).matches("(?s).*\\.(srt|vtt|ass|ssa)$"))
+            safeName += "." + ext;
+        File ready = new File(temp.getParentFile(), "zimubaba_" + System.currentTimeMillis() + "." + ext);
+        if (!temp.renameTo(ready)) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(temp);
+                 FileOutputStream out = new FileOutputStream(ready)) {
+                byte[] buffer = new byte[8192]; int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            }
+            temp.delete();
+        }
+        runOnUiThread(() -> {
+            if (!request.active()) { ready.delete(); return; }
+            setResult(RESULT_OK, new Intent().putExtra("subtitle_file", ready.getAbsolutePath())
+                .putExtra("subtitle_name", safeName));
+            Toast.makeText(this, "Subtitle Zimubaba siap dipasang", Toast.LENGTH_LONG).show();
+            finish();
+        });
     }
 
     private void startDownload(PendingDownload request) {
