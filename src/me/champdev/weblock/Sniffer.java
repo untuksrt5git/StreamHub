@@ -90,6 +90,9 @@ final class Sniffer {
     /** Forget what was seen and watch for the next stream (new page, or another server picked). */
     synchronized void fresh() {
         generation++;
+        // A queued callback from the previous generation may return early without
+        // clearing pending. Always reopen callback scheduling for the new scan.
+        pending = false;
         manifests.clear();
         since = 0;
         last = null;
