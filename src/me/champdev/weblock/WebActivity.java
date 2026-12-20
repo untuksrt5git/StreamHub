@@ -1029,6 +1029,7 @@ public class WebActivity extends Activity {
         // HLS.js/FV Player can expose a valid HLS playlist through extensionless PHP endpoints
         // (for example stream-loader.php?stream_loader=...); the URL suffix alone is not enough.
         String streamMime = h.dash ? androidx.media3.common.MimeTypes.APPLICATION_MPD
+            : h.mp4 ? androidx.media3.common.MimeTypes.VIDEO_MP4
             : streamPath.endsWith(".flv") ? androidx.media3.common.MimeTypes.VIDEO_FLV
             : streamPath.endsWith(".mp4") ? "" : androidx.media3.common.MimeTypes.APPLICATION_M3U8;
         awaitingPlayerResult = true;
@@ -1583,7 +1584,7 @@ public class WebActivity extends Activity {
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
                 || clean.contains("stream_optim=");
             boolean mp4 = type != null && type.matches("(?i).*video/mp4.*");
-            if (!clean.contains(".mp4") && !mp4 && !hls) return;
+            if (!Sniffer.isMp4(url) && !mp4 && !hls) return;
             Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
             if (safeBridgeUrl(page)) {
                 h.put("Referer", page);
