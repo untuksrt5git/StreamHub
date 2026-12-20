@@ -104,15 +104,17 @@ class FakeXHR {
 }
 
 const hlsFetch = 'https://media.example/lulu/playlist.m3u8?token=fetch-signed&expires=123';
-const hlsXhr = 'https://media.example/lulu/master.m3u8?token=xhr-signed&expires=456';
-const hlsXhrOnly = 'https://media.example/lulu/xhr-only.m3u8?token=xhr-only-signed&expires=789';
+const hlsRelative = '/hls/01/0088/lulu/master.m3u8?token=relative-signed&expires=789';
+const hlsXhrOnly = 'https://media.example/lulu/xhr-only.m3u8?token=xhr-only-signed&expires=456';
 const hlsFound = [];
 const pageUrl = 'https://luluvdo.com/e/test-id';
-const body = JSON.stringify({ data: { playlist: hlsFetch }, text: 'source=' + hlsXhr });
+const body = '<html><script>jwplayer("vplayer").setup({sources:[{file:"' + hlsFetch
+  + '"},{file:"' + hlsRelative + '"}]})</script></html>';
 let originalPromise;
 const response = {
   status: 200,
-  headers: { get: name => name === 'content-type' ? 'application/json' : String(body.length) },
+  url: 'https://luluvdo.com/dl',
+  headers: { get: name => name === 'content-type' ? 'text/html' : String(body.length) },
   clone() { return { text: () => Promise.resolve(body) }; }
 };
 const luluWindow = {
@@ -144,29 +146,49 @@ vm.runInNewContext(luluSource, {
   TextDecoder
 });
 
-const requestOptions = { credentials: 'include' };
-const returned = luluWindow.fetch('https://api.lulustream.com/player/config?id=test', requestOptions);
+// The old generic config endpoint must not activate this provider-specific hook.
+const ignoredResponse = await luluWindow.fetch('https://api.lulustream.com/player/config?id=test');
+await ignoredResponse;
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(hlsFound.length, 0, 'non-/dl Lulu response is ignored');
+
+// The real Lulu flow posts the embed form to /dl; response contains the vplayer/JWPlayer source list.
+const requestOptions = {
+  method: 'POST',
+  credentials: 'include',
+  body: 'op=embed&file_code=test-id&auto=1&referer=' + encodeURIComponent(pageUrl)
+};
+const returned = luluWindow.fetch('https://luluvdo.com/dl', requestOptions);
 assert.equal(returned, originalPromise, 'LuluStream fetch returns the original Promise');
-assert.deepEqual(luluWindow.lastFetchArgs, ['https://api.lulustream.com/player/config?id=test', requestOptions],
-  'LuluStream fetch arguments are unchanged');
+assert.deepEqual(luluWindow.lastFetchArgs, ['https://luluvdo.com/dl', requestOptions],
+  'LuluStream POST URL and arguments are forwarded unchanged');
 await returned;
 await new Promise(resolve => setTimeout(resolve, 0));
-assert.equal(hlsFound.length, 2, 'nested JSON and embedded-text HLS URLs are discovered');
-assert.equal(hlsFound[0].url, hlsFetch, 'Fetch-discovered HLS URL is preserved exactly');
-assert.equal(hlsFound[1].url, hlsXhr, 'embedded-text HLS URL is preserved exactly');
+assert.equal(hlsFound.length, 2, 'absolute and root-relative HLS sources are discovered from vplayer HTML');
+assert.equal(hlsFound[0].url, hlsFetch, 'absolute Fetch-discovered HLS URL is preserved exactly');
+assert.equal(hlsFound[1].url, 'https://luluvdo.com' + hlsRelative, 'relative HLS URL is resolved against the Lulu origin');
 assert.equal(hlsFound[0].dash, false, 'LuluStream playlist is identified as HLS');
 assert.equal(hlsFound[0].referer, pageUrl, 'LuluStream watch page is retained as Referer');
 assert.equal(hlsFound[0].origin, 'https://luluvdo.com', 'LuluStream frame origin is retained');
 
-// Verify XHR JSON response discovery.
+// XHR must observe the same POST /dl flow, not unrelated requests.
 const xhr = new FakeXHR();
-assert.equal(xhr.open('GET', 'https://api.lulustream.com/player/source?id=test'), 'open-result');
-xhr.response = { result: { hls: hlsXhrOnly } };
-assert.equal(xhr.send(null), 'send-result');
-assert.deepEqual(xhr.openArgs, ['GET', 'https://api.lulustream.com/player/source?id=test']);
-assert.deepEqual(xhr.sendArgs, [null]);
-assert.equal(hlsFound.length, 3, 'XHR JSON HLS URL is discovered in addition to deduplicated Fetch URLs');
+xhr.responseType = '';
+xhr.responseURL = 'https://luluvdo.com/dl';
+xhr.responseText = '<script>jwplayer("vplayer").setup({sources:[{file:"' + hlsXhrOnly + '"}]})</script>';
+assert.equal(xhr.open('POST', 'https://luluvdo.com/dl'), 'open-result');
+assert.equal(xhr.send('op=embed&file_code=test-id&auto=1'), 'send-result');
+assert.deepEqual(xhr.openArgs, ['POST', 'https://luluvdo.com/dl']);
+assert.deepEqual(xhr.sendArgs, ['op=embed&file_code=test-id&auto=1']);
+assert.equal(hlsFound.length, 3, 'Lulu XHR POST /dl response is discovered');
 assert.equal(hlsFound[2].url, hlsXhrOnly, 'XHR-discovered HLS URL is preserved exactly');
+
+const ignoredXhr = new FakeXHR();
+ignoredXhr.responseType = '';
+ignoredXhr.responseText = '<script>file="/ignored/master.m3u8"</script>';
+assert.equal(ignoredXhr.open('GET', 'https://luluvdo.com/player/source?id=test'), 'open-result');
+assert.equal(ignoredXhr.send(null), 'send-result');
+assert.equal(hlsFound.length, 3, 'unrelated Lulu GET requests are ignored');
 
 // The Lulu hook must not wrap Fetch or XHR on unrelated player hosts.
 class OtherXHR {
