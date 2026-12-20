@@ -190,6 +190,44 @@ assert.equal(ignoredXhr.open('GET', 'https://luluvdo.com/player/source?id=test')
 assert.equal(ignoredXhr.send(null), 'send-result');
 assert.equal(hlsFound.length, 3, 'unrelated Lulu GET requests are ignored');
 
+// A normal /dl form navigation replaces the document, so the response hook is not involved.
+// The document-start fallback must still see Lulu's inline vplayer source.
+const inlineFound = [];
+const inlineWindow = {
+  XMLHttpRequest: FakeXHR,
+  fetch() { return Promise.resolve(null); },
+  AnantPlay: {
+    stream(url, dash, referer, origin) { inlineFound.push({ url, dash, referer, origin }); }
+  }
+};
+const inlineDocument = {
+  readyState: 'complete',
+  querySelectorAll: selector => selector === 'script'
+    ? [{ textContent: 'jwplayer("vplayer").setup({sources:[{file:"/hls/inline/master.m3u8?token=inline-signed"}]})' }]
+    : [],
+  addEventListener() {}
+};
+vm.runInNewContext(luluSource, {
+  window: inlineWindow,
+  document: inlineDocument,
+  location: { href: 'https://luluvdo.com/e/inline-id', hostname: 'luluvdo.com', origin: 'https://luluvdo.com' },
+  URL,
+  Reflect,
+  Promise,
+  WeakSet,
+  Set,
+  Number,
+  String,
+  Object,
+  RegExp,
+  TextDecoder,
+  setInterval: () => 1,
+  clearInterval: () => {}
+});
+assert.equal(inlineFound.length, 1, 'Lulu inline JWPlayer source is discovered after normal form navigation');
+assert.equal(inlineFound[0].url, 'https://luluvdo.com/hls/inline/master.m3u8?token=inline-signed',
+  'relative inline HLS URL is resolved and signed query is preserved');
+
 // The Lulu hook must not wrap Fetch or XHR on unrelated player hosts.
 class OtherXHR {
   open() { return 'other-open'; }
