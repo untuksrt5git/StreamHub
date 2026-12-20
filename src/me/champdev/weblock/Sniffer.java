@@ -134,6 +134,11 @@ final class Sniffer {
         return a.startsWith(b) || b.startsWith(a);
     }
 
+    private static String safeHost(String address) {
+        try { return new java.net.URL(address).getHost(); }
+        catch (Exception ignored) { return "invalid"; }
+    }
+
     static String folder(String url) {
         String p = path(url);
         return p.substring(0, p.lastIndexOf('/') + 1);
@@ -181,6 +186,13 @@ final class Sniffer {
             confirmedMp4.add(url);
             html5Confirmed.add(url);
             if (headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
+            String referer = header(headers, "Referer");
+            String refHost = "";
+            try { refHost = new java.net.URL(referer).getHost().toLowerCase(java.util.Locale.ROOT); }
+            catch (Exception ignored) { }
+            android.util.Log.i("StreamHubMedia", "opaque source accepted provider="
+                + (isLuluPlayerHost(refHost) ? "LuluStream" : "DoodStream")
+                + " mediaHost=" + safeHost(url));
             manifest(url, false, headers, expectedGeneration);
         } else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
             if (wholeMovie(url, headers) && generation == expectedGeneration)
@@ -279,8 +291,24 @@ final class Sniffer {
         if (generation != expectedGeneration || PROMO.matcher(path(url)).find()) return;
         int callbackGeneration = expectedGeneration;
         String host = Uri.parse(url).getHost();
-        if (host == null || AdBlock.blocked(host) || manifests.size() >= 20) return;
-        if (isStale(url)) return;
+        boolean diagnosticCandidate = confirmedMp4.contains(url) || html5Confirmed.contains(url)
+            || path(url).endsWith("/master.txt") || hasMp4Mime(url);
+        if (host == null) {
+            if (diagnosticCandidate) android.util.Log.w("StreamHubMedia", "candidate rejected: missing host");
+            return;
+        }
+        if (AdBlock.enabled() && AdBlock.blocked(host)) {
+            if (diagnosticCandidate) android.util.Log.w("StreamHubMedia", "candidate rejected by adblock host=" + host);
+            return;
+        }
+        if (manifests.size() >= 20) {
+            if (diagnosticCandidate) android.util.Log.w("StreamHubMedia", "candidate rejected: source limit reached");
+            return;
+        }
+        if (isStale(url)) {
+            if (diagnosticCandidate) android.util.Log.w("StreamHubMedia", "candidate rejected as stale host=" + host);
+            return;
+        }
         // After Back, a stream from somewhere else (the user picked another server on the page) goes native again.
         // Reset first, then record this request as the first stream of the new hand-off window.
         if (!armed && !handed.isEmpty() && !related(handed, folder(url))) {
@@ -289,6 +317,8 @@ final class Sniffer {
         }
         final int notifyGeneration = callbackGeneration;
         Hit hit = new Hit(url, dash, headers, confirmedMp4.contains(url));
+        if (diagnosticCandidate) android.util.Log.i("StreamHubMedia", "candidate accepted type="
+            + (hit.mp4 ? "MP4" : dash ? "DASH" : "HLS") + " host=" + host);
         last = hit;
         requestSerial++;
         // A repeated URL may be requested again for a new Shorts clip; refresh last/serial even
