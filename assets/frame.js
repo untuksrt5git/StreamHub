@@ -1255,6 +1255,29 @@
       };
     }
   } catch (e) { }
+
+  // A normal form navigation to /dl replaces the document instead of returning an XHR/Fetch response.
+  // Scan only inline Lulu vplayer/JWPlayer scripts as a fallback for that navigation path.
+  try {
+    const scanInlinePlayerScripts = () => {
+      try {
+        const scripts = document.querySelectorAll('script');
+        for (const script of scripts) {
+          const text = String(script.textContent || script.innerText || '');
+          if (!text || text.length > MAX_RESPONSE_CHARS || !/(vplayer|jwplayer|m3u8|master\\.txt)/i.test(text)) continue;
+          scanString(text, location.href);
+        }
+      } catch (e) { }
+    };
+    if (document.readyState === 'loading')
+      document.addEventListener('DOMContentLoaded', scanInlinePlayerScripts, { once: true });
+    else scanInlinePlayerScripts();
+    let scans = 0;
+    const timer = setInterval(() => {
+      scanInlinePlayerScripts();
+      if (++scans >= 15) clearInterval(timer);
+    }, 1000);
+  } catch (e) { }
 })();
 // END LuluStream HLS response discovery
 
