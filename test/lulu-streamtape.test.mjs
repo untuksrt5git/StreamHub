@@ -106,10 +106,12 @@ class FakeXHR {
 const hlsFetch = 'https://media.example/lulu/playlist.m3u8?token=fetch-signed&expires=123';
 const hlsRelative = '/hls/01/0088/lulu/master.m3u8?token=relative-signed&expires=789';
 const hlsXhrOnly = 'https://media.example/lulu/xhr-only.m3u8?token=xhr-only-signed&expires=456';
+const mp4Fetch = 'https://media.example/lulu/direct.mp4?token=mp4-signed&expires=987';
 const hlsFound = [];
+const mp4Found = [];
 const pageUrl = 'https://luluvdo.com/e/test-id';
 const body = '<html><script>jwplayer("vplayer").setup({sources:[{file:"' + hlsFetch
-  + '"},{file:"' + hlsRelative + '"}]})</script></html>';
+  + '"},{file:"' + hlsRelative + '"},{file:"' + mp4Fetch + '"}]})</script></html>';
 let originalPromise;
 const response = {
   status: 200,
@@ -127,6 +129,9 @@ const luluWindow = {
   AnantPlay: {
     stream(url, dash, referer, origin) {
       hlsFound.push({ url, dash, referer, origin });
+    },
+    html5(url, type, page) {
+      mp4Found.push({ url, type, page });
     }
   }
 };
@@ -170,6 +175,9 @@ assert.equal(hlsFound[1].url, 'https://luluvdo.com' + hlsRelative, 'relative HLS
 assert.equal(hlsFound[0].dash, false, 'LuluStream playlist is identified as HLS');
 assert.equal(hlsFound[0].referer, pageUrl, 'LuluStream watch page is retained as Referer');
 assert.equal(hlsFound[0].origin, 'https://luluvdo.com', 'LuluStream frame origin is retained');
+assert.equal(mp4Found.length, 1, 'JWPlayer progressive MP4 source is discovered too');
+assert.equal(mp4Found[0].url, mp4Fetch, 'LuluStream MP4 signed URL is preserved exactly');
+assert.equal(mp4Found[0].type, 'video/mp4', 'LuluStream progressive source is marked MP4');
 
 // XHR must observe the same POST /dl flow, not unrelated requests.
 const xhr = new FakeXHR();
