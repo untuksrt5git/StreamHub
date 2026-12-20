@@ -862,31 +862,26 @@
       const sources = [...video.querySelectorAll('source[src]')];
       let raw = video.currentSrc || video.src || '';
       let sourceType = '';
-      // DoodStream builds the final direct MP4 URL after its /pass_md5/ request.
-      // If currentSrc is blob: but a tokenized source is still exposed, forward that exact source.
-      if (doodHost(location.hostname)) {
-        const direct = sources.find(source => doodDirect(absolute(source.src)));
-        if (direct && (!raw || /^blob:/i.test(raw))) {
-          raw = direct.src;
-          sourceType = direct.type || 'video/mp4';
+      // currentSrc can be blob: for MediaSource players even when the actual source URL
+      // remains available in a <source> child. Prefer that real URL instead of the opaque blob.
+      if (!raw || /^blob:/i.test(raw)) {
+        const source = sources.find(item =>
+          doodDirect(absolute(item.src)) ||
+          /(?:video\/mp4|application\/x-mpegURL|application\/vnd\.apple\.mpegurl)/i.test(item.type || '') ||
+          /\.mp4(?:[?#]|$)|\.m3u8(?:[?#]|$)|master\.txt(?:[?#]|$)|stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=/i.test(item.src || '')
+        );
+        if (source) {
+          raw = source.src;
+          sourceType = source.type || (/\.mp4(?:[?#]|$)/i.test(source.src || '') || doodDirect(absolute(source.src)) ? 'video/mp4' : '');
         }
       }
 
       // currentSrc is normally already populated when loadedmetadata fires.
       // Retain the MIME type from the matching <source>, not only from <video>.
-      if (raw) {
+      if (raw && !sourceType) {
         const selectedUrl = absolute(raw);
         const selected = sources.find(source => absolute(source.src) === selectedUrl);
         if (selected) sourceType = selected.type || '';
-      } else {
-        const source = sources.find(item =>
-          /(?:video\/mp4|application\/x-mpegURL|application\/vnd\.apple\.mpegurl)/i.test(item.type || '') ||
-          /\.mp4(?:[?#]|$)|stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=/i.test(item.src || '')
-        );
-        if (source) {
-          raw = source.src;
-          sourceType = source.type || '';
-        }
       }
 
       if (!raw) continue;
