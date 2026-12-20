@@ -452,9 +452,11 @@ final class Sniffer {
             if (token == null || token.trim().isEmpty()) return false;
             String destination = header(headers, "Sec-Fetch-Dest");
             String range = header(headers, "Range");
+            String accept = header(headers, "Accept");
             boolean videoDestination = destination != null && destination.equalsIgnoreCase("video");
             boolean ranged = range != null && range.toLowerCase(java.util.Locale.ROOT).startsWith("bytes=");
-            return videoDestination || ranged;
+            boolean videoAccept = accept != null && accept.toLowerCase(java.util.Locale.ROOT).contains("video/");
+            return videoDestination || ranged || videoAccept;
         } catch (Exception ignored) {
             return false;
         }
