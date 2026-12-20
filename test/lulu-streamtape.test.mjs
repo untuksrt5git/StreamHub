@@ -12,14 +12,14 @@ assert.notEqual(htmlStart, -1, 'HTML5 media discovery section exists');
 assert.ok(htmlEnd > htmlStart, 'HTML5 section ends before provider-specific hooks');
 const htmlSource = frame.slice(htmlStart, htmlEnd);
 
-function runHtml5Scanner(mediaUrl, hostname, hiddenText = '') {
+function runHtml5Scanner(mediaUrl, hostname, hiddenText = '', sourceUrl = '') {
   const seen = [];
   const listeners = {};
   const hidden = { textContent: hiddenText, innerText: hiddenText };
   const video = {
     currentSrc: mediaUrl,
     src: mediaUrl,
-    querySelectorAll: () => [],
+    querySelectorAll: selector => selector === 'source[src]' && sourceUrl ? [{ src: sourceUrl, type: 'video/mp4' }] : [],
     getAttribute: () => ''
   };
   const window = {
@@ -60,6 +60,19 @@ const hiddenStreamtapeSeen = runHtml5Scanner('blob:https://streamtape.com/player
 assert.equal(hiddenStreamtapeSeen.length, 1, 'Streamtape hidden get_video node is discovered when video uses a blob URL');
 assert.equal(hiddenStreamtapeSeen[0].url, 'https:' + hiddenStreamtapeUrl, 'hidden Streamtape signed URL is resolved without changing its query');
 assert.equal(hiddenStreamtapeSeen[0].type, 'video/mp4', 'hidden Streamtape source is marked MP4');
+
+const doodUrl = 'https://doodstream.com/stream/opaque-video-tokenized?token=md5-tail-123456';
+const doodSeen = runHtml5Scanner(doodUrl, 'doodstream.com');
+assert.equal(doodSeen.length, 1, 'DoodStream extensionless token URL is discovered');
+assert.equal(doodSeen[0].url, doodUrl, 'DoodStream tokenized URL is preserved exactly');
+assert.equal(doodSeen[0].type, 'video/mp4', 'DoodStream direct source is marked MP4');
+
+const doodBlob = runHtml5Scanner('blob:https://doodstream.com/player/session', 'doodstream.com', '', doodUrl);
+assert.equal(doodBlob.length, 1, 'DoodStream tokenized source is recovered from source element when currentSrc is blob');
+assert.equal(doodBlob[0].url, doodUrl, 'DoodStream source-element token URL is preserved');
+
+const unrelatedToken = runHtml5Scanner('https://cdn.example/opaque?token=not-dood', 'other-stream.example');
+assert.equal(unrelatedToken.length, 0, 'tokenized extensionless URL on unrelated pages is ignored');
 
 // Exercise the LuluStream response hook independently from the existing global stream sniffer.
 const luluStart = frame.indexOf('// BEGIN LuluStream HLS response discovery');
