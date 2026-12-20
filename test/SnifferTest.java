@@ -13,7 +13,7 @@ public class SnifferTest {
     /** A sniffer that counts how many times it offered a stream to the player. */
     static final class Rig {
         int found;
-        final Sniffer s = new Sniffer(() -> { }, () -> found++);
+        final Sniffer s = new Sniffer(generation -> { }, generation -> found++);
 
         Rig play(String page, String stream) {
             s.page(page);
@@ -33,7 +33,7 @@ public class SnifferTest {
         check("a proxy still gives the address it carries", Sniffer.path("https://site.com/proxy/hls?url=https%3A%2F%2Fcdn.x%2Fa%2Fmaster.m3u8%3Ft%3D1"), "https://cdn.x/a/master.m3u8");
         check("master by file name", new Sniffer.Hit("https://cdn.x/a/master.m3u8", false, null).master, true);
         check("a show named Master in the folder is not a master playlist", new Sniffer.Hit("https://cdn.x/masterchef-s01e02/720p.m3u8", false, null).master, false);
-        Sniffer withRef = new Sniffer(() -> { }, () -> { });
+        Sniffer withRef = new Sniffer(generation -> { }, generation -> { });
         withRef.request("https://cdn.x/v/index.m3u8?origin=https://site.com", null);
         check("request with a referrer in its query is taken", withRef.has(), true);
         Rig r = new Rig().play(SITE1, X);
@@ -97,12 +97,24 @@ public class SnifferTest {
         check("proxy: the other one behind the same proxy is offered", px.found, 2);
 
         // HTML5 confirmation suppresses a queued MP4 size probe while retaining the exact signed URL.
-        Sniffer html5 = new Sniffer(() -> { }, () -> { });
+        Sniffer html5 = new Sniffer(generation -> { }, generation -> { });
         String signedMp4 = "https://bcdnt.example/resource/movie.mp4?sign=abc123&t=1797577579";
         html5.html5(signedMp4, null);
         check("HTML5 MP4 is registered without changing its signed URL", html5.lastSeen().url, signedMp4);
         check("HTML5-confirmed MP4 is not eligible for another probe", html5.isHtml5Confirmed(signedMp4), true);
         check("different signed URL remains distinct", html5.isHtml5Confirmed(signedMp4 + "&fresh=1"), false);
+
+        // NetShort's CDN URL has no .mp4 suffix; mime_type=video_mp4 is the authoritative progressive-media signal.
+        String netshort = "https://ns-aws-cdn.netshort.com/oEc3F4WiaPDjdBkYOq6sHXE7i0yQAAI86OizL?a=0&auth_key=signed-value&mime_type=video_mp4&token=keep-me";
+        Rig netshortPage = new Rig();
+        netshortPage.s.page(SITE1);
+        netshortPage.s.request(X, null);  // the page may request a manifest before its actual file URL
+        netshortPage.s.request(netshort, java.util.Collections.singletonMap("Accept", "*/*"));
+        Handler.drain();
+        check("opaque NetShort URL is classified as progressive MP4", Sniffer.isMp4(netshort), true);
+        check("NetShort MP4 outranks an earlier HLS manifest", netshortPage.s.best().url, netshort);
+        check("NetShort URL remains byte-for-byte intact, including its signed query", netshortPage.s.best().url, netshort);
+        check("NetShort candidate carries the MP4 flag", netshortPage.s.best().mp4, true);
 
         Rig promo = new Rig().play(SITE1, "https://cdn.e/promo/site-4k/v2/master.m3u8");
         check("a site's promo clip is not a stream", promo.found, 0);
