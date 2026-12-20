@@ -83,6 +83,9 @@ jobs:
             src/me/champdev/weblock/Sniffer.java test/SnifferNetShortTest.java
           java -cp build/sniffer-test me.champdev.weblock.SnifferNetShortTest
 
+      - name: Test NetShort API response discovery
+        run: node test/netshort-api.test.mjs
+
       - name: Test Nuvio network guard
         run: |
           mkdir -p build/network-guard-test
