@@ -59,6 +59,22 @@ public final class SnifferNetShortTest {
         check("new signed URL on reused CDN path is accepted",
             sniffer.best() == null ? null : sniffer.best().url, refreshedServer);
 
+        // If a generation is replaced while its 700 ms callback is queued,
+        // that callback returns on the generation check. The next scan must still
+        // be allowed to schedule its own onSeen/onFound callbacks.
+        final int[] generationOffers = {0};
+        Sniffer generationRace = new Sniffer(generation -> { }, generation -> generationOffers[0]++);
+        generationRace.page(page);
+        generationRace.request("https://old-cdn.example/video/master.m3u8", null);
+        generationRace.switching();
+        String newServerHls = "https://new-cdn.example/video/master.m3u8";
+        generationRace.request(newServerHls, null);
+        Handler.drain();
+        check("new server scan schedules callbacks after old callback is invalidated",
+            generationOffers[0], 1);
+        check("new server stream is selected after generation rollover",
+            generationRace.best() == null ? null : generationRace.best().url, newServerHls);
+
         // Streamtape exposes its media through an extensionless get_video endpoint.
         // It is a progressive MP4 only on the Streamtape host and when confirmed by the HTML5 bridge.
         String streamtape = "https://streamtape.com/get_video?id=sample-file&expires=1798269753&token=signed-token";
