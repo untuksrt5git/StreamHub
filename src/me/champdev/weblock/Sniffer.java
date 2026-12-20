@@ -66,6 +66,13 @@ final class Sniffer {
         if (handed.isEmpty()) fresh(); else switching();
     }
 
+    /** A deliberate reload starts a clean scan; the same signed media URL must be eligible again. */
+    synchronized void reload(String url) {
+        key = path(url);
+        stale.clear();
+        fresh();
+    }
+
     /** A main-frame navigation invalidates the previous scan even when it reloads the same path. */
     synchronized void navigate(String url) {
         String k = path(url);
