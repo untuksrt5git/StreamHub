@@ -347,7 +347,7 @@ public final class GeminiSubtitleActivity extends Activity {
         "(function(){if(window.__shGeminiInstalled)return;window.__shGeminiInstalled=true;"
       + "const sleep=ms=>new Promise(r=>setTimeout(r,ms));"
       + "const visible=e=>!!e&&!e.hidden&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';"
-      + "const editor=()=>{const a=[...document.querySelectorAll('rich-textarea [contenteditable=true],[contenteditable=true][role=textbox],textarea')];return a.find(visible)&&a.find(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true')||null};"
+      + "const editor=()=>{const a=[...document.querySelectorAll('rich-textarea [contenteditable=true],[contenteditable=true][role=textbox],[contenteditable=true][aria-label],[contenteditable=true][data-placeholder],textarea,[role=textbox][contenteditable=true]')];return a.find(e=>visible(e)&&(e.isContentEditable||e.tagName==='TEXTAREA')&&!e.disabled&&e.getAttribute('aria-disabled')!=='true')||null};"
       + "const answer=()=>{const sels=['model-response','message-content',\"[data-test-id*='model-response']\",'.model-response-text','.response-container','.markdown-main-panel'];let a=[];"
       + "for(const s of sels)for(const e of document.querySelectorAll(s))if(visible(e)&&(e.innerText||'').trim())a.push(e);"
       + "a.sort((x,y)=>x.compareDocumentPosition(y)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);return a.length?(a[a.length-1].innerText||'').trim():''};"
@@ -364,10 +364,11 @@ public final class GeminiSubtitleActivity extends Activity {
       + "if(stable>=3&&!busy){StreamHubGemini.onAnswer(now);return;}}"
       + "if(!busy&&Date.now()-start>12000&&(!now||now===before)){/* keep waiting for slow first token */}}"
       + "StreamHubGemini.onError('Waktu tunggu jawaban habis.');};"
-      + "let announced=false;setInterval(()=>{if(!announced&&editor()){announced=true;StreamHubGemini.onReady();}"
+      + "let announced=false,blocked=false,waited=0;setInterval(()=>{const ed=editor();if(!announced&&ed){announced=true;StreamHubGemini.onReady();}"
       + "const body=(document.body?.innerText||'').toLowerCase(),login=/(sign in to keep chatting|sign in to continue chatting|masuk untuk melanjutkan chat)/i;"
       + "const dialog=[...document.querySelectorAll('dialog,[role=dialog],[aria-modal=true]')].some(d=>visible(d)&&login.test(d.innerText||''));"
-      + "const ed=editor();if(dialog||(!ed&&login.test(body))||(ed&&(ed.disabled||ed.getAttribute('aria-disabled')==='true')&&login.test(body))){StreamHubGemini.onBlocked('Sesi tamu dibatasi dan Gemini meminta login.');announced=true;}},1000);})();";
+      + "if(!blocked&&(dialog||(!ed&&login.test(body)))){blocked=true;StreamHubGemini.onBlocked('Sesi Gemini meminta login atau membatasi chat tamu.');}"
+      + "if(!announced&&!blocked){waited++;if(waited%10===0)StreamHubGemini.onProgress('Gemini terbuka; mencari kolom chat ('+waited+' detik)…');if(waited>=60){blocked=true;StreamHubGemini.onError('Kolom chat Gemini tidak terdeteksi setelah 60 detik. Coba muat ulang halaman Gemini lalu mulai lagi.');}}},1000);})();";
 
     @Override protected void onDestroy() {
         if (web != null) { web.stopLoading(); web.removeJavascriptInterface("StreamHubGemini"); web.destroy(); web = null; }
