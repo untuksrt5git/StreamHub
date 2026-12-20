@@ -12,9 +12,10 @@ assert.notEqual(htmlStart, -1, 'HTML5 media discovery section exists');
 assert.ok(htmlEnd > htmlStart, 'HTML5 section ends before provider-specific hooks');
 const htmlSource = frame.slice(htmlStart, htmlEnd);
 
-function runHtml5Scanner(mediaUrl, hostname) {
+function runHtml5Scanner(mediaUrl, hostname, hiddenText = '') {
   const seen = [];
   const listeners = {};
+  const hidden = { textContent: hiddenText, innerText: hiddenText };
   const video = {
     currentSrc: mediaUrl,
     src: mediaUrl,
@@ -27,7 +28,8 @@ function runHtml5Scanner(mediaUrl, hostname) {
     }
   };
   const document = {
-    querySelectorAll: selector => selector === 'video' ? [video] : [],
+    querySelectorAll: selector => selector === 'video' ? [video]
+      : selector.includes('#norobotlink') && hiddenText ? [hidden] : [],
     addEventListener(name, callback) { listeners[name] = callback; }
   };
   vm.runInNewContext(htmlSource, {
@@ -52,6 +54,12 @@ assert.equal(streamtapeSeen[0].type, 'video/mp4', 'Streamtape get_video source i
 
 const unrelatedSeen = runHtml5Scanner('https://cdn.example/get_video?id=video123', 'streamtape.com');
 assert.equal(unrelatedSeen.length, 0, 'extensionless get_video URLs from other hosts are ignored');
+
+const hiddenStreamtapeUrl = '//streamtape.com/get_video?id=hidden-video&expires=1798269753&token=hidden-signed-value';
+const hiddenStreamtapeSeen = runHtml5Scanner('blob:https://streamtape.com/player/session', 'streamtape.com', hiddenStreamtapeUrl);
+assert.equal(hiddenStreamtapeSeen.length, 1, 'Streamtape hidden get_video node is discovered when video uses a blob URL');
+assert.equal(hiddenStreamtapeSeen[0].url, 'https:' + hiddenStreamtapeUrl, 'hidden Streamtape signed URL is resolved without changing its query');
+assert.equal(hiddenStreamtapeSeen[0].type, 'video/mp4', 'hidden Streamtape source is marked MP4');
 
 // Exercise the LuluStream response hook independently from the existing global stream sniffer.
 const luluStart = frame.indexOf('// BEGIN LuluStream HLS response discovery');
