@@ -902,6 +902,9 @@
 
 (() => {
   if (window.__shNetShortApiHook) return;
+  const pageHost = String(location.hostname || '').toLowerCase();
+  // This hook is inert everywhere except ReelFren pages; do not wrap APIs on unrelated streaming sites.
+  if (pageHost !== 'reelfren.net' && !pageHost.endsWith('.reelfren.net')) return;
   window.__shNetShortApiHook = true;
 
   const MAX_RESPONSE_CHARS = 1024 * 1024;
