@@ -365,7 +365,9 @@ public final class GeminiSubtitleActivity extends Activity {
       + "if(!busy&&Date.now()-start>12000&&(!now||now===before)){/* keep waiting for slow first token */}}"
       + "StreamHubGemini.onError('Waktu tunggu jawaban habis.');};"
       + "let announced=false;setInterval(()=>{if(!announced&&editor()){announced=true;StreamHubGemini.onReady();}"
-      + "const body=(document.body?.innerText||'').toLowerCase();if(!editor()&&/(sign in to keep chatting|sign in to continue chatting|masuk untuk melanjutkan chat)/i.test(body)){StreamHubGemini.onBlocked('Halaman meminta login.');announced=true;}},1000);})();";
+      + "const body=(document.body?.innerText||'').toLowerCase(),login=/(sign in to keep chatting|sign in to continue chatting|masuk untuk melanjutkan chat)/i;"
+      + "const dialog=[...document.querySelectorAll('dialog,[role=dialog],[aria-modal=true]')].some(d=>visible(d)&&login.test(d.innerText||''));"
+      + "const ed=editor();if(dialog||(!ed&&login.test(body))||(ed&&(ed.disabled||ed.getAttribute('aria-disabled')==='true')&&login.test(body))){StreamHubGemini.onBlocked('Sesi tamu dibatasi dan Gemini meminta login.');announced=true;}},1000);})();";
 
     @Override protected void onDestroy() {
         if (web != null) { web.stopLoading(); web.removeJavascriptInterface("StreamHubGemini"); web.destroy(); web = null; }
