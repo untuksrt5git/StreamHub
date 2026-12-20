@@ -125,8 +125,17 @@ public final class GeminiSubtitleActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         web.addJavascriptInterface(new GeminiBridge(), "StreamHubGemini");
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView view, int newProgress) {
+                if (started && !finished && newProgress < 100)
+                    setStatus("Memuat Chat Gemini… " + newProgress + "%");
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (started && !finished) setStatus("Membuka halaman Chat Gemini…");
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (url == null || !(url.startsWith("https://gemini.google.com/") || url.startsWith("https://accounts.google.com/"))) {
