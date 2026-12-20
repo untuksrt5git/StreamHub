@@ -939,8 +939,10 @@ public class WebActivity extends Activity {
         Sniffer.Hit hit = sniffer.best();
         if (isLuluCdn(hit)) {
             keepLuluPageControlsClear();
+            android.util.Log.i("StreamHubMedia", "native player button shown for Lulu CDN");
         } else {
             if (nativePlayButton != null && hit != null) nativePlayButton.setVisibility(View.VISIBLE);
+            if (hit != null) android.util.Log.i("StreamHubMedia", "native player button shown");
             web.evaluateJavascript(CHIP, null);
         }
         // the lists are not emptied here: a site that starts two streams (Bingr) emptied them after the first scan answered, and the
@@ -956,10 +958,12 @@ public class WebActivity extends Activity {
         Sniffer.Hit hit = sniffer.best();
         if (isLuluCdn(hit)) {
             keepLuluPageControlsClear();
+            android.util.Log.i("StreamHubMedia", "native player button retained for Lulu CDN");
             hideOpening();
             return;
         }
         if (nativePlayButton != null && hit != null) nativePlayButton.setVisibility(View.VISIBLE);
+        if (hit != null) android.util.Log.i("StreamHubMedia", "native player button retained");
         // Do not auto-handoff the first detected stream: many sites play a pre-roll ad
         // through the same player before replacing it with the actual movie. Keep the page
         // alive, let Sniffer observe the post-ad source, and let the user tap StreamHub Player.
