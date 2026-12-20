@@ -61,7 +61,7 @@ public final class GeminiSubtitleActivity extends Activity {
     private final List<Cue> cues = new ArrayList<>();
     private final List<String> translated = new ArrayList<>();
     private int batchAt;
-    private boolean started, waiting, finished;
+    private boolean started, waiting, finished, pageCommitted;
     private int invalidAttempts;
     private File inputFile;
 
@@ -127,17 +127,21 @@ public final class GeminiSubtitleActivity extends Activity {
         web.addJavascriptInterface(new GeminiBridge(), "StreamHubGemini");
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView view, int newProgress) {
-                if (started && !finished && newProgress < 100)
-                    setStatus("Memuat Chat Gemini… " + newProgress + "%");
+                // Resource loading can remain below 100% indefinitely; it is not chat readiness.
+                // Stop replacing automation status once the main document is visible.
+                if (started && !finished && !pageCommitted && newProgress < 100)
+                    setStatus("Memuat halaman Gemini… " + newProgress + "%");
             }
         });
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                pageCommitted = false;
                 if (started && !finished) setStatus("Membuka halaman Chat Gemini…");
             }
             @Override public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
+                pageCommitted = true;
                 if (url != null && url.startsWith("https://gemini.google.com/") && started && !finished) {
                     view.evaluateJavascript(AUTOMATION_JS, null);
                     setStatus("Chat Gemini siap dimuat. Mencari kolom pesan…");
@@ -145,6 +149,7 @@ public final class GeminiSubtitleActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                pageCommitted = true;
                 if (url == null || !(url.startsWith("https://gemini.google.com/") || url.startsWith("https://accounts.google.com/"))) {
                     fail("Navigasi di luar Gemini dihentikan demi keamanan.");
                     return;
