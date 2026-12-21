@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Message;
+import android.graphics.Bitmap;
+import android.net.Uri;
 import android.text.InputType;
 import android.view.View;
 import android.webkit.CookieManager;
@@ -12,6 +15,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -57,6 +61,9 @@ public final class GeminiSubtitleActivity extends Activity {
         "9. TANDA BACA: Jika teks hanya berupa tanda baca/simbol murni, pertahankan apa adanya.";
 
     private WebView web;
+    private LinearLayout popupPanel;
+    private WebView authPopup;
+    private boolean popupOnSignIn;
     private EditText promptEditor;
     private TextView status;
     private ProgressBar progress;
@@ -124,6 +131,8 @@ public final class GeminiSubtitleActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setSupportMultipleWindows(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setMediaPlaybackRequiresUserGesture(true);
         // Match Webmini's Gemini-compatible cookie policy.
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
@@ -138,6 +147,9 @@ public final class GeminiSubtitleActivity extends Activity {
         settings.setAllowContentAccess(false);
         web.addJavascriptInterface(new GeminiBridge(), "StreamHubGemini");
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                return createAuthPopup(resultMsg);
+            }
             @Override public void onProgressChanged(WebView view, int newProgress) {
                 // Resource loading can remain below 100% indefinitely; it is not chat readiness.
                 // Stop replacing automation status once the main document is visible.
@@ -180,6 +192,14 @@ public final class GeminiSubtitleActivity extends Activity {
             }
         });
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        popupPanel = new LinearLayout(this);
+        popupPanel.setOrientation(LinearLayout.VERTICAL);
+        popupPanel.setVisibility(View.GONE);
+        Button closePopup = new Button(this);
+        closePopup.setText("Kembali ke Gemini");
+        closePopup.setOnClickListener(v -> closeAuthPopup(true));
+        popupPanel.addView(closePopup, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(popupPanel, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
 
         startButton.setOnClickListener(v -> begin());
@@ -207,6 +227,111 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private int dp(float n) { return (int)(n * getResources().getDisplayMetrics().density + .5f); }
+
+    private boolean createAuthPopup(Message resultMsg) {
+        WebView.WebViewTransport transport = resultMsg.obj instanceof WebView.WebViewTransport
+            ? (WebView.WebViewTransport) resultMsg.obj : null;
+        if (transport == null) return false;
+        if (authPopup != null) closeAuthPopup(false);
+        WebView popup = new WebView(this);
+        authPopup = popup;
+        popupOnSignIn = false;
+        WebSettings ps = popup.getSettings();
+        ps.setJavaScriptEnabled(true);
+        ps.setDomStorageEnabled(true);
+        ps.setDatabaseEnabled(true);
+        ps.setSupportMultipleWindows(true);
+        ps.setJavaScriptCanOpenWindowsAutomatically(true);
+        ps.setUserAgentString(web.getSettings().getUserAgentString());
+        ps.setAllowFileAccess(false);
+        ps.setAllowContentAccess(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(popup, true);
+        popupPanel.addView(popup, new LinearLayout.LayoutParams(-1, 0, 1));
+        web.setVisibility(View.GONE);
+        popupPanel.setVisibility(View.VISIBLE);
+        popup.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (isGoogleAccountsUrl(url)) popupOnSignIn = true;
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !isAllowedGeminiAuthUrl(request.getUrl().toString());
+            }
+            @SuppressWarnings("deprecation")
+            @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return !isAllowedGeminiAuthUrl(url);
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                CookieManager.getInstance().flush();
+                if (isGeminiUrl(url) && popupOnSignIn) {
+                    web.post(() -> {
+                        CookieManager.getInstance().flush();
+                        web.setVisibility(View.VISIBLE);
+                        web.loadUrl("https://gemini.google.com/app",
+                            java.util.Collections.singletonMap("X-Requested-With", ""));
+                        closeAuthPopup(false);
+                    });
+                }
+            }
+        });
+        popup.setWebChromeClient(new WebChromeClient() {
+            @Override public void onCloseWindow(WebView window) { closeAuthPopup(true); }
+        });
+        transport.setWebView(popup);
+        resultMsg.sendToTarget();
+        return true;
+    }
+
+    private boolean isGoogleAccountsUrl(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String h = u.getHost();
+            return "https".equalsIgnoreCase(u.getScheme()) && h != null &&
+                (h.equals("accounts.google.com") || h.startsWith("accounts.google."));
+        } catch (Exception e) { return false; }
+    }
+
+    private boolean isGeminiUrl(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            return "https".equalsIgnoreCase(u.getScheme()) && "gemini.google.com".equalsIgnoreCase(u.getHost())
+                && (u.getPath() == null || !u.getPath().contains("/auth/"));
+        } catch (Exception e) { return false; }
+    }
+
+    private boolean isAllowedGeminiAuthUrl(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            if (!"https".equalsIgnoreCase(u.getScheme())) return false;
+            String h = u.getHost();
+            if (h == null) return false;
+            if (h.equals("gemini.google.com") || h.equals("accounts.google.com") ||
+                h.equals("accounts.youtube.com") || h.equals("gstatic.com") ||
+                h.endsWith(".gstatic.com") || h.equals("googleusercontent.com") ||
+                h.endsWith(".googleusercontent.com")) return true;
+            return (h.equals("www.google.com") || h.equals("google.com")) &&
+                u.getPath() != null && u.getPath().startsWith("/sorry/");
+        } catch (Exception e) { return false; }
+    }
+
+    private void closeAuthPopup(boolean reloadIfSigningIn) {
+        WebView old = authPopup;
+        authPopup = null;
+        if (old != null) {
+            popupPanel.removeView(old);
+            old.stopLoading();
+            old.destroy();
+        }
+        if (popupPanel != null) popupPanel.setVisibility(View.GONE);
+        if (web != null) web.setVisibility(View.VISIBLE);
+        if (reloadIfSigningIn && popupOnSignIn && web != null) {
+            CookieManager.getInstance().flush();
+            web.loadUrl("https://gemini.google.com/app",
+                java.util.Collections.singletonMap("X-Requested-With", ""));
+        }
+        popupOnSignIn = false;
+    }
 
     private void begin() {
         if (started || finished || cues.isEmpty()) return;
@@ -482,6 +607,7 @@ public final class GeminiSubtitleActivity extends Activity {
       + "if(!announced&&!blocked){waited++;if(waited%10===0)StreamHubGemini.onProgress('Gemini terbuka; mencari kolom chat ('+waited+' detik)…');if(waited>=60){blocked=true;StreamHubGemini.onError('Kolom chat Gemini tidak terdeteksi setelah 60 detik. Coba muat ulang halaman Gemini lalu mulai lagi.');}}},1000);})();";
 
     @Override protected void onDestroy() {
+        closeAuthPopup(false);
         if (web != null) { web.stopLoading(); web.removeJavascriptInterface("StreamHubGemini"); web.destroy(); web = null; }
         super.onDestroy();
     }
