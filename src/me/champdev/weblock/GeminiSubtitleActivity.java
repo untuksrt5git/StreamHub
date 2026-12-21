@@ -46,8 +46,10 @@ public final class GeminiSubtitleActivity extends Activity {
     static final String EXTRA_FILE = "gemini_subtitle_file";
     static final String EXTRA_LABEL = "gemini_subtitle_label";
     static final String RESULT_FILE = "gemini_translated_file";
-    static final int BATCH_SIZE = 20;
-    static final int MAX_AUTOMATIC_CORRECTIONS = 2;
+    static final int BATCH_SIZE = 50;
+    static final int MIN_BATCH_SIZE = 5;
+    static final int MAX_AUTOMATIC_CORRECTIONS = 1;
+    static final int MAX_MINIMUM_BATCH_CORRECTIONS = 3;
     static final String GEMINI_URL = "https://gemini.google.com/app";
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -58,6 +60,7 @@ public final class GeminiSubtitleActivity extends Activity {
     private Button correctionButton;
     private File inputFile;
     private int batchStart, batchEnd;
+    private int currentBatchSize = BATCH_SIZE;
     private String activeTaskId;
     private String lastInvalidAnswer = "";
     private String lastValidationError = "";
@@ -401,7 +404,7 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private void dispatchBatch() {
         if (finished || taskSent) return;
-        int end = Math.min(cues.size(), batchStart + BATCH_SIZE);
+        int end = Math.min(cues.size(), batchStart + currentBatchSize);
         JSONArray items = new JSONArray();
         for (int i = batchStart; i < end; i++) {
             JSONObject item = new JSONObject();
@@ -626,7 +629,9 @@ public final class GeminiSubtitleActivity extends Activity {
             lastValidationError = e.getMessage() == null ? "Format jawaban tidak dikenali." : e.getMessage();
             Log.e("StreamHubGeminiFlow", "stage=answer_rejected taskId=" + taskId
                 + " message=" + lastValidationError);
-            if (correctionAttempts < MAX_AUTOMATIC_CORRECTIONS) {
+            int correctionLimit = currentBatchSize <= MIN_BATCH_SIZE
+                ? MAX_MINIMUM_BATCH_CORRECTIONS : MAX_AUTOMATIC_CORRECTIONS;
+            if (correctionAttempts < correctionLimit) {
                 correctionAttempts++;
                 if (correctionButton != null) correctionButton.setVisibility(View.GONE);
                 if (status != null) status.setText("Jawaban batch " + (batchStart + 1) + "–" + batchEnd
@@ -636,17 +641,34 @@ public final class GeminiSubtitleActivity extends Activity {
                 Log.w("StreamHubGeminiFlow", "stage=automatic_correction_retry attempt="
                     + correctionAttempts + " taskId=" + taskId);
                 main.postDelayed(this::prepareCorrectionPrompt, 700);
+            } else if (currentBatchSize > MIN_BATCH_SIZE) {
+                int previousSize = currentBatchSize;
+                currentBatchSize = currentBatchSize > 30 ? 30
+                    : currentBatchSize > 20 ? 20
+                    : currentBatchSize > 10 ? 10 : MIN_BATCH_SIZE;
+                correctionAttempts = 0;
+                taskSent = false;
+                activeTaskId = null;
+                lastInvalidAnswer = "";
+                lastValidationError = "";
+                if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+                Log.w("StreamHubGeminiFlow", "stage=adaptive_batch_reduce from=" + previousSize
+                    + " to=" + currentBatchSize + " retryStart=" + batchStart);
+                if (status != null) status.setText("Gemini belum berhasil menjawab batch "
+                    + (batchStart + 1) + "–" + batchEnd + ". Ukuran batch otomatis diturunkan dari "
+                    + previousSize + " menjadi " + currentBatchSize
+                    + " dialog. StreamHub mengulang dari dialog yang sama; tidak ada dialog dilewati.");
+                main.postDelayed(this::dispatchBatch, 1200);
             } else {
-                if (status != null) status.setText("Gemini masih menghasilkan format yang tidak valid setelah "
-                    + MAX_AUTOMATIC_CORRECTIONS + " perbaikan otomatis: " + lastValidationError
-                    + "\\nBatch ini ditahan. Tekan tombol di bawah untuk mencoba perbaikan lagi; "
-                    + "tidak ada dialog yang dilewati.");
+                if (status != null) status.setText("Gemini masih menghasilkan jawaban tidak valid pada batch terkecil ("
+                    + currentBatchSize + " dialog) setelah " + MAX_MINIMUM_BATCH_CORRECTIONS
+                    + " perbaikan otomatis. Batch tetap ditahan; tidak ada dialog dilewati.");
                 if (correctionButton != null) {
                     correctionButton.setEnabled(true);
                     correctionButton.setText("Coba ulangi/perbaiki batch ini");
                     correctionButton.setVisibility(View.VISIBLE);
                 }
-                Toast.makeText(this, "Perbaikan otomatis belum berhasil. Batch dipertahankan untuk dicoba lagi.",
+                Toast.makeText(this, "Batch terkecil masih gagal. Data tetap aman dan tidak ada dialog dilewati.",
                     Toast.LENGTH_LONG).show();
             }
         }
@@ -763,6 +785,14 @@ public final class GeminiSubtitleActivity extends Activity {
         return null;
     }
 
+    static File getTranslatedDirectory(android.content.Context context) {
+        File documents = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS);
+        File base = documents != null
+            ? new File(documents, "StreamHub/Translated")
+            : new File(context.getFilesDir(), "translated-subtitles");
+        return base;
+    }
+
     private void writeTranslatedSrt() throws Exception {
         if (translatedTexts == null || translatedTexts.length != cues.size())
             throw new IllegalStateException("Data terjemahan belum lengkap.");
@@ -778,7 +808,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 .append(translated.replace("\r\n", "\n").replace('\r', '\n').trim());
         }
 
-        File directory = new File(getCacheDir(), "gemini-translated");
+        File directory = getTranslatedDirectory(this);
         if (!directory.isDirectory() && !directory.mkdirs())
             throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
         File output = new File(directory, "subtitle_id_" + System.currentTimeMillis() + ".srt");
@@ -801,7 +831,7 @@ public final class GeminiSubtitleActivity extends Activity {
         setResult(RESULT_OK, new android.content.Intent().putExtra(RESULT_FILE, output.getAbsolutePath()));
         if (progress != null) progress.setProgress(cues.size());
         if (status != null) status.setText("Terjemahan selesai: " + cues.size()
-            + " dialog. Memasang subtitle Bahasa Indonesia ke player…");
+            + " dialog. Tersimpan di Dokumen/StreamHub/Translated; memasang subtitle ke player…");
         Log.i("StreamHubGeminiFlow", "stage=translated_srt_saved file=" + output.getName()
             + " bytes=" + output.length() + " cues=" + cues.size());
         main.postDelayed(this::finish, 900);
