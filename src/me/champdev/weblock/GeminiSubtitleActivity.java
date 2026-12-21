@@ -505,11 +505,14 @@ public final class GeminiSubtitleActivity extends Activity {
         status.setText("Menyiapkan dan mengirim batch " + (batchStart + 1) + "–" + end
             + " secara otomatis ke Gemini…");
         Log.i("StreamHubGeminiFlow", "stage=automatic_prompt_call start=" + batchStart + " end=" + end);
+        // prepare() is async. evaluateJavascript does not await its Promise, so its
+        // callback value is not the eventual boolean result. Treating that value as
+        // false caused a retry (and batch reduction) before Gemini had even received
+        // the first prompt. All real outcomes arrive through the verified JS bridge.
         web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", value -> {
-            Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result="
+            Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_started callbackValue="
                 + (value == null ? "null" : value));
             diagnoseGeminiEditor("after_prompt_prepare");
-            if (!"true".equals(value)) handleGeminiSendFailure("Prompt batch tidak berhasil dikirim otomatis.");
         });
     }
 
@@ -633,10 +636,14 @@ public final class GeminiSubtitleActivity extends Activity {
                 String taskId = message.optString("taskId", "");
                 String answer = message.optString("text", "");
                 runOnUiThread(() -> acceptGeminiAnswer(taskId, answer));
-            } else if ("timeout".equals(type) || "send_failed".equals(type)) {
+            } else if ("timeout".equals(type)) {
                 String taskId = message.optString("taskId", "");
                 String reason = message.optString("message", "Gemini tidak mengembalikan jawaban.");
                 runOnUiThread(() -> handleGeminiTimeout(taskId, reason));
+            } else if ("send_failed".equals(type)) {
+                String taskId = message.optString("taskId", "");
+                String reason = message.optString("message", "Prompt belum berhasil dikirim.");
+                runOnUiThread(() -> handleGeminiPreparationFailure(taskId, reason));
             }
         } catch (Exception e) {
             Log.e("StreamHubGeminiFlow", "stage=bridge_message_invalid", e);
@@ -746,6 +753,22 @@ public final class GeminiSubtitleActivity extends Activity {
                 fail(message);
             }
         }
+    }
+
+    // A preparation failure means no prompt was confirmed as submitted.
+    // Preserve the selected batch size and the current cue range; never treat this
+    // as a transport timeout or trigger adaptive batch reduction.
+    private void handleGeminiPreparationFailure(String taskId, String reason) {
+        if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) return;
+        Log.w("StreamHubGeminiFlow", "stage=prompt_not_submitted taskId=" + taskId
+            + " batchSize=" + currentBatchSize + " batchStart=" + batchStart
+            + " reason=" + reason);
+        taskSent = false;
+        activeTaskId = null;
+        if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+        if (status != null) status.setText("Prompt belum dikirim ke Gemini. Ukuran batch tetap "
+            + currentBatchSize + " dialog; tidak ada pengurangan atau dialog yang dilewati. "
+            + (reason == null ? "" : reason));
     }
 
     private void handleGeminiTimeout(String taskId, String reason) {
