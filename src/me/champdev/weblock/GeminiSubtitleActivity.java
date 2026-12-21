@@ -188,7 +188,6 @@ public final class GeminiSubtitleActivity extends Activity {
             }
         });
         web.loadUrl(GEMINI_URL);
-    }
         Log.i("StreamHubGeminiFlow", "stage=webview_load_requested url=" + GEMINI_URL);
     }
 
@@ -236,7 +235,7 @@ public final class GeminiSubtitleActivity extends Activity {
             for (int i = 0; i < lines.length; i++) if (timingPattern.matcher(lines[i].trim()).matches()) { timingAt = i; break; }
             if (timingAt < 0 || timingAt + 1 >= lines.length) continue;
             String number = timingAt > 0 ? lines[timingAt - 1].trim() : String.valueOf(parsed.size() + 1);
-            if (!number.matches("\\d+")) number = String.valueOf(cues.size() + 1);
+            if (!number.matches("\\d+")) number = String.valueOf(parsed.size() + 1);
             StringBuilder text = new StringBuilder();
             for (int i = timingAt + 1; i < lines.length; i++) {
                 if (text.length() > 0) text.append('\n');
