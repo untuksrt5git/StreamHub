@@ -728,9 +728,9 @@ public final class GeminiSubtitleActivity extends Activity {
                 // The Gemini answer is already validated and retained in translatedTexts.
                 // A storage failure must never be misclassified as a bad model answer.
                 Log.e("StreamHubGeminiFlow", "stage=translated_file_write_failed validated=true", storageError);
-                fail("Terjemahan sudah valid, tetapi file SRT gagal disimpan: "
+                fail("Terjemahan Gemini sudah valid, tetapi file SRT gagal disimpan: "
                     + (storageError.getMessage() == null ? "kesalahan penyimpanan" : storageError.getMessage())
-                    + ". Data terjemahan tetap tersimpan sementara di aktivitas ini; coba simpan ulang.");
+                    + ". Tidak ada permintaan terjemahan ulang yang dikirim. Periksa ruang penyimpanan dan izin folder.");
             }
         } catch (Exception e) {
             lastInvalidAnswer = rawAnswer == null ? "" : rawAnswer;
@@ -863,14 +863,7 @@ public final class GeminiSubtitleActivity extends Activity {
             main.postDelayed(this::dispatchBatch, 8000);
             return;
         }
-        transportRetries++;
-        if (transportRetries <= 3) {
-            if (status != null) status.setText("Gemini belum merespons. StreamHub mencoba ulang otomatis "
-                + transportRetries + "/3 pada batch terkecil…");
-            main.postDelayed(this::dispatchBatch, 8000L + 5000L * (transportRetries - 1));
-            return;
-        }
-        fail("Penerjemahan dihentikan setelah 3 percobaan otomatis pada batch terkecil. Batch "
+        fail("Penerjemahan dihentikan setelah 2 percobaan ulang pada batch terkecil. Batch "
             + (batchStart + 1) + "–" + batchEnd + " tetap aman dan belum dilewati. Periksa koneksi atau sesi Gemini, lalu mulai ulang proses.");
     }
 
