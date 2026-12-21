@@ -738,16 +738,12 @@ public final class GeminiSubtitleActivity extends Activity {
                     + " dialog. StreamHub mengulang dari dialog yang sama; tidak ada dialog dilewati.");
                 main.postDelayed(this::dispatchBatch, 1200);
             } else {
-                if (status != null) status.setText("Gemini masih menghasilkan jawaban tidak valid pada batch terkecil ("
+                String message = "Gemini masih menghasilkan jawaban tidak valid pada batch terkecil ("
                     + currentBatchSize + " dialog) setelah " + MAX_MINIMUM_BATCH_CORRECTIONS
-                    + " perbaikan otomatis. Batch tetap ditahan; tidak ada dialog dilewati.");
-                if (correctionButton != null) {
-                    correctionButton.setEnabled(true);
-                    correctionButton.setText("Coba ulangi/perbaiki batch ini");
-                    correctionButton.setVisibility(View.VISIBLE);
-                }
-                Toast.makeText(this, "Batch terkecil masih gagal. Data tetap aman dan tidak ada dialog dilewati.",
-                    Toast.LENGTH_LONG).show();
+                    + " perbaikan otomatis. Proses dihentikan agar tidak mengulang tanpa batas. "
+                    + "Batch tetap aman dan tidak ada dialog dilewati.";
+                if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+                fail(message);
             }
         }
     }
@@ -854,9 +850,8 @@ public final class GeminiSubtitleActivity extends Activity {
             } else {
                 handleGeminiSendFailure("Instruksi perbaikan tidak berhasil dikirim otomatis.");
                 Log.e("StreamHubGeminiFlow", "stage=correction_prompt_auto_send_failed result=" + value);
-                if (correctionButton != null) correctionButton.setVisibility(View.VISIBLE);
-                if (status != null) status.setText("StreamHub tidak dapat mengirim permintaan perbaikan otomatis. "
-                    + "Pastikan kolom Gemini siap, lalu tekan tombol perbaikan batch.");
+                if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+                if (status != null) status.setText("Pengiriman perbaikan gagal. StreamHub akan mengecilkan batch dan mencoba kembali otomatis.");
             }
         });
     }
