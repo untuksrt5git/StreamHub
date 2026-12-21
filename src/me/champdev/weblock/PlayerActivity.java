@@ -3831,7 +3831,6 @@ public class PlayerActivity extends Activity {
             android.util.Log.e("StreamHubGeminiFlow", "stage=player_launch_failed", e);
             say("Tidak dapat membuka penerjemah Gemini");
         }
-        catch (Exception e) { say("Tidak dapat membuka penerjemah Gemini"); }
     }
 
     private void installGeminiTranslatedSubtitle(java.io.File translatedFile) {
