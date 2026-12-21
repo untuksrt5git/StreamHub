@@ -127,16 +127,13 @@ public final class GeminiSubtitleActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(true);
         // Match Webmini's Gemini-compatible cookie policy.
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-        // Android WebView adds the explicit "; wv" marker and "Version/4.0"
-        // to its default UA. Gemini's guest-chat flow can treat that embedded
-        // browser identity differently from Chrome-based browsers. Keep the
-        // actual Chromium version/device tokens, but present the normal
-        // mobile Chromium UA shape. This does not create or spoof an account.
-        String geminiUa = settings.getUserAgentString();
-        if (geminiUa != null) {
-            geminiUa = geminiUa.replace("; wv", "").replace("Version/4.0 ", "");
-            settings.setUserAgentString(geminiUa);
-        }
+        // Match Webmini's tested Gemini guest-chat User-Agent exactly.
+        // Merely removing "; wv" from this device's WebView UA did not match
+        // Webmini's browser identity and did not prevent the send-time sign-in wall.
+        settings.setUserAgentString(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        );
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         web.addJavascriptInterface(new GeminiBridge(), "StreamHubGemini");
