@@ -391,14 +391,15 @@ public final class GeminiSubtitleActivity extends Activity {
             catch (Exception ignored) { }
         }
         JSONObject task = new JSONObject();
+        String taskId = "streamhub-subtitle-" + java.util.UUID.randomUUID().toString();
         try {
-            task.put("taskId", "streamhub-subtitle-" + batchStart);
+            task.put("taskId", taskId);
             task.put("prompt", "Terjemahkan semua dialog subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. Pertahankan nama tokoh, makna, konteks, dan gaya percakapan. Jangan menambah atau menghapus dialog. Balas HANYA JSON array valid dengan format [{\"i\":1,\"t\":\"hasil terjemahan\"}]. Nilai i wajib sama persis dengan ID input. Jangan sertakan Markdown atau penjelasan.");
             task.put("items", items);
         } catch (Exception e) { fail("Tidak dapat membuat prompt terjemahan."); return; }
         taskSent = true;
         batchEnd = end;
-        activeTaskId = "streamhub-subtitle-" + batchStart;
+        activeTaskId = taskId;
         Log.i("StreamHubGeminiFlow", "stage=manual_prompt_prepare start=" + batchStart + " end=" + end
             + " taskId=" + activeTaskId);
         status.setText("Prompt dialog " + (batchStart + 1) + "–" + end + " siap. Tekan Kirim secara manual di Gemini.");
