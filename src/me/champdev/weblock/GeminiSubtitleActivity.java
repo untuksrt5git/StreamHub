@@ -219,7 +219,7 @@ public final class GeminiSubtitleActivity extends Activity {
                     android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
                 Log.e("StreamHubGeminiFlow", "stage=webview_ssl_error primary="
                     + (error == null ? "unknown" : error.getPrimaryError())
-                    + " resource=" + safeResourceLocation(error == null ? null : error.getUrl())
+                    + " resource=" + safeResourceLocation(error == null || error.getUrl() == null ? null : Uri.parse(error.getUrl()))
                     + " action=cancel");
                 handler.cancel();
             }
