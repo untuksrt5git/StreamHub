@@ -1,7 +1,7 @@
 (function(){
   if(window.__STREAMHUB_GEMINI_PROBE__) return;
   window.__STREAMHUB_GEMINI_PROBE__=true;
-  var busy=false, finished=false, previousNode=null, previousText="";
+  var busy=false, finished=false, notNowClicked=false, previousNode=null, previousText="";
   function report(s){try{StreamHubGeminiProbe.onStatus(String(s||""));}catch(e){}}
   function visible(e){
     if(!e||e.hidden||e.getAttribute("aria-hidden")==="true")return false;
@@ -41,7 +41,7 @@
     if(d){
       var buttons=[].slice.call(d.querySelectorAll('button,[role="button"],a'));
       var b=buttons.find(function(x){return visible(x)&&!x.disabled&&/^(not now|nanti saja|lain kali|tidak sekarang)$/i.test(String(x.innerText||x.textContent||x.getAttribute("aria-label")||"").trim());});
-      if(b&&!d.__streamHubNotNowClicked){d.__streamHubNotNowClicked=true;b.click();report("Dialog pembatasan tamu ditemukan; tombol Not now dicoba satu kali.");return "checking";}
+      if(b&&!notNowClicked){notNowClicked=true;b.click();report("Dialog pembatasan tamu ditemukan; tombol Not now dicoba satu kali.");return "checking";}
       return "blocked";
     }
     var e=editor();
