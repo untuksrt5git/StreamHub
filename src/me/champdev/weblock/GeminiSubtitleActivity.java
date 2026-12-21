@@ -5,11 +5,13 @@ import android.app.AlertDialog;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Message;
+import android.util.Log;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.text.InputType;
 import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -156,8 +158,43 @@ public final class GeminiSubtitleActivity extends Activity {
                 if (started && !finished && !pageCommitted && newProgress < 100)
                     setStatus("Memuat halaman Gemini… " + newProgress + "%");
             }
+            @Override public boolean onConsoleMessage(ConsoleMessage message) {
+                if (message != null && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    Log.w("StreamHubGeminiNet", "console error source=" + safeDiagnosticUrl(message.sourceId())
+                        + " line=" + message.lineNumber() + " message=" + redactDiagnosticText(message.message()));
+                }
+                return true;
+            }
         });
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
+                if (request != null && response != null) {
+                    java.util.Map<String, String> headers = request.getRequestHeaders();
+                    String origin = headerOrigin(headers, "Origin");
+                    String referer = headerOrigin(headers, "Referer");
+                    boolean cookie = hasHeader(headers, "Cookie");
+                    boolean authorization = hasHeader(headers, "Authorization");
+                    Log.w("StreamHubGeminiNet", "http_error status=" + response.getStatusCode()
+                        + " reason=" + safeLogToken(response.getReasonPhrase())
+                        + " method=" + request.getMethod()
+                        + " mainFrame=" + request.isForMainFrame()
+                        + " url=" + safeDiagnosticUrl(request.getUrl().toString())
+                        + " origin=" + origin + " referer=" + referer
+                        + " cookiePresent=" + cookie + " authorizationPresent=" + authorization
+                        + " mime=" + safeLogToken(response.getMimeType()));
+                }
+                super.onReceivedHttpError(view, request, response);
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                if (request != null && error != null) {
+                    Log.w("StreamHubGeminiNet", "network_error code=" + error.getErrorCode()
+                        + " description=" + redactDiagnosticText(error.getDescription().toString())
+                        + " method=" + request.getMethod()
+                        + " mainFrame=" + request.isForMainFrame()
+                        + " url=" + safeDiagnosticUrl(request.getUrl().toString()));
+                }
+                super.onReceivedError(view, request, error);
+            }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 pageCommitted = false;
@@ -232,6 +269,56 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private int dp(float n) { return (int)(n * getResources().getDisplayMetrics().density + .5f); }
+
+    // Network diagnostics deliberately omit query strings, fragments, cookie values,
+    // authorization values, and long opaque path segments.
+    private static String safeDiagnosticUrl(String raw) {
+        try {
+            Uri u = Uri.parse(raw);
+            String host = u.getHost() == null ? "unknown-host" : u.getHost();
+            String path = u.getPath() == null ? "" : u.getPath();
+            StringBuilder clean = new StringBuilder();
+            for (String part : path.split("/")) {
+                if (part.isEmpty()) continue;
+                clean.append('/');
+                clean.append(part.length() > 32 ? "[opaque]" : part.replaceAll("[^A-Za-z0-9._~-]", "_"));
+            }
+            return (u.getScheme() == null ? "" : u.getScheme() + "://") + host + clean;
+        } catch (Exception e) { return "[invalid-url]"; }
+    }
+
+    private static String headerOrigin(java.util.Map<String, String> headers, String name) {
+        if (headers == null) return "absent";
+        for (java.util.Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
+                try {
+                    Uri u = Uri.parse(entry.getValue());
+                    return (u.getScheme() == null ? "" : u.getScheme() + "://") +
+                        (u.getHost() == null ? "[invalid]" : u.getHost());
+                } catch (Exception e) { return "[invalid]"; }
+            }
+        }
+        return "absent";
+    }
+
+    private static boolean hasHeader(java.util.Map<String, String> headers, String name) {
+        if (headers == null) return false;
+        for (String key : headers.keySet()) if (key != null && key.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    private static String safeLogToken(String value) {
+        if (value == null) return "unknown";
+        return value.replaceAll("[^A-Za-z0-9 _.-]", "_").substring(0, Math.min(80, value.length()));
+    }
+
+    private static String redactDiagnosticText(String value) {
+        if (value == null) return "unknown";
+        return value.replaceAll("https?://[^\\s\\\"']+", "[url]")
+            .replaceAll("(?i)(cookie|authorization|token|session)=?[^\\s,;]*", "$1=[redacted]")
+            .substring(0, Math.min(240, value.length()));
+    }
+
 
     private boolean createAuthPopup(Message resultMsg) {
         WebView.WebViewTransport transport = resultMsg.obj instanceof WebView.WebViewTransport
