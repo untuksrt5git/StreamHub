@@ -288,8 +288,14 @@ public final class GeminiSubtitleActivity extends Activity {
             Uri u = Uri.parse(url);
             String h = u.getHost();
             return "https".equalsIgnoreCase(u.getScheme()) && h != null &&
-                (h.equals("accounts.google.com") || h.startsWith("accounts.google."));
+                (h.equals("accounts.google.com") || isGoogleCountryAccountsHost(h));
         } catch (Exception e) { return false; }
+    }
+
+    private boolean isGoogleCountryAccountsHost(String host) {
+        if (host == null || !host.startsWith("accounts.google.")) return false;
+        String suffix = host.substring("accounts.google.".length());
+        return ("ad ae al am as at az ba be bf bg bi bj bs bt by ca cat cd cf cg ch ci cl cm cn co.ao co.bw co.ck co.cr co.id co.il co.in co.jp co.ke co.kr co.ls co.ma co.mz co.nz co.th co.tz co.ug co.uk co.uz co.ve co.vi co.za co.zm co.zw com.af com.ag com.ar com.au com.bd com.bh com.bn com.bo com.br com.bz com.co com.cu com.cy com.do com.ec com.eg com.et com.fj com.gh com.gi com.gt com.hk com.jm com.kh com.kw com.lb com.ly com.mm com.mt com.mx com.my com.na com.ng com.ni com.np com.om com.pa com.pe com.pg com.ph com.pk com.pr com.py com.qa com.sa com.sb com.sg com.sl com.sv com.tj com.tr com.tw com.ua com.uy com.vc com.vn cv cz de dj dk dm dz ee es fi fm fr ga ge gg gl gm gr gy hn hr ht hu ie im iq is it je jo kg ki kz la li lk lt lu lv md me mg mk ml mn mu mv mw ne nl no nr nu pl pn ps pt ro rs ru rw sc se sh si sk sm sn so sr st td tg tl tm tn to tt vu ws").split(" ").contains(suffix);
     }
 
     private boolean isGeminiUrl(String url) {
@@ -307,7 +313,7 @@ public final class GeminiSubtitleActivity extends Activity {
             String h = u.getHost();
             if (h == null) return false;
             if (h.equals("gemini.google.com") || h.equals("accounts.google.com") ||
-                h.equals("accounts.youtube.com") || h.equals("gstatic.com") ||
+                isGoogleCountryAccountsHost(h) || h.equals("accounts.youtube.com") || h.equals("gstatic.com") ||
                 h.endsWith(".gstatic.com") || h.equals("googleusercontent.com") ||
                 h.endsWith(".googleusercontent.com")) return true;
             return (h.equals("www.google.com") || h.equals("google.com")) &&
@@ -321,7 +327,7 @@ public final class GeminiSubtitleActivity extends Activity {
         if (old != null) {
             popupPanel.removeView(old);
             old.stopLoading();
-            old.destroy();
+            rootLayout.post(() -> { try { old.destroy(); } catch (Throwable ignored) { } });
         }
         if (popupPanel != null) popupPanel.setVisibility(View.GONE);
         if (web != null) web.setVisibility(View.VISIBLE);
