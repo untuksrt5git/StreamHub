@@ -49,7 +49,7 @@ public final class GeminiSubtitleActivity extends Activity {
     static final String EXTRA_LABEL = "gemini_subtitle_label";
     static final String RESULT_FILE = "gemini_translated_file";
     static final int BATCH_SIZE = 20;
-    static final int MAX_BATCH_SIZE = 100;
+    static final int MAX_BATCH_SIZE = 500;
     static final int MIN_BATCH_SIZE = 1;
     static final int MAX_AUTOMATIC_CORRECTIONS = 1;
     static final int MAX_MINIMUM_BATCH_CORRECTIONS = 3;
@@ -116,7 +116,7 @@ public final class GeminiSubtitleActivity extends Activity {
         batchSizeInput.setSingleLine(true);
         batchSizeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         batchSizeInput.setText(String.valueOf(BATCH_SIZE));
-        batchSizeInput.setHint("Jumlah dialog per batch (1–100)");
+        batchSizeInput.setHint("Jumlah dialog per batch (1–500)");
         batchSizeInput.setTextColor(android.graphics.Color.WHITE);
         batchSizeInput.setHintTextColor(0xFFB0BEC5);
         batchSizeInput.setSelectAllOnFocus(true);
@@ -201,11 +201,11 @@ public final class GeminiSubtitleActivity extends Activity {
         int selected;
         try { selected = Integer.parseInt(raw); }
         catch (Exception e) {
-            Toast.makeText(this, "Masukkan jumlah dialog antara 1 sampai 100.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Masukkan jumlah dialog antara 1 sampai 500.", Toast.LENGTH_LONG).show();
             return false;
         }
         if (selected < 1 || selected > MAX_BATCH_SIZE) {
-            Toast.makeText(this, "Ukuran batch harus antara 1 sampai 100 dialog.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Ukuran batch harus antara 1 sampai 500 dialog.", Toast.LENGTH_LONG).show();
             return false;
         }
         currentBatchSize = selected;
@@ -217,7 +217,7 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private int nextSmallerBatchSize(int current) {
-        int[] steps = new int[] {50, 30, 20, 10, 5, 1};
+        int[] steps = new int[] {250, 150, 100, 50, 30, 20, 10, 5, 1};
         for (int step : steps) if (step < current) return step;
         return 1;
     }
@@ -491,7 +491,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 bridgeReady = true;
                 diagnoseGeminiEditor("bridge_ready");
                 if (startTranslationButton != null) startTranslationButton.setEnabled(true);
-                if (status != null) status.setText("Gemini siap. Atur jumlah dialog per batch, lalu tekan Mulai / Siapkan Batch Pertama.");
+                if (status != null) status.setText("Gemini siap. Atur jumlah dialog per batch (maksimal 500), lalu tekan Mulai. Batch akan dikirim otomatis.");
             }
             else main.postDelayed(() -> waitForBridge(attempt + 1), 500);
         });
@@ -521,8 +521,7 @@ public final class GeminiSubtitleActivity extends Activity {
         Log.i("StreamHubGeminiFlow", "stage=automatic_batch_prepare start=" + batchStart + " end=" + end
             + " taskId=" + activeTaskId);
         if (startTranslationButton != null) startTranslationButton.setEnabled(false);
-        status.setText("Menyiapkan batch " + (batchStart + 1) + "–" + end
-            + ". Setelah prompt terisi, tekan Kirim secara manual di Gemini.");
+        status.setText("Menyiapkan dan mengirim batch " + (batchStart + 1) + "–" + end + " secara otomatis ke Gemini.");
         Log.i("StreamHubGeminiFlow", "stage=automatic_prompt_call start=" + batchStart + " end=" + end);
         // prepare() is async. evaluateJavascript does not await its Promise, so its
         // callback value is not the eventual boolean result. Treating that value as
@@ -685,7 +684,7 @@ public final class GeminiSubtitleActivity extends Activity {
         }
         try {
             if (correctionButton != null) correctionButton.setVisibility(View.GONE);
-            String json = extractCompleteJsonArray(rawAnswer);
+            String json = extractCompleteJsonArray(rawAnswer, batchStart + 1, batchEnd - batchStart);
             if (json == null) throw new IllegalArgumentException("Gemini tidak mengembalikan JSON array lengkap.");
             JSONArray result = new JSONArray(json);
             int expectedCount = batchEnd - batchStart;
@@ -949,8 +948,11 @@ public final class GeminiSubtitleActivity extends Activity {
         });
     }
 
-    private String extractCompleteJsonArray(String text) {
-        if (text == null || text.isEmpty()) return null;
+    // Gemini can include quoted examples or previous JSON before the actual
+    // result. Search every complete array and prefer the one matching this batch.
+    private String extractCompleteJsonArray(String text, int firstId, int expectedCount) {
+        if (text == null || text.isEmpty() || expectedCount <= 0) return null;
+        String fallback = null;
         for (int start = 0; start < text.length(); start++) {
             if (text.charAt(start) != '[') continue;
             int depth = 0;
@@ -959,7 +961,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 char ch = text.charAt(i);
                 if (inString) {
                     if (escaped) escaped = false;
-                    else if (ch == '\\') escaped = true;
+                    else if (ch == '\\\\') escaped = true;
                     else if (ch == '"') inString = false;
                     continue;
                 }
@@ -970,13 +972,37 @@ public final class GeminiSubtitleActivity extends Activity {
                     if (depth == 0) {
                         String candidate = text.substring(start, i + 1);
                         try {
-                            if (new JSONArray(candidate).length() >= 0) return candidate;
+                            JSONArray array = new JSONArray(candidate);
+                            if (fallback == null) fallback = candidate;
+                            if (array.length() != expectedCount) break;
+                            boolean[] seen = new boolean[expectedCount];
+                            boolean matches = true;
+                            for (int n = 0; n < array.length(); n++) {
+                                JSONObject item = array.optJSONObject(n);
+                                if (item == null) { matches = false; break; }
+                                Object rawId = item.opt("i");
+                                int id;
+                                try {
+                                    if (rawId instanceof Number) id = ((Number) rawId).intValue();
+                                    else id = Integer.parseInt(String.valueOf(rawId).trim());
+                                } catch (Exception invalidId) { matches = false; break; }
+                                if (id < firstId || id >= firstId + expectedCount) { matches = false; break; }
+                                int slot = id - firstId;
+                                if (seen[slot] || item.optString("t", "").trim().isEmpty()) {
+                                    matches = false; break;
+                                }
+                                seen[slot] = true;
+                            }
+                            if (matches) {
+                                for (boolean found : seen) if (!found) { matches = false; break; }
+                            }
+                            if (matches) return candidate;
                         } catch (Exception ignored) { break; }
                     }
                 }
             }
         }
-        return null;
+        return fallback;
     }
 
     static File getTranslatedDirectory(android.content.Context context) {
