@@ -90,12 +90,14 @@
   }
 
   function isGenerating() {
-    return [...document.querySelectorAll("button")].some(button => {
+    return [...document.querySelectorAll("button,[role='button']")].some(button => {
       if (!visible(button)) return false;
       const label = [
         button.getAttribute("aria-label") || "",
         button.getAttribute("data-tooltip") || "",
         button.getAttribute("title") || "",
+        button.getAttribute("data-testid") || "",
+        button.getAttribute("data-test-id") || "",
         button.innerText || ""
       ].join(" ");
       return /(stop generating|stop response|stop generation|berhenti membuat|hentikan pembuatan|hentikan respons|menghentikan respons)/i.test(label);
@@ -263,7 +265,7 @@
   }
 
   function findSendButton() {
-    const candidates = [...document.querySelectorAll("button,[role='button']")];
+    const candidates = [...document.querySelectorAll("button,[role='button'],[data-testid*='send'],[data-test-id*='send']")];
     return candidates.find(button => {
       if (!visible(button) || button.disabled || button.getAttribute("aria-disabled") === "true") return false;
       const label = [
@@ -271,7 +273,9 @@
         button.textContent || "",
         button.getAttribute("aria-label") || "",
         button.getAttribute("data-tooltip") || "",
-        button.getAttribute("title") || ""
+        button.getAttribute("title") || "",
+        button.getAttribute("data-testid") || "",
+        button.getAttribute("data-test-id") || ""
       ].join(" ");
       return /send|kirim/i.test(label);
     }) || null;
@@ -287,7 +291,7 @@
     status("Menunggu Gemini benar-benar selesai dan siap menerima batch…");
     const idle = await waitForGeminiIdle(120000, 5000);
     if (!idle) {
-      sendBridgeMessage({ type: "send_failed", taskId: String(task.taskId),
+      sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
         message: "Gemini masih aktif atau belum stabil setelah menunggu. Tidak ada prompt baru yang dikirim." });
       return false;
     }
