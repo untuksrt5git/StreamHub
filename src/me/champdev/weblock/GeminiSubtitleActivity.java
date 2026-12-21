@@ -861,17 +861,14 @@ public final class GeminiSubtitleActivity extends Activity {
             main.postDelayed(this::dispatchBatch, 8000L + 5000L * (transportRetries - 1));
             return;
         }
-        if (currentBatchSize > MIN_BATCH_SIZE) {
-            int previousSize = currentBatchSize;
-            currentBatchSize = nextSmallerBatchSize(currentBatchSize);
-            transportRetries = 0;
-            Log.w("StreamHubGeminiFlow", "stage=automatic_transport_batch_reduce from="
-                + previousSize + " to=" + currentBatchSize + " retryStart=" + batchStart);
-            if (status != null) status.setText("Pengiriman/jawaban Gemini gagal. Ukuran batch otomatis diturunkan dari "
-                + previousSize + " menjadi " + currentBatchSize + ". Mengulang batch yang sama tanpa melewati dialog…");
-            main.postDelayed(this::dispatchBatch, 8000);
-            return;
+        if (correctionButton != null) {
+            correctionButton.setText("Kirim ulang batch 200 cue");
+            correctionButton.setEnabled(true);
+            correctionButton.setVisibility(View.VISIBLE);
         }
+        if (status != null) status.setText("Gemini tidak merespons setelah 2 percobaan ulang. Batch "
+            + (batchStart + 1) + "–" + batchEnd
+            + " tetap ditahan. Tekan tombol untuk mengirim ulang batch yang sama; ukuran tetap 200 cue.");
         if (correctionButton != null) {
             correctionButton.setText("Kirim ulang batch 200 cue");
             correctionButton.setEnabled(true);
