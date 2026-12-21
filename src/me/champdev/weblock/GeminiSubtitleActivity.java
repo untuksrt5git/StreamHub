@@ -948,11 +948,33 @@ public final class GeminiSubtitleActivity extends Activity {
         });
     }
 
+    // Gemini's rendered code blocks occasionally contain literal line breaks
+    // inside a quoted JSON value. Escape only raw control characters in strings;
+    // preserve existing JSON escape sequences such as \\n and \\".
+    private String escapeRawJsonStringControls(String value) {
+        StringBuilder out = new StringBuilder(value.length() + 16);
+        boolean inString = false, escaped = false;
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (inString) {
+                if (escaped) { out.append(ch); escaped = false; continue; }
+                if (ch == '\\\\') { out.append(ch); escaped = true; continue; }
+                if (ch == '"') { out.append(ch); inString = false; continue; }
+                if (ch == '\\n') { out.append("\\\\n"); continue; }
+                if (ch == '\\r') { out.append("\\\\r"); continue; }
+                if (ch == '\\t') { out.append("\\\\t"); continue; }
+            } else if (ch == '"') {
+                inString = true;
+            }
+            out.append(ch);
+        }
+        return out.toString();
+    }
+
     // Gemini can include quoted examples or previous JSON before the actual
     // result. Search every complete array and prefer the one matching this batch.
     private String extractCompleteJsonArray(String text, int firstId, int expectedCount) {
         if (text == null || text.isEmpty() || expectedCount <= 0) return null;
-        String fallback = null;
         for (int start = 0; start < text.length(); start++) {
             if (text.charAt(start) != '[') continue;
             int depth = 0;
@@ -970,10 +992,9 @@ public final class GeminiSubtitleActivity extends Activity {
                 else if (ch == ']') {
                     depth--;
                     if (depth == 0) {
-                        String candidate = text.substring(start, i + 1);
+                        String candidate = escapeRawJsonStringControls(text.substring(start, i + 1));
                         try {
                             JSONArray array = new JSONArray(candidate);
-                            if (fallback == null) fallback = candidate;
                             if (array.length() != expectedCount) break;
                             boolean[] seen = new boolean[expectedCount];
                             boolean matches = true;
@@ -1002,7 +1023,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 }
             }
         }
-        return fallback;
+        return null;
     }
 
     static File getTranslatedDirectory(android.content.Context context) {
