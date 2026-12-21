@@ -1,6 +1,6 @@
 (() => {
-  // Mode uji manual: hanya menyiapkan prompt pertama. Tidak mengirim,
-  // membaca jawaban, menekan tombol, atau mengubah elemen UI Gemini lainnya.
+  // StreamHub owns batching/validation; this page bridge submits Gemini prompts,
+  // observes the resulting answer, and returns it to native code.
   if (window.__SRT_GEMINI_BRIDGE_READY__) return;
   window.__SRT_GEMINI_BRIDGE_READY__ = true;
 
@@ -232,8 +232,8 @@
 
       if (Date.now() - watch.submittedAt > 300000) {
         stopResponseWatch(watch);
-        status("Waktu tunggu jawaban Gemini habis. Periksa jawaban di halaman ini; StreamHub tidak mengirim ulang prompt.");
-        sendBridgeMessage({ type: "status", taskId: watch.taskId, message: "Waktu tunggu jawaban Gemini habis. Tidak ada pengiriman ulang otomatis." });
+        status("Waktu tunggu jawaban Gemini habis. Batch ditahan; gunakan tombol coba ulang jika Gemini sudah berhenti.");
+        sendBridgeMessage({ type: "timeout", taskId: watch.taskId, message: "Gemini tidak mengembalikan jawaban dalam 5 menit. Batch tidak dilewati dan tidak dikirim ulang diam-diam." });
       }
     }, 900);
     watch.markSubmitted = markSubmitted;
