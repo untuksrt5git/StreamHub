@@ -1659,6 +1659,9 @@ public class WebActivity extends Activity {
         if (!safeName.toLowerCase(java.util.Locale.ROOT).matches("(?s).*\\.(srt|vtt|ass|ssa)$"))
             safeName += "." + ext;
         final String resultName = safeName;
+        // Keep the validated cache file for the active player, and additionally publish
+        // a separate user-visible copy for Vivaldi / srthtml.
+        boolean archived = saveZimubabaSubtitleCopy(temp, resultName, ext);
         File ready = new File(temp.getParentFile(), "zimubaba_" + System.currentTimeMillis() + "." + ext);
         if (!temp.renameTo(ready)) {
             try (java.io.FileInputStream in = new java.io.FileInputStream(temp);
@@ -1672,9 +1675,66 @@ public class WebActivity extends Activity {
             if (!request.active()) { ready.delete(); return; }
             setResult(RESULT_OK, new Intent().putExtra("subtitle_file", ready.getAbsolutePath())
                 .putExtra("subtitle_name", resultName));
-            Toast.makeText(this, "Subtitle Zimubaba siap dipasang", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, archived
+                ? "Subtitle disimpan di Download/StreamHub/Subtitles dan siap dipasang"
+                : "Subtitle siap dipasang; salinan lokal tidak berhasil disimpan",
+                Toast.LENGTH_LONG).show();
             finish();
         });
+    }
+
+    /**
+     * Publish a second copy in shared Downloads so the user can open it from Vivaldi
+     * or srthtml. This runs only after the original Zimubaba file has passed validation;
+     * it does not change the existing blob capture, network download, or player handoff.
+     */
+    private boolean saveZimubabaSubtitleCopy(File source, String originalName, String ext) {
+        if (source == null || !source.isFile()) return false;
+        String mime = "vtt".equals(ext) ? "text/vtt"
+            : "srt".equals(ext) ? "application/x-subrip" : "text/plain";
+        String displayName = "zimubaba_" + System.currentTimeMillis() + "_" + originalName;
+        Uri inserted = null;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/StreamHub/Subtitles");
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                inserted = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (inserted == null) return false;
+                try (java.io.InputStream in = new java.io.FileInputStream(source);
+                     OutputStream out = getContentResolver().openOutputStream(inserted, "w")) {
+                    if (out == null) throw new IOException("Lokasi penyimpanan tidak tersedia");
+                    byte[] buffer = new byte[16384];
+                    int count;
+                    while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                }
+                ContentValues ready = new ContentValues();
+                ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(inserted, ready, null, null);
+                return true;
+            }
+            if (!granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) return false;
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "StreamHub/Subtitles");
+            if (!dir.exists() && !dir.mkdirs()) return false;
+            File target = new File(dir, displayName);
+            try (java.io.InputStream in = new java.io.FileInputStream(source);
+                 OutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            }
+            return true;
+        } catch (Exception e) {
+            if (inserted != null) {
+                try { getContentResolver().delete(inserted, null, null); } catch (Exception ignored) { }
+            }
+            android.util.Log.w("StreamHubSubtitle", "local Zimubaba copy failed: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private void startDownload(PendingDownload request) {
