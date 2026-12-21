@@ -2399,7 +2399,9 @@ public class PlayerActivity extends Activity {
         boolean upload = type == C.TRACK_TYPE_TEXT;
         int uploadAt = upload ? labels.size() : -1;
         if (upload) labels.add("Pilih file subtitle dari perangkat");
-        int translateAt = type == C.TRACK_TYPE_TEXT && activeSubtitleFile != null && activeSubtitleFile.isFile() ? labels.size() : -1;
+        String activeSubtitleName = activeSubtitleFile == null ? "" : activeSubtitleFile.getName().toLowerCase(Locale.ROOT);
+        boolean geminiFormatSupported = activeSubtitleName.endsWith(".srt") || activeSubtitleName.endsWith(".vtt");
+        int translateAt = type == C.TRACK_TYPE_TEXT && geminiFormatSupported && activeSubtitleFile.isFile() ? labels.size() : -1;
         if (translateAt >= 0) labels.add("Terjemahkan otomatis ke Bahasa Indonesia (Gemini tamu)");
         int embeddedCaptureAt = type == C.TRACK_TYPE_TEXT && embeddedTrackSelected ? labels.size() : -1;
         if (embeddedCaptureAt >= 0) labels.add(geminiCaptureActive
