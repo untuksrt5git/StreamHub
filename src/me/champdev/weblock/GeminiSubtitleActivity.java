@@ -280,7 +280,7 @@ public final class GeminiSubtitleActivity extends Activity {
     private int dp(float n) { return (int)(n * getResources().getDisplayMetrics().density + .5f); }
 
     private static void logGeminiFlow(String stage, int value) {
-        if (!("webview_provider".equals(stage) || "page_started".equals(stage) || "page_loaded".equals(stage) || "page_ready".equals(stage) || "batch_prepared".equals(stage) || "editor_found".equals(stage) || "text_inserted".equals(stage) || "send_button_found".equals(stage) || "send_clicked".equals(stage) || "send_confirmed".equals(stage) || "answer_received".equals(stage) || "auth_blocked".equals(stage) || "automation_error".equals(stage) || "automation_injected".equals(stage) || "watcher_started".equals(stage) || "watcher_tick".equals(stage) || "editor_scan".equals(stage) || "bridge_probe".equals(stage))) return;
+        if (!("webview_provider".equals(stage) || "page_started".equals(stage) || "page_loaded".equals(stage) || "page_ready".equals(stage) || "batch_prepared".equals(stage) || "editor_found".equals(stage) || "text_inserted".equals(stage) || "send_button_found".equals(stage) || "send_clicked".equals(stage) || "send_confirmed".equals(stage) || "answer_received".equals(stage) || "auth_blocked".equals(stage) || "automation_error".equals(stage) || "automation_injected".equals(stage) || "watcher_started".equals(stage) || "watcher_tick".equals(stage) || "editor_scan".equals(stage) || "bridge_probe".equals(stage) || "watcher_duplicate".equals(stage) || "watcher_error".equals(stage) || "watcher_document".equals(stage))) return;
         Log.i("StreamHubGeminiFlow", "stage=" + stage + (value >= 0 ? " value=" + value : ""));
     }
 
@@ -684,7 +684,7 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private static final String AUTOMATION_JS =
-        "(function(){if(window.__shGeminiInstalled)return;window.__shGeminiInstalled=true;"
+        "(function(){if(window.__shGeminiInstalled){try{StreamHubGemini.onStage('watcher_duplicate',1);}catch(e){}return;}window.__shGeminiInstalled=true;"
       + "const sleep=ms=>new Promise(r=>setTimeout(r,ms));"
       + "const visible=e=>!!e&&!e.hidden&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';"
       + "const deepAll=sel=>{const roots=[document],seen=new Set();for(let i=0;i<roots.length;i++){let nodes=[];try{nodes=roots[i].querySelectorAll('*');}catch(x){}for(const n of nodes)if(n.shadowRoot&&!seen.has(n.shadowRoot)){seen.add(n.shadowRoot);roots.push(n.shadowRoot);}}const out=[];for(const r of roots)try{out.push(...r.querySelectorAll(sel));}catch(x){}return out;};"
@@ -720,12 +720,12 @@ public final class GeminiSubtitleActivity extends Activity {
       + "const now=answer(),busy=generating();if(now&&now!==before){if(now===last)stable++;else{last=now;stable=0;}"
       + "if(stable>=3&&!busy){StreamHubGemini.onAnswer(now);return;}}}"
       + "StreamHubGemini.onError('Waktu tunggu jawaban habis setelah batch terkirim.');};"
-      + "let announced=false,blocked=false,waited=0;try{StreamHubGemini.onStage('watcher_started',-1);StreamHubGemini.onStage('bridge_probe',typeof StreamHubGemini.onReady==='function'?1:0);}catch(e){console.error('StreamHub bridge unavailable',e);}"
-      + "setInterval(()=>{const ed=editor();if(!announced&&ed){announced=true;StreamHubGemini.onReady();}"
+      + "let announced=false,blocked=false,waited=0,ticks=0,errors=0;try{StreamHubGemini.onStage('watcher_started',-1);StreamHubGemini.onStage('bridge_probe',typeof StreamHubGemini.onReady==='function'?1:0);StreamHubGemini.onStage('watcher_document',Math.floor((performance.timeOrigin||Date.now())%2147483647));}catch(e){console.error('StreamHub bridge unavailable',e);}"
+      + "setInterval(()=>{ticks++;if(ticks%5===0){try{StreamHubGemini.onStage('watcher_tick',ticks);}catch(e){console.error('StreamHub heartbeat bridge error',e);}}try{const ed=editor();if(!announced&&ed){announced=true;StreamHubGemini.onReady();}"
       + "const body=(document.body?.innerText||'').toLowerCase(),login=/(sign in to keep chatting|sign in to continue chatting|sign in to use gemini|masuk untuk melanjutkan chat)/i;"
       + "const dialog=deepAll('dialog,[role=dialog],[aria-modal=true]').some(d=>visible(d)&&!isFeaturePromo(d)&&requiredAuthText.test(norm(d.innerText||'')));"
       + "if(!blocked&&(dialog||(!ed&&login.test(body)))){blocked=true;StreamHubGemini.onBlocked('Gemini menampilkan permintaan autentikasi yang tampak wajib, bukan sekadar promosi fitur.');}"
-      + "if(!announced&&!blocked){waited++;if(waited%5===0){const editors=deepAll('[contenteditable=true],[role=textbox],textarea').filter(visible).length;StreamHubGemini.onStage('watcher_tick',waited);StreamHubGemini.onStage('editor_scan',editors);StreamHubGemini.onProgress('Gemini terbuka; mencari kolom chat ('+waited+' detik, elemen editor: '+editors+')…');}if(waited>=60){blocked=true;StreamHubGemini.onError('Kolom chat Gemini tidak terdeteksi setelah 60 detik. Coba muat ulang halaman Gemini lalu mulai lagi.');}}},1000);})();";
+      + "if(!announced&&!blocked){waited++;if(waited%5===0){const editors=deepAll('[contenteditable=true],[role=textbox],textarea').filter(visible).length;StreamHubGemini.onStage('editor_scan',editors);StreamHubGemini.onProgress('Gemini terbuka; mencari kolom chat ('+waited+' detik, elemen editor: '+editors+')…');}if(waited>=60){blocked=true;StreamHubGemini.onError('Kolom chat Gemini tidak terdeteksi setelah 60 detik. Coba muat ulang halaman Gemini lalu mulai lagi.');}}}catch(e){errors++;try{StreamHubGemini.onStage('watcher_error',errors);console.error('StreamHub watcher exception',e&&e.stack?e.stack:String(e));}catch(ignored){}}},1000);})();";
 
     @Override protected void onDestroy() {
         closeAuthPopup(false);
