@@ -3789,6 +3789,7 @@ public class PlayerActivity extends Activity {
     private void toggleGeminiEmbeddedCapture(ExoPlayer expected,int generation) {
         if(!currentPlayerUi(expected)||playbackGeneration!=generation)return;
         if(!geminiCaptureActive){geminiCapturedCues.clear();geminiCaptureActive=true;geminiCaptureStartMs=-1;geminiCaptureText="";
+            captureGeminiEmbeddedCues(expected.getCurrentCues());
             say("Perekaman subtitle bawaan dimulai. Putar dari awal agar semua dialog tertangkap.");return;}
         geminiCaptureActive=false;closeGeminiEmbeddedCue(expected.getCurrentPosition());
         if(geminiCapturedCues.isEmpty()){say("Belum ada dialog tertangkap. Pastikan track subtitle bawaan aktif.");return;}
