@@ -637,7 +637,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 if (status != null) status.setText("Jawaban batch " + (batchStart + 1) + "–" + batchEnd
                     + " belum valid: " + lastValidationError
                     + "\\nMeminta Gemini memperbaiki otomatis (" + correctionAttempts + "/"
-                    + MAX_AUTOMATIC_CORRECTIONS + "). Batch tidak dilewati.");
+                    + correctionLimit + "). Batch tidak dilewati.");
                 Log.w("StreamHubGeminiFlow", "stage=automatic_correction_retry attempt="
                     + correctionAttempts + " taskId=" + taskId);
                 main.postDelayed(this::prepareCorrectionPrompt, 700);
