@@ -131,6 +131,25 @@
     return false;
   }
 
+  function escapeRawJsonStringControls(value) {
+    let output = "", inString = false, escaped = false;
+    for (let i = 0; i < value.length; i++) {
+      const ch = value[i];
+      if (inString) {
+        if (escaped) { output += ch; escaped = false; continue; }
+        if (ch === "\\\\") { output += ch; escaped = true; continue; }
+        if (ch === '"') { output += ch; inString = false; continue; }
+        if (ch === "\n") { output += "\\\\n"; continue; }
+        if (ch === "\r") { output += "\\\\r"; continue; }
+        if (ch === "\t") { output += "\\\\t"; continue; }
+      } else if (ch === '"') {
+        inString = true;
+      }
+      output += ch;
+    }
+    return output;
+  }
+
   // Prefer the JSON array that exactly matches this batch. Gemini may include
   // examples, quoted prior output, or other arrays before its final answer.
   function extractCompleteJsonArray(text, expectedItems) {
@@ -153,7 +172,7 @@
         else if (ch === "]") {
           depth--;
           if (depth === 0) {
-            const candidate = text.slice(start, i + 1);
+            const candidate = escapeRawJsonStringControls(text.slice(start, i + 1));
             try {
               const parsed = JSON.parse(candidate);
               if (!Array.isArray(parsed)) break;
