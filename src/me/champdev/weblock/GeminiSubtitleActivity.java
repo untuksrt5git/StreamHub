@@ -48,7 +48,7 @@ public final class GeminiSubtitleActivity extends Activity {
     static final String EXTRA_FILE = "gemini_subtitle_file";
     static final String EXTRA_LABEL = "gemini_subtitle_label";
     static final String RESULT_FILE = "gemini_translated_file";
-    static final int BATCH_SIZE = 100;
+    static final int BATCH_SIZE = 20;
     static final int MAX_BATCH_SIZE = 100;
     static final int MIN_BATCH_SIZE = 1;
     static final int MAX_AUTOMATIC_CORRECTIONS = 1;
@@ -134,8 +134,7 @@ public final class GeminiSubtitleActivity extends Activity {
         startTranslationButton.setEnabled(false);
         startTranslationButton.setOnClickListener(v -> {
             if (!bridgeReady || batchStarted || finished) return;
-            applyBatchSizeSelection();
-            if (currentBatchSize < 1 || currentBatchSize > MAX_BATCH_SIZE) return;
+            if (!applyBatchSizeSelection()) return;
             dispatchBatch();
         });
         statusPanel.addView(startTranslationButton, new LinearLayout.LayoutParams(-1, -2));
@@ -196,24 +195,25 @@ public final class GeminiSubtitleActivity extends Activity {
         return;
     }
 
-    private void applyBatchSizeSelection() {
-        if (batchStarted) return;
+    private boolean applyBatchSizeSelection() {
+        if (batchStarted) return false;
         String raw = batchSizeInput == null ? "" : batchSizeInput.getText().toString().trim();
         int selected;
         try { selected = Integer.parseInt(raw); }
         catch (Exception e) {
             Toast.makeText(this, "Masukkan jumlah dialog antara 1 sampai 100.", Toast.LENGTH_LONG).show();
-            return;
+            return false;
         }
         if (selected < 1 || selected > MAX_BATCH_SIZE) {
             Toast.makeText(this, "Ukuran batch harus antara 1 sampai 100 dialog.", Toast.LENGTH_LONG).show();
-            return;
+            return false;
         }
         currentBatchSize = selected;
         if (status != null) status.setText("Ukuran batch awal: " + currentBatchSize
             + " dialog. Bisa diubah sampai batch pertama dimulai.");
         Log.i("StreamHubGeminiFlow", "stage=batch_size_selected size=" + currentBatchSize);
         Toast.makeText(this, "Ukuran batch diatur: " + currentBatchSize + " dialog.", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     private int nextSmallerBatchSize(int current) {
