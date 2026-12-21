@@ -10,9 +10,25 @@
   const status = (message) => { try { window.StreamHubGeminiBridge.postMessage(JSON.stringify({type:"status",message:String(message||"")})); } catch (_) {} };
 
   function findEditor() {
-    return document.querySelector('rich-textarea [contenteditable="true"]') ||
-      document.querySelector('[contenteditable="true"][role="textbox"]') ||
-      document.querySelector('textarea');
+    const selectors = [
+      'rich-textarea [contenteditable="true"]',
+      'rich-textarea .ql-editor',
+      '[contenteditable="true"][role="textbox"]',
+      '[contenteditable="true"]',
+      'textarea',
+      'input[role="textbox"]'
+    ];
+    for (const selector of selectors) {
+      const direct = document.querySelector(selector);
+      if (direct && isActuallyVisible(direct)) return direct;
+    }
+    // Gemini can place its composer inside an open Shadow DOM.
+    const deep = collectElementsIncludingShadow(document).filter(element =>
+      selectors.some(selector => {
+        try { return element.matches(selector); } catch (_) { return false; }
+      }) && isActuallyVisible(element)
+    );
+    return deep.find(element => element.getAttribute("contenteditable") !== "false") || null;
   }
 
   function findSendButton() {
@@ -406,8 +422,17 @@
       const signInState = {notNowClicked:false};
       status("Memeriksa akses tamu dan menyiapkan prompt…",task.returnTabId);
       const editorDeadline = Date.now() + 30000;
+      let lastEditorNotice = 0;
       while (!isEditorReady() && Date.now() < editorDeadline) {
         await ensureGuestAccess(signInState);
+        const now = Date.now();
+        if (now - lastEditorNotice >= 5000) {
+          const editor = findEditor();
+          const detail = !editor ? "Kolom pesan belum ditemukan."
+            : (isActuallyVisible(editor) ? "Kolom pesan ditemukan tetapi belum aktif." : "Kolom pesan belum terlihat.");
+          status("Menunggu editor Gemini siap… " + detail);
+          lastEditorNotice = now;
+        }
         await sleep(500);
       }
       await ensureGuestAccess(signInState);
@@ -417,7 +442,7 @@
         if (isGuestChatBlocked()) {
           throw new Error("[guest_access_blocked] Sesi tamu tampaknya dibatasi: editor pesan tidak dapat digunakan. Proses dihentikan tanpa mencoba login.");
         }
-        throw new Error("Editor pesan Gemini belum terlihat atau belum siap menerima input.");
+        throw new Error("Editor pesan Gemini belum siap setelah 30 detik. Periksa apakah halaman Gemini selesai dimuat dan kolom pesan tampil. Tidak ada prompt yang dikirim.");
       }
       const prompt = task.prompt + "\n\nDATA JSON (" + task.items.length + " dialog):\n" + JSON.stringify(task.items,null,2);
       editor.focus();
