@@ -68,7 +68,7 @@ public final class GeminiSubtitleActivity extends Activity {
         // Keep the page at the full available width/height. The small native status strip
         // overlays the WebView instead of shrinking the responsive Gemini viewport.
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
-        root.setBackgroundColor(android.graphics.Color.BLACK);
+        root.setBackgroundColor(Home.BG);
         web = new WebView(new android.view.ContextThemeWrapper(
             getApplicationContext(), R.style.AppTheme));
         root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
@@ -138,6 +138,7 @@ public final class GeminiSubtitleActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
@@ -246,9 +247,10 @@ public final class GeminiSubtitleActivity extends Activity {
             }
             @Override public boolean onConsoleMessage(ConsoleMessage message) {
                 if (message != null) {
-                    Log.i("StreamHubGeminiFlow", "stage=web_console level=" + message.messageLevel()
+                    Log.w("StreamHubGeminiFlow", "stage=web_console level=" + message.messageLevel()
                         + " line=" + message.lineNumber() + " source=" + message.sourceId()
                         + " message=" + message.message());
+                    return true;
                 }
                 return false;
             }
@@ -438,12 +440,13 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private void scheduleEditorDiagnostics() {
-        final long[] delays = {500L, 1000L, 2000L, 4000L, 8000L, 15000L};
-        for (long delay : delays) {
+        // Snapshot once per second for 15 seconds after the document's onPageFinished callback.
+        for (int second = 1; second <= 15; second++) {
+            final int elapsedSeconds = second;
             main.postDelayed(() -> {
                 if (finished || web == null || isFinishing() || isDestroyed()) return;
-                diagnoseGeminiEditor("after_page_finished_" + delay + "ms");
-            }, delay);
+                diagnoseGeminiEditor("after_page_finished_" + elapsedSeconds + "s");
+            }, second * 1000L);
         }
     }
 
@@ -452,11 +455,23 @@ public final class GeminiSubtitleActivity extends Activity {
         web.post(() -> {
             if (web == null) return;
             android.graphics.drawable.Drawable bg = web.getBackground();
+            int windowFlags = getWindow().getAttributes().flags;
+            boolean windowHardwareAccelerated = (windowFlags
+                & android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0;
+            android.view.View parent = web.getParent() instanceof android.view.View
+                ? (android.view.View) web.getParent() : null;
             Log.i("StreamHubGeminiFlow", "stage=webview_state point=" + stage
                 + " width=" + web.getWidth() + " height=" + web.getHeight()
                 + " visibility=" + web.getVisibility() + " attached=" + web.isAttachedToWindow()
                 + " alpha=" + web.getAlpha() + " progress=" + web.getProgress()
+                + " hardwareAccelerated=" + web.isHardwareAccelerated()
+                + " windowHardwareAccelerated=" + windowHardwareAccelerated
+                + " layerType=" + web.getLayerType()
                 + " background=" + (bg == null ? "null" : bg.getClass().getSimpleName())
+                + " parentWidth=" + (parent == null ? -1 : parent.getWidth())
+                + " parentHeight=" + (parent == null ? -1 : parent.getHeight())
+                + " statusWidth=" + (status == null ? -1 : status.getWidth())
+                + " statusHeight=" + (status == null ? -1 : status.getHeight())
                 + " x=" + web.getX() + " y=" + web.getY());
         });
     }
@@ -467,17 +482,26 @@ public final class GeminiSubtitleActivity extends Activity {
             + "const visible=all.filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);"
             + "return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'});"
             + "const enabled=visible.filter(e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true');"
+            + "const bodyText=(document.body&&document.body.innerText)||'';"
+            + "const controls=[...document.querySelectorAll('button,a,[role=button]')];"
+            + "const signInControls=controls.filter(e=>{const t=(e.innerText||e.getAttribute('aria-label')||'').trim();"
+            + "return /sign in|log in|masuk/i.test(t)&&e.getClientRects().length>0}).length;"
+            + "const resources=performance.getEntriesByType('resource');"
+            + "const types={};resources.forEach(r=>{const k=r.initiatorType||'other';types[k]=(types[k]||0)+1});"
+            + "const nav=performance.getEntriesByType('navigation')[0];"
             + "return JSON.stringify({readyState:document.readyState,body:!!document.body,"
-            + "candidates:all.length,visible:visible.length,enabled:enabled.length,"
+            + "bodyTextLength:bodyText.length,signInText:/sign in|log in|masuk/i.test(bodyText),"
+            + "signInControls:signInControls,candidates:all.length,visible:visible.length,enabled:enabled.length,"
             + "contenteditable:document.querySelectorAll('[contenteditable=true]').length,"
             + "textareas:document.querySelectorAll('textarea').length,"
             + "roleTextboxes:document.querySelectorAll('[role=textbox]').length,"
-            + "resourceCount:performance.getEntriesByType('resource').length,"
-            + "domContentLoaded:performance.timing?performance.timing.domContentLoadedEventEnd:0,"
-            + "loadEventEnd:performance.timing?performance.timing.loadEventEnd:0,"
+            + "resourceCount:resources.length,resourceTypes:types,"
+            + "domContentLoaded:nav?Math.round(nav.domContentLoadedEventEnd):0,"
+            + "loadEventEnd:nav?Math.round(nav.loadEventEnd):0,"
             + "visibility:document.visibilityState})})()";
         web.evaluateJavascript(js, value -> Log.i("StreamHubGeminiFlow",
-            "stage=editor_diagnostic point=" + point + " result=" + value));
+            "stage=editor_diagnostic point=" + point + " pageProgress="
+                + (web == null ? -1 : web.getProgress()) + " result=" + value));
     }
 
     private void onBridgeMessage(String raw) {
@@ -494,10 +518,14 @@ public final class GeminiSubtitleActivity extends Activity {
         Log.e("StreamHubGeminiFlow", "stage=failed message=" + message);
         if (finished) return;
         finished = true;
-        if (status != null) status.setText(message);
+        if (status != null) status.setText(message + "\\nTekan Back untuk kembali ke player.");
+        if (progress != null) {
+            progress.setIndeterminate(false);
+            progress.setProgress(web == null ? 0 : web.getProgress());
+        }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
         setResult(RESULT_CANCELED);
-        main.postDelayed(this::finish, 1800);
+        Log.w("StreamHubGeminiFlow", "stage=activity_kept_open_after_failure");
     }
 
     @Override public void onBackPressed() {
@@ -505,8 +533,31 @@ public final class GeminiSubtitleActivity extends Activity {
         super.onBackPressed();
     }
 
+    @Override protected void onPause() {
+        Log.i("StreamHubGeminiFlow", "stage=activity_pause pageProgress="
+            + (web == null ? -1 : web.getProgress()));
+        super.onPause();
+        if (web != null) {
+            web.onPause();
+            web.pauseTimers();
+        }
+        CookieManager.getInstance().flush();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) {
+            web.onResume();
+            web.resumeTimers();
+        }
+        Log.i("StreamHubGeminiFlow", "stage=activity_resume pageProgress="
+            + (web == null ? -1 : web.getProgress()));
+    }
+
     @Override protected void onDestroy() {
-        Log.i("StreamHubGeminiFlow", "stage=activity_destroy");
+        Log.i("StreamHubGeminiFlow", "stage=activity_destroy pageProgress="
+            + (web == null ? -1 : web.getProgress())
+            + " attached=" + (web != null && web.isAttachedToWindow()));
         main.removeCallbacksAndMessages(null);
         if (web != null) {
             WebView oldWeb = web;
