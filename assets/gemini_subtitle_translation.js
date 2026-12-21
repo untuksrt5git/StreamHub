@@ -169,6 +169,7 @@
     if (watch.timer) clearInterval(watch.timer);
     document.removeEventListener("click", watch.onClick, true);
     document.removeEventListener("keydown", watch.onKeyDown, true);
+    if (watch.editorForm && watch.onSubmit) watch.editorForm.removeEventListener("submit", watch.onSubmit, true);
     responseWatch = null;
   }
 
@@ -185,7 +186,9 @@
       stableCount: 0,
       timer: null,
       onClick: null,
-      onKeyDown: null
+      onKeyDown: null,
+      editorForm: editor && editor.closest ? editor.closest("form") : null,
+      onSubmit: null
     };
     responseWatch = watch;
 
@@ -224,6 +227,8 @@
 
     document.addEventListener("click", watch.onClick, true);
     document.addEventListener("keydown", watch.onKeyDown, true);
+    watch.onSubmit = () => markSubmitted("composer_form_submit");
+    if (watch.editorForm) watch.editorForm.addEventListener("submit", watch.onSubmit, true);
 
     watch.timer = setInterval(() => {
       if (responseWatch !== watch) return;
