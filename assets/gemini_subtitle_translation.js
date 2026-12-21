@@ -313,49 +313,65 @@
   function prepareCorrection(correction) {
     if (!correction || !correction.taskId || !Array.isArray(correction.items) || !correction.items.length)
       return false;
-    const editor = findEditor();
-    if (!editorReady(editor)) {
-      status("Kolom Gemini belum siap untuk perbaikan otomatis.");
-      return false;
-    }
 
-    const source = JSON.stringify(correction.items, null, 2);
-    const previousAnswer = readLastAnswer();
-    const prompt =
-      "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Jawaban sebelumnya gagal validasi di StreamHub. " +
-      "Kembalikan hanya JSON array yang benar.\n\n" +
-      "KESALAHAN VALIDASI: " + String(correction.validationError || "Format jawaban tidak sesuai.") + "\n\n" +
-      "ATURAN WAJIB: keluarkan HANYA satu JSON array valid, tanpa Markdown, tanpa code fence, tanpa pembuka atau penjelasan. " +
-      "Array harus berisi tepat " + correction.items.length + " objek. Setiap objek mempunyai dua kunci: i dan t. " +
-      "Nilai i harus sama persis dengan setiap ID sumber, tidak boleh hilang, ganda, ditambah, atau diubah. " +
-      "Nilai t harus berisi terjemahan Bahasa Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh.\n\n" +
-      "JAWABAN SEBELUMNYA YANG GAGAL (jangan salin format yang salah):\n" +
-      String(correction.previousAnswer || "").slice(0, 60000) + "\n\n" +
-      "DATA SUMBER YANG BENAR (" + correction.items.length + " dialog):\n" + source + "\n\n" +
-      "Keluarkan JSON array lengkap yang benar sekarang.";
-    try {
-      fillEditor(editor, prompt);
-      const watch = armResponseWatch(
-        { taskId: String(correction.taskId) }, editor, prompt, previousAnswer
-      );
-      const send = findSendButton();
-      if (send) {
+    // Gemini can replace its composer after each response. Wait for the fresh,
+    // enabled composer and send button instead of failing on the first DOM snapshot.
+    (async () => {
+      const taskId = String(correction.taskId);
+      const deadline = Date.now() + 30000;
+      let editor = null;
+      while (Date.now() < deadline) {
+        editor = findEditor();
+        if (editorReady(editor)) break;
+        await new Promise(resolve => setTimeout(resolve, 400));
+      }
+      if (!editorReady(editor)) {
+        sendBridgeMessage({ type: "send_failed", taskId,
+          message: "Kolom pesan Gemini belum siap setelah jawaban sebelumnya." });
+        return;
+      }
+
+      const source = JSON.stringify(correction.items, null, 2);
+      const previousAnswer = readLastAnswer();
+      const prompt =
+        "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Jawaban sebelumnya gagal validasi di StreamHub. " +
+        "Kembalikan hanya JSON array yang benar.\n\n" +
+        "KESALAHAN VALIDASI: " + String(correction.validationError || "Format jawaban tidak sesuai.") + "\n\n" +
+        "ATURAN WAJIB: keluarkan HANYA satu JSON array valid, tanpa Markdown, tanpa code fence, tanpa pembuka atau penjelasan. " +
+        "Array harus berisi tepat " + correction.items.length + " objek. Setiap objek mempunyai dua kunci: i dan t. " +
+        "Nilai i harus sama persis dengan setiap ID sumber, tidak boleh hilang, ganda, ditambah, atau diubah. " +
+        "Nilai t harus berisi terjemahan Bahasa Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh.\n\n" +
+        "JAWABAN SEBELUMNYA YANG GAGAL (jangan salin format yang salah):\n" +
+        String(correction.previousAnswer || "").slice(0, 60000) + "\n\n" +
+        "DATA SUMBER YANG BENAR (" + correction.items.length + " dialog):\n" + source + "\n\n" +
+        "Keluarkan JSON array lengkap yang benar sekarang.";
+
+      try {
+        fillEditor(editor, prompt);
+        const sendDeadline = Date.now() + 30000;
+        let send = null;
+        while (Date.now() < sendDeadline) {
+          send = findSendButton();
+          if (send && !send.disabled && send.getAttribute("aria-disabled") !== "true") break;
+          await new Promise(resolve => setTimeout(resolve, 300));
+        }
+        if (!send || send.disabled || send.getAttribute("aria-disabled") === "true") {
+          sendBridgeMessage({ type: "send_failed", taskId,
+            message: "Tombol Kirim Gemini belum aktif setelah instruksi perbaikan diisi." });
+          return;
+        }
+        const watch = armResponseWatch({ taskId }, editor, prompt, previousAnswer);
         send.click();
         watch.markSubmitted("streamhub_automatic_correction_send");
-        console.info("[StreamHubGemini] automatic_correction_sent", correction.taskId);
+        console.info("[StreamHubGemini] automatic_correction_sent", taskId);
         status("Permintaan perbaikan dikirim otomatis. Menunggu jawaban Gemini…");
-        return true;
+      } catch (error) {
+        sendBridgeMessage({ type: "send_failed", taskId,
+          message: "Gagal mengirim perbaikan otomatis: " + (error && error.message || String(error)) });
       }
-      status("Instruksi perbaikan sudah diisi. Tombol Kirim tidak ditemukan; tekan Kirim manual agar StreamHub dapat memvalidasi ulang.");
-      sendBridgeMessage({ type: "status", taskId: String(correction.taskId), message: "Instruksi perbaikan siap; tombol Kirim tidak ditemukan. Tekan Kirim manual." });
-      return false;
-    } catch (error) {
-      status("Gagal menyiapkan perbaikan otomatis: " + (error && error.message || String(error)));
-      console.error("[StreamHubGemini] correction_send_failed", error);
-      return false;
-    }
+    })();
+    return true;
   }
-
   window.StreamHubGeminiTranslation = { prepare, prepareCorrection };
   window.__STREAMHUB_GEMINI_TRANSLATION_READY__ = true;
   status("Mode otomatis aktif: batch dan perbaikan JSON akan dikirim otomatis.");
