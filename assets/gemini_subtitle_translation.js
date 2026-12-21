@@ -89,7 +89,7 @@
     }
   }
 
-  window.StreamHubGeminiTranslation = { prepare, readiness, isEditorReady };
+  window.StreamHubGeminiTranslation = { prepare };
   window.__STREAMHUB_GEMINI_TRANSLATION_READY__ = true;
   status("Mode manual aktif: hanya persiapan prompt pertama.");
 })();
