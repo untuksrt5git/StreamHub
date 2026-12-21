@@ -63,6 +63,8 @@ public final class GeminiSubtitleActivity extends Activity {
     private Button correctionButton;
     private EditText batchSizeInput;
     private Button applyBatchSizeButton;
+    private Button startTranslationButton;
+    private boolean bridgeReady;
     private boolean batchStarted;
     private File inputFile;
     private int batchStart, batchEnd;
@@ -125,6 +127,18 @@ public final class GeminiSubtitleActivity extends Activity {
         applyBatchSizeButton.setOnClickListener(v -> applyBatchSizeSelection());
         batchSizeRow.addView(applyBatchSizeButton, new LinearLayout.LayoutParams(-2, -2));
         statusPanel.addView(batchSizeRow, new LinearLayout.LayoutParams(-1, -2));
+
+        startTranslationButton = new Button(this);
+        startTranslationButton.setText("Mulai / Siapkan Batch Pertama");
+        startTranslationButton.setAllCaps(false);
+        startTranslationButton.setEnabled(false);
+        startTranslationButton.setOnClickListener(v -> {
+            if (!bridgeReady || batchStarted || finished) return;
+            applyBatchSizeSelection();
+            if (currentBatchSize < 1 || currentBatchSize > MAX_BATCH_SIZE) return;
+            dispatchBatch();
+        });
+        statusPanel.addView(startTranslationButton, new LinearLayout.LayoutParams(-1, -2));
 
         correctionButton = new Button(this);
         correctionButton.setText("Coba ulangi/perbaiki batch ini");
@@ -474,8 +488,10 @@ public final class GeminiSubtitleActivity extends Activity {
             if (finished || taskSent) return;
             if ("true".equals(value)) {
                 Log.i("StreamHubGeminiFlow", "stage=bridge_ready");
+                bridgeReady = true;
                 diagnoseGeminiEditor("bridge_ready");
-                dispatchBatch();
+                if (startTranslationButton != null) startTranslationButton.setEnabled(true);
+                if (status != null) status.setText("Gemini siap. Atur jumlah dialog per batch, lalu tekan Mulai / Siapkan Batch Pertama.");
             }
             else main.postDelayed(() -> waitForBridge(attempt + 1), 500);
         });
@@ -504,8 +520,9 @@ public final class GeminiSubtitleActivity extends Activity {
         correctionAttempts = 0;
         Log.i("StreamHubGeminiFlow", "stage=automatic_batch_prepare start=" + batchStart + " end=" + end
             + " taskId=" + activeTaskId);
-        status.setText("Menyiapkan dan mengirim batch " + (batchStart + 1) + "–" + end
-            + " secara otomatis ke Gemini…");
+        if (startTranslationButton != null) startTranslationButton.setEnabled(false);
+        status.setText("Menyiapkan batch " + (batchStart + 1) + "–" + end
+            + ". Setelah prompt terisi, tekan Kirim secara manual di Gemini.");
         Log.i("StreamHubGeminiFlow", "stage=automatic_prompt_call start=" + batchStart + " end=" + end);
         // prepare() is async. evaluateJavascript does not await its Promise, so its
         // callback value is not the eventual boolean result. Treating that value as
