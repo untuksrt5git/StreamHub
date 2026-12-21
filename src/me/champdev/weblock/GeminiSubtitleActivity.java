@@ -702,7 +702,11 @@ public final class GeminiSubtitleActivity extends Activity {
                     throw new IllegalArgumentException("ID dialog di luar batch: " + id + ".");
                 int slot = id - batchStart - 1;
                 if (seen[slot]) throw new IllegalArgumentException("ID dialog duplikat: " + id + ".");
-                String value = item.optString("t", "").trim();
+                String value = item.optString("t", "")
+                    .replace("\\\\r\\\\n", "\\n")
+                    .replace("\\\\n", "\\n")
+                    .replace("\\\\r", "\\n")
+                    .trim();
                 if (value.isEmpty()) throw new IllegalArgumentException("Terjemahan dialog " + id + " kosong.");
                 seen[slot] = true;
                 batchValues[slot] = value;
@@ -760,7 +764,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 if (correctionButton != null) correctionButton.setVisibility(View.GONE);
                 if (status != null) status.setText("Jawaban batch " + (batchStart + 1) + "–" + batchEnd
                     + " belum valid: " + lastValidationError
-                    + "\\nMeminta Gemini memperbaiki otomatis (" + correctionAttempts + "/"
+                    + "\nMeminta Gemini memperbaiki otomatis (" + correctionAttempts + "/"
                     + correctionLimit + "). Batch tidak dilewati.");
                 Log.w("StreamHubGeminiFlow", "stage=automatic_correction_retry attempt="
                     + correctionAttempts + " taskId=" + taskId);
@@ -909,7 +913,7 @@ public final class GeminiSubtitleActivity extends Activity {
             correction.put("validationError", lastValidationError);
             // Keep the correction prompt bounded; original source cues are always included in full.
             String answerExcerpt = lastInvalidAnswer.length() > 60000
-                ? lastInvalidAnswer.substring(0, 60000) + "\\n[Jawaban sebelumnya dipotong; gunakan data sumber di atas sebagai acuan.]"
+                ? lastInvalidAnswer.substring(0, 60000) + "\n[Jawaban sebelumnya dipotong; gunakan data sumber di atas sebagai acuan.]"
                 : lastInvalidAnswer;
             correction.put("previousAnswer", answerExcerpt);
         } catch (Exception e) {
