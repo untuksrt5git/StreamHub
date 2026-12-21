@@ -305,7 +305,7 @@
         // Keep the previously working response-detection threshold. Both valid
         // and invalid answers must reach native validation; otherwise a stale or
         // overly strict idle counter can leave the task waiting indefinitely.
-        if (watch.stableCount >= 8 && !generating) {
+        if (watch.stableCount >= 2 && (!generating || json)) {
           console.info("[StreamHubGemini] response_candidate_ready", JSON.stringify({
             phase: watch.phase,
             answerLength: answer.length,
@@ -412,7 +412,7 @@
     }
 
     status("Menunggu Gemini benar-benar selesai dan siap menerima batch…");
-    const idle = await waitForGeminiIdle(120000, 5000);
+    const idle = await waitForGeminiIdle(120000, 0);
     if (!idle) {
       sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
         message: "Gemini masih aktif atau belum stabil setelah menunggu. Tidak ada prompt baru yang dikirim." });
@@ -471,7 +471,7 @@
     (async () => {
       const taskId = String(correction.taskId);
       status("Menunggu Gemini berhenti sebelum mengirim koreksi…");
-      const idle = await waitForGeminiIdle(120000, 5000);
+      const idle = await waitForGeminiIdle(120000, 0);
       if (!idle) {
         sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
           message: "Gemini belum berhenti setelah menunggu. Instruksi koreksi tidak dikirim agar tidak bertumpuk." });
