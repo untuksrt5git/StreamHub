@@ -16,6 +16,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.ConsoleMessage;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -52,9 +53,12 @@ public final class GeminiSubtitleActivity extends Activity {
     private WebView web;
     private TextView status;
     private ProgressBar progress;
+    private Button correctionButton;
     private File inputFile;
     private int batchStart, batchEnd;
     private String activeTaskId;
+    private String lastInvalidAnswer = "";
+    private String lastValidationError = "";
     private String[] translatedTexts;
     private boolean taskSent, finished, bridgeInstalled, bridgePollStarted;
 
@@ -87,6 +91,13 @@ public final class GeminiSubtitleActivity extends Activity {
         progress.setIndeterminate(true);
         statusPanel.addView(status, new LinearLayout.LayoutParams(-1, -2));
         statusPanel.addView(progress, new LinearLayout.LayoutParams(-1, 5));
+        correctionButton = new Button(this);
+        correctionButton.setText("Minta Gemini perbaiki JSON");
+        correctionButton.setAllCaps(false);
+        correctionButton.setTextSize(12);
+        correctionButton.setVisibility(View.GONE);
+        correctionButton.setOnClickListener(v -> prepareCorrectionPrompt());
+        statusPanel.addView(correctionButton, new LinearLayout.LayoutParams(-1, -2));
         android.widget.FrameLayout.LayoutParams statusParams =
             new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.TOP);
         root.addView(statusPanel, statusParams);
@@ -544,6 +555,7 @@ public final class GeminiSubtitleActivity extends Activity {
             return;
         }
         try {
+            if (correctionButton != null) correctionButton.setVisibility(View.GONE);
             String json = extractCompleteJsonArray(rawAnswer);
             if (json == null) throw new IllegalArgumentException("Gemini tidak mengembalikan JSON array lengkap.");
             JSONArray result = new JSONArray(json);
@@ -573,6 +585,8 @@ public final class GeminiSubtitleActivity extends Activity {
             }
 
             System.arraycopy(batchValues, 0, translatedTexts, batchStart, expectedCount);
+            lastInvalidAnswer = "";
+            lastValidationError = "";
             int completed = batchEnd;
             if (progress != null) {
                 progress.setIndeterminate(false);
@@ -593,12 +607,83 @@ public final class GeminiSubtitleActivity extends Activity {
             }
             writeTranslatedSrt();
         } catch (Exception e) {
+            lastInvalidAnswer = rawAnswer == null ? "" : rawAnswer;
+            lastValidationError = e.getMessage() == null ? "Format jawaban tidak dikenali." : e.getMessage();
             Log.e("StreamHubGeminiFlow", "stage=answer_rejected taskId=" + taskId
-                + " message=" + e.getMessage());
-            if (status != null) status.setText("Jawaban Gemini belum valid: " + e.getMessage()
-                + " File asli tetap aman. Periksa jawaban Gemini sebelum melanjutkan.");
-            Toast.makeText(this, "Jawaban Gemini tidak lolos validasi.", Toast.LENGTH_LONG).show();
+                + " message=" + lastValidationError);
+            if (status != null) status.setText("Jawaban Gemini belum valid: " + lastValidationError
+                + "\\nTekan tombol di bawah untuk meminta Gemini memperbaiki format. "
+                + "Jangan tutup halaman; batch ini belum dilewati.");
+            if (correctionButton != null) {
+                correctionButton.setEnabled(true);
+                correctionButton.setVisibility(View.VISIBLE);
+            }
+            Toast.makeText(this, "Jawaban belum valid. Gunakan tombol 'Minta Gemini perbaiki JSON'.",
+                Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void prepareCorrectionPrompt() {
+        if (finished || web == null || !taskSent || activeTaskId == null
+                || batchEnd <= batchStart || lastInvalidAnswer.isEmpty()) {
+            if (status != null) status.setText("Tidak ada jawaban gagal yang bisa diperbaiki. Periksa batch aktif.");
+            return;
+        }
+        JSONArray items = new JSONArray();
+        for (int i = batchStart; i < batchEnd; i++) {
+            JSONObject item = new JSONObject();
+            try {
+                item.put("i", i + 1);
+                item.put("t", cues.get(i).text);
+                items.put(item);
+            } catch (Exception e) {
+                Log.e("StreamHubGeminiFlow", "stage=correction_payload_failed", e);
+                return;
+            }
+        }
+
+        JSONObject correction = new JSONObject();
+        try {
+            correction.put("taskId", activeTaskId);
+            correction.put("items", items);
+            correction.put("validationError", lastValidationError);
+            // Keep the correction prompt bounded; original source cues are always included in full.
+            String answerExcerpt = lastInvalidAnswer.length() > 60000
+                ? lastInvalidAnswer.substring(0, 60000) + "\\n[Jawaban sebelumnya dipotong; gunakan data sumber di atas sebagai acuan.]"
+                : lastInvalidAnswer;
+            correction.put("previousAnswer", answerExcerpt);
+        } catch (Exception e) {
+            Log.e("StreamHubGeminiFlow", "stage=correction_payload_failed", e);
+            if (status != null) status.setText("Tidak dapat menyiapkan instruksi perbaikan.");
+            return;
+        }
+
+        if (correctionButton != null) {
+            correctionButton.setEnabled(false);
+            correctionButton.setText("Menyiapkan instruksi perbaikan…");
+        }
+        status.setText("Menyiapkan instruksi perbaikan untuk batch " + (batchStart + 1)
+            + "–" + batchEnd + ". Anda tetap harus menekan Kirim di Gemini.");
+        String script = "window.StreamHubGeminiTranslation"
+            + "&&window.StreamHubGeminiTranslation.prepareCorrection("
+            + correction.toString() + ")";
+        web.evaluateJavascript(script, value -> {
+            boolean prepared = "true".equals(value);
+            if (correctionButton != null) {
+                correctionButton.setEnabled(true);
+                correctionButton.setText("Minta Gemini perbaiki JSON");
+                correctionButton.setVisibility(prepared ? View.GONE : View.VISIBLE);
+            }
+            if (prepared) {
+                Log.i("StreamHubGeminiFlow", "stage=correction_prompt_prepared taskId=" + activeTaskId);
+                if (status != null) status.setText("Instruksi perbaikan sudah diisi di Gemini. "
+                    + "Periksa lalu tekan Kirim secara manual. StreamHub akan memvalidasi ulang jawaban.");
+            } else {
+                Log.e("StreamHubGeminiFlow", "stage=correction_prompt_prepare_failed result=" + value);
+                if (status != null) status.setText("Kolom Gemini belum siap mengisi perbaikan. "
+                    + "Pastikan halaman Gemini tetap terbuka lalu tekan tombol perbaikan lagi.");
+            }
+        });
     }
 
     private String extractCompleteJsonArray(String text) {
