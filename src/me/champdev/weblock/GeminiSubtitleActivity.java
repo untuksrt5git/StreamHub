@@ -720,7 +720,7 @@ public final class GeminiSubtitleActivity extends Activity {
                     + correctionLimit + "). Batch tidak dilewati.");
                 Log.w("StreamHubGeminiFlow", "stage=automatic_correction_retry attempt="
                     + correctionAttempts + " taskId=" + taskId);
-                main.postDelayed(this::prepareCorrectionPrompt, 700);
+                main.postDelayed(this::prepareCorrectionPrompt, 5000);
             } else if (currentBatchSize > MIN_BATCH_SIZE) {
                 int previousSize = currentBatchSize;
                 currentBatchSize = nextSmallerBatchSize(currentBatchSize);
@@ -778,14 +778,14 @@ public final class GeminiSubtitleActivity extends Activity {
                 + previousSize + " to=" + currentBatchSize + " retryStart=" + batchStart);
             if (status != null) status.setText("Pengiriman/jawaban Gemini gagal. Ukuran batch otomatis diturunkan dari "
                 + previousSize + " menjadi " + currentBatchSize + ". Mengulang batch yang sama tanpa melewati dialog…");
-            main.postDelayed(this::dispatchBatch, 1800);
+            main.postDelayed(this::dispatchBatch, 8000);
             return;
         }
         transportRetries++;
         if (transportRetries <= 3) {
             if (status != null) status.setText("Gemini belum merespons. StreamHub mencoba ulang otomatis "
                 + transportRetries + "/3 pada batch terkecil…");
-            main.postDelayed(this::dispatchBatch, 2500L * transportRetries);
+            main.postDelayed(this::dispatchBatch, 8000L + 5000L * (transportRetries - 1));
             return;
         }
         fail("Penerjemahan dihentikan setelah 3 percobaan otomatis pada batch terkecil. Batch "
