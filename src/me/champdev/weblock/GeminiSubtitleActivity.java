@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.net.Uri;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -78,16 +79,42 @@ public final class GeminiSubtitleActivity extends Activity {
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
 
-        try {
-            inputFile = validateInput(getIntent().getStringExtra(EXTRA_FILE));
-            parseSrt(inputFile);
-            if (cues.isEmpty()) throw new IllegalArgumentException("Tidak ada dialog SRT yang dapat diterjemahkan.");
-            for (Cue cue : cues) translated.add(null);
-        } catch (Exception e) {
-            fail(e.getMessage() == null ? "File subtitle tidak valid." : e.getMessage());
-            return;
-        }
-
+        final String inputPath = getIntent().getStringExtra(EXTRA_FILE);
+        Log.i("StreamHubGeminiFlow", "stage=activity_created pathPresent=" + (inputPath != null));
+        status.setText("Memeriksa file subtitle…");
+        App.io.execute(() -> {
+            final File parsedFile;
+            final List<Cue> parsedCues;
+            long started = android.os.SystemClock.elapsedRealtime();
+            try {
+                Log.i("StreamHubGeminiFlow", "stage=validate_begin");
+                parsedFile = validateInput(inputPath);
+                Log.i("StreamHubGeminiFlow", "stage=validate_ok bytes=" + parsedFile.length());
+                Log.i("StreamHubGeminiFlow", "stage=parse_begin");
+                parsedCues = parseSrt(parsedFile);
+                if (parsedCues.isEmpty())
+                    throw new IllegalArgumentException("Tidak ada dialog SRT yang dapat diterjemahkan.");
+                Log.i("StreamHubGeminiFlow", "stage=parse_ok cues=" + parsedCues.size()
+                    + " elapsedMs=" + (android.os.SystemClock.elapsedRealtime() - started));
+            } catch (Exception e) {
+                Log.e("StreamHubGeminiFlow", "stage=prepare_failed", e);
+                runOnUiThread(() -> fail(e.getMessage() == null
+                    ? "File subtitle tidak valid." : e.getMessage()));
+                return;
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || finished) return;
+                inputFile = parsedFile;
+                cues.addAll(parsedCues);
+                for (Cue cue : cues) translated.add(null);
+                status.setText("Menyiapkan Gemini… · " + cues.size() + " dialog");
+                initializeGeminiWebView();
+            });
+        });
+        return;
+        
+    private void initializeGeminiWebView() {
+        Log.i("StreamHubGeminiFlow", "stage=webview_init_begin");
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
                 || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             fail("Android System WebView belum mendukung bridge aman yang diperlukan.");
@@ -130,6 +157,20 @@ public final class GeminiSubtitleActivity extends Activity {
         }
 
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                Log.i("StreamHubGeminiFlow", "stage=page_started url=" + url);
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    Log.e("StreamHubGeminiFlow", "stage=webview_main_frame_error code="
+                        + error.getErrorCode() + " description=" + error.getDescription()
+                        + " url=" + request.getUrl());
+                    runOnUiThread(() -> {
+                        if (!finished) status.setText("Gemini gagal dimuat: " + error.getDescription());
+                    });
+                }
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) return false;
                 Uri uri = request.getUrl();
@@ -139,12 +180,16 @@ public final class GeminiSubtitleActivity extends Activity {
                 return true;
             }
             @Override public void onPageFinished(WebView view, String url) {
+                Log.i("StreamHubGeminiFlow", "stage=page_finished url=" + url);
                 if (finished || !bridgeInstalled || !isGeminiUrl(url)) return;
+                Log.i("StreamHubGeminiFlow", "stage=guest_bridge_poll_begin");
                 status.setText("Gemini terbuka. Memeriksa akses tamu…");
                 main.postDelayed(() -> waitForBridge(0), 700);
             }
         });
         web.loadUrl(GEMINI_URL);
+    }
+        Log.i("StreamHubGeminiFlow", "stage=webview_load_requested url=" + GEMINI_URL);
     }
 
     private boolean isGeminiUrl(String value) {
@@ -174,7 +219,7 @@ public final class GeminiSubtitleActivity extends Activity {
         return file;
     }
 
-    private void parseSrt(File file) throws Exception {
+    private List<Cue> parseSrt(File file) throws Exception {
         String raw;
         try (FileInputStream in = new FileInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[16384]; int n;
@@ -182,6 +227,7 @@ public final class GeminiSubtitleActivity extends Activity {
             raw = new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
         raw = raw.replace("\uFEFF", "").replace("\r\n", "\n").replace('\r', '\n');
+        List<Cue> parsed = new ArrayList<>();
         String[] blocks = raw.split("\\n[ \\t]*\\n+");
         Pattern timingPattern = Pattern.compile("^(\\d{2}:\\d{2}:\\d{2},\\d{3}\\s+-->\\s+\\d{2}:\\d{2}:\\d{2},\\d{3}.*)$");
         for (String block : blocks) {
@@ -189,7 +235,7 @@ public final class GeminiSubtitleActivity extends Activity {
             int timingAt = -1;
             for (int i = 0; i < lines.length; i++) if (timingPattern.matcher(lines[i].trim()).matches()) { timingAt = i; break; }
             if (timingAt < 0 || timingAt + 1 >= lines.length) continue;
-            String number = timingAt > 0 ? lines[timingAt - 1].trim() : String.valueOf(cues.size() + 1);
+            String number = timingAt > 0 ? lines[timingAt - 1].trim() : String.valueOf(parsed.size() + 1);
             if (!number.matches("\\d+")) number = String.valueOf(cues.size() + 1);
             StringBuilder text = new StringBuilder();
             for (int i = timingAt + 1; i < lines.length; i++) {
@@ -197,16 +243,18 @@ public final class GeminiSubtitleActivity extends Activity {
                 text.append(lines[i]);
             }
             if (text.toString().trim().isEmpty()) continue;
-            cues.add(new Cue(number, lines[timingAt].trim(), text.toString()));
+            parsed.add(new Cue(number, lines[timingAt].trim(), text.toString()));
         }
+        return parsed;
     }
 
     private void waitForBridge(int attempt) {
         if (finished || taskSent || web == null) return;
-        if (attempt > 60) { fail("Gemini belum siap menerima pesan. Periksa koneksi atau status akses tamu."); return; }
+        if (attempt > 60) { Log.e("StreamHubGeminiFlow", "stage=bridge_timeout"); fail("Gemini belum siap menerima pesan. Periksa koneksi atau status akses tamu."); return; }
+        if (attempt == 0 || attempt % 10 == 0) Log.i("StreamHubGeminiFlow", "stage=bridge_wait attempt=" + attempt);
         web.evaluateJavascript("!!(window.__STREAMHUB_GEMINI_TRANSLATION_READY__&&window.StreamHubGeminiTranslation)", value -> {
             if (finished || taskSent) return;
-            if ("true".equals(value)) dispatchBatch();
+            if ("true".equals(value)) { Log.i("StreamHubGeminiFlow", "stage=bridge_ready"); dispatchBatch(); }
             else main.postDelayed(() -> waitForBridge(attempt + 1), 500);
         });
     }
@@ -227,11 +275,13 @@ public final class GeminiSubtitleActivity extends Activity {
             task.put("items", items);
         } catch (Exception e) { fail("Tidak dapat membuat prompt terjemahan."); return; }
         taskSent = true;
+        Log.i("StreamHubGeminiFlow", "stage=batch_dispatch start=" + batchStart + " end=" + end);
         status.setText("Mengirim batch " + (batchStart / BATCH_SIZE + 1) + " · dialog " + (batchStart + 1) + "–" + end + " dari " + cues.size() + "…");
         web.evaluateJavascript("window.StreamHubGeminiTranslation.run(" + task.toString() + ")", null);
     }
 
     private void onBridgeMessage(String raw) {
+        Log.i("StreamHubGeminiFlow", "stage=bridge_message bytes=" + (raw == null ? 0 : raw.length()));
         try {
             JSONObject message = new JSONObject(raw);
             String type = message.optString("type", "");
@@ -304,6 +354,7 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private void fail(String message) {
+        Log.e("StreamHubGeminiFlow", "stage=failed message=" + message);
         if (finished) return;
         finished = true;
         if (status != null) status.setText(message);
@@ -318,13 +369,18 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        Log.i("StreamHubGeminiFlow", "stage=activity_destroy");
         main.removeCallbacksAndMessages(null);
         if (web != null) {
-            web.stopLoading();
-            web.loadUrl("about:blank");
-            web.removeAllViews();
-            web.destroy();
+            WebView oldWeb = web;
             web = null;
+            oldWeb.stopLoading();
+            oldWeb.setWebViewClient(null);
+            oldWeb.setWebChromeClient(null);
+            ViewGroup parent = (ViewGroup) oldWeb.getParent();
+            if (parent != null) parent.removeView(oldWeb);
+            oldWeb.removeAllViews();
+            oldWeb.destroy();
         }
         super.onDestroy();
     }
