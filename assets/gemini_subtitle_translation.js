@@ -121,8 +121,12 @@
     return false;
   }
 
-  function extractCompleteJsonArray(text) {
+  // Prefer the JSON array that exactly matches this batch. Gemini may include
+  // examples, quoted prior output, or other arrays before its final answer.
+  function extractCompleteJsonArray(text, expectedItems) {
     if (typeof text !== "string" || !text) return null;
+    const expected = Array.isArray(expectedItems) ? expectedItems : [];
+    let fallback = null;
     for (let start = 0; start < text.length; start++) {
       if (text[start] !== "[") continue;
       let depth = 0, inString = false, escaped = false;
@@ -130,7 +134,7 @@
         const ch = text[i];
         if (inString) {
           if (escaped) escaped = false;
-          else if (ch === "\\") escaped = true;
+          else if (ch === "\\\\") escaped = true;
           else if (ch === '"') inString = false;
           continue;
         }
@@ -141,13 +145,32 @@
           if (depth === 0) {
             const candidate = text.slice(start, i + 1);
             try {
-              if (Array.isArray(JSON.parse(candidate))) return candidate;
+              const parsed = JSON.parse(candidate);
+              if (!Array.isArray(parsed)) break;
+              if (fallback === null) fallback = candidate;
+              if (expected.length && parsed.length !== expected.length) break;
+              if (expected.length) {
+                const wanted = new Set(expected.map(item => String(item.i)));
+                const seen = new Set();
+                let valid = true;
+                for (const item of parsed) {
+                  if (!item || typeof item !== "object" || Array.isArray(item) ||
+                      item.i == null || typeof item.t !== "string" || !item.t.trim()) {
+                    valid = false; break;
+                  }
+                  const id = String(item.i);
+                  if (!wanted.has(id) || seen.has(id)) { valid = false; break; }
+                  seen.add(id);
+                }
+                if (!valid || seen.size !== wanted.size) break;
+              }
+              return candidate;
             } catch (_) { break; }
           }
         }
       }
     }
-    return null;
+    return fallback;
   }
 
   function editorText(element) {
@@ -178,6 +201,7 @@
     const watch = {
       taskId: String(task.taskId || ""),
       phase: task.phase || "initial",
+      items: Array.isArray(task.items) ? task.items : [],
       promptText,
       previousAnswer,
       submitted: false,
@@ -247,7 +271,7 @@
           watch.lastAnswer = answer;
           watch.stableCount = 0;
         }
-        const json = extractCompleteJsonArray(answer);
+        const json = extractCompleteJsonArray(answer, watch.items);
         // Require a longer quiet window before accepting the DOM snapshot. This
         // reduces the chance of treating a temporary streaming pause as completion.
         if (watch.stableCount >= 8 && !isGenerating()) {
@@ -289,6 +313,23 @@
     }) || null;
   }
 
+  async function clickSendWhenReady(editor, maxWaitMs = 30000) {
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline) {
+      if (isGenerating()) return true;
+      const currentEditor = findEditor();
+      if (currentEditor && editorReady(currentEditor)) {
+        const button = findSendButton();
+        if (button && !button.disabled && button.getAttribute("aria-disabled") !== "true") {
+          button.click();
+          return true;
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
+    return false;
+  }
+
   async function prepare(task) {
     if (!task || !task.taskId || !Array.isArray(task.items) || !task.items.length) {
       sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task && task.taskId || ""),
@@ -325,13 +366,19 @@
     try {
       fillEditor(editor, prompt);
       const watch = armResponseWatch(task, editor, prompt, previousAnswer);
-      // Semi-manual flow: StreamHub prepares the prompt, but the user submits it.
-      // Do not require a particular Gemini button label or selector to be present.
-      // The watcher observes the user's action and then handles the completed answer.
-      status("Prompt batch sudah terisi. Periksa isinya, lalu tekan Kirim di Gemini. StreamHub tidak menekan tombol Kirim.");
+      status("Prompt batch siap. Mengirim otomatis ke Gemini…");
+      const sent = await clickSendWhenReady(editor);
+      if (!sent) {
+        stopResponseWatch(watch);
+        sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
+          message: "Tombol Kirim Gemini tidak tersedia atau belum aktif setelah 30 detik." });
+        return false;
+      }
+      if (!watch.submitted) watch.markSubmitted("programmatic_send");
+      status("Batch terkirim otomatis. Menunggu jawaban Gemini…");
       sendBridgeMessage({ type: "status", taskId: String(task.taskId),
-        message: "Prompt siap. Tekan Kirim secara manual di Gemini; setelah jawaban selesai, StreamHub akan memvalidasi dan menyiapkan batch berikutnya." });
-      console.info("[StreamHubGemini] prompt_ready_manual_submit", task.taskId);
+        message: "Batch terkirim otomatis. StreamHub menunggu jawaban, memvalidasi, lalu mengirim batch berikutnya." });
+      console.info("[StreamHubGemini] prompt_sent_automatically", task.taskId);
       return true;
     } catch (error) {
       if (responseWatch) stopResponseWatch(responseWatch);
@@ -386,10 +433,19 @@
 
       try {
         fillEditor(editor, prompt);
-        const watch = armResponseWatch({ taskId, phase: "correction" }, editor, prompt, previousAnswer);
-        status("Instruksi koreksi sudah terisi. Tekan Kirim secara manual di Gemini setelah memeriksa prompt.");
-        sendBridgeMessage({ type: "status", taskId, message: "Instruksi koreksi siap. Tekan Kirim manual; StreamHub akan menunggu dan memvalidasi jawabannya." });
-        console.info("[StreamHubGemini] correction_prompt_ready_manual_submit", taskId);
+        const watch = armResponseWatch({ taskId, phase: "correction", items: correction.items }, editor, prompt, previousAnswer);
+        status("Instruksi koreksi siap. Mengirim otomatis ke Gemini…");
+        const sent = await clickSendWhenReady(editor);
+        if (!sent) {
+          stopResponseWatch(watch);
+          sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
+            message: "Tombol Kirim Gemini tidak tersedia atau belum aktif setelah 30 detik." });
+          return;
+        }
+        if (!watch.submitted) watch.markSubmitted("programmatic_correction_send");
+        status("Koreksi terkirim otomatis. Menunggu jawaban Gemini…");
+        sendBridgeMessage({ type: "status", taskId, message: "Koreksi terkirim otomatis. StreamHub menunggu dan memvalidasi hasilnya." });
+        console.info("[StreamHubGemini] correction_prompt_sent_automatically", taskId);
       } catch (error) {
         sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
           message: "Gagal mengirim perbaikan otomatis: " + (error && error.message || String(error)) });
@@ -399,5 +455,5 @@
   }
   window.StreamHubGeminiTranslation = { prepare, prepareCorrection };
   window.__STREAMHUB_GEMINI_TRANSLATION_READY__ = true;
-  status("Mode otomatis aktif: batch dan perbaikan JSON akan dikirim otomatis.");
+  status("Mode otomatis aktif: batch, koreksi, validasi, dan pengiriman berikutnya berjalan otomatis.");
 })();
