@@ -567,7 +567,7 @@ public final class GeminiSubtitleActivity extends Activity {
             runOnUiThread(() -> acceptAnswer(value));
         }
         @JavascriptInterface public void onBlocked(String reason) {
-            runOnUiThread(() -> fail("Gemini tidak menyediakan chat tamu: " + reason + " Silakan gunakan akun secara manual atau hentikan proses. StreamHub tidak akan melakukan login otomatis."));
+            runOnUiThread(() -> fail("Gemini menampilkan permintaan autentikasi: " + reason + " StreamHub menghentikan batch dan tidak akan melakukan login otomatis."));
         }
         @JavascriptInterface public void onError(String reason) {
             runOnUiThread(() -> fail("Gemini: " + reason));
@@ -589,9 +589,9 @@ public final class GeminiSubtitleActivity extends Activity {
       + "const sendButton=()=>{const selectors=['button[data-testid*=send]','button[aria-label*=Send i]','button[aria-label*=Kirim i]','button[title*=Send i]','button[mattooltip*=Send i]','button[mattooltip*=Kirim i]'];"
       + "for(const sel of selectors){const b=deepAll(sel).find(x=>visible(x)&&!x.disabled&&x.getAttribute('aria-disabled')!=='true');if(b)return b;}"
       + "return deepAll('button').find(b=>visible(b)&&!b.disabled&&/^(send|kirim|send message|kirim pesan)$/i.test(norm((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('data-tooltip')||'')+' '+(b.getAttribute('title')||''))) );};"
-      + "const authGate=()=>{const re=/(sign in|log in|masuk)\\s*(to|untuk)?\\s*(continue|keep chatting|chat|melanjutkan|lanjutkan)/i;"
-      + "for(const d of deepAll('dialog,[role=dialog],[aria-modal=true]'))if(visible(d)&&re.test(d.innerText||''))return true;"
-      + "return false;};"
+      + "const isFeaturePromo=d=>/sign in to connect to google apps,\\s*create images,\\s*and more/i.test(norm(d.innerText||''));"
+      + "const requiredAuthText=/(sign in to continue|sign in to keep chatting|sign in to use gemini|please sign in to continue|masuk untuk melanjutkan chat)/i;"
+      + "const authGate=()=>{for(const d of deepAll('dialog,[role=dialog],[aria-modal=true]')){const t=norm(d.innerText||'');if(visible(d)&&!isFeaturePromo(d)&&requiredAuthText.test(t))return true;}return false;};"
       + "window.__shGeminiSend=async function(text,timeout){const ed=editor();if(!ed){StreamHubGemini.onError('Kolom pesan Gemini hilang sebelum batch dikirim.');return;}"
       + "const before=answer();ed.focus();"
       + "try{if(ed.isContentEditable){const sel=window.getSelection(),range=document.createRange();range.selectNodeContents(ed);sel.removeAllRanges();sel.addRange(range);document.execCommand('insertText',false,text);}"
@@ -601,6 +601,7 @@ public final class GeminiSubtitleActivity extends Activity {
       + "if(!inserted){StreamHubGemini.onError('Gemini tidak menerima input melalui editor. Teks tidak dipaksakan lewat perubahan DOM agar status internal chat tidak rusak.');return;}"
       + "let btn=null;for(let n=0;n<32;n++){btn=sendButton();if(btn)break;await sleep(250);}"
       + "if(!btn){StreamHubGemini.onError('Teks sudah masuk, tetapi tombol Kirim Gemini tidak ditemukan. Tidak menjalankan Enter otomatis.');return;}"
+      + "StreamHubGemini.onProgress('Teks sudah masuk. Menekan tombol Kirim Gemini; memeriksa apakah editor dikosongkan atau jawaban mulai muncul…');"
       + "btn.click();const sentAt=Date.now();let accepted=false;while(Date.now()-sentAt<12000){await sleep(250);"
       + "if(authGate()){StreamHubGemini.onBlocked('Gemini menampilkan permintaan Sign in setelah pengiriman pesan.');return;}"
       + "const current=editor(),now=answer();if((!current||norm(current.innerText||current.value)==='')||(now&&now!==before)){accepted=true;break;}}"
@@ -612,9 +613,9 @@ public final class GeminiSubtitleActivity extends Activity {
       + "if(stable>=3&&!busy){StreamHubGemini.onAnswer(now);return;}}}"
       + "StreamHubGemini.onError('Waktu tunggu jawaban habis setelah batch terkirim.');};"
       + "let announced=false,blocked=false,waited=0;setInterval(()=>{const ed=editor();if(!announced&&ed){announced=true;StreamHubGemini.onReady();}"
-      + "const body=(document.body?.innerText||'').toLowerCase(),login=/(sign in to keep chatting|sign in to continue chatting|masuk untuk melanjutkan chat)/i;"
-      + "const dialog=deepAll('dialog,[role=dialog],[aria-modal=true]').some(d=>visible(d)&&/(sign in|log in|masuk)/i.test(d.innerText||''));"
-      + "if(!blocked&&(dialog||(!ed&&login.test(body)))){blocked=true;StreamHubGemini.onBlocked('Gemini menampilkan permintaan Sign in pada sesi chat tamu.');}"
+      + "const body=(document.body?.innerText||'').toLowerCase(),login=/(sign in to keep chatting|sign in to continue chatting|sign in to use gemini|masuk untuk melanjutkan chat)/i;"
+      + "const dialog=deepAll('dialog,[role=dialog],[aria-modal=true]').some(d=>visible(d)&&!isFeaturePromo(d)&&requiredAuthText.test(norm(d.innerText||'')));"
+      + "if(!blocked&&(dialog||(!ed&&login.test(body)))){blocked=true;StreamHubGemini.onBlocked('Gemini menampilkan permintaan autentikasi yang tampak wajib, bukan sekadar promosi fitur.');}"
       + "if(!announced&&!blocked){waited++;if(waited%10===0)StreamHubGemini.onProgress('Gemini terbuka; mencari kolom chat ('+waited+' detik)…');if(waited>=60){blocked=true;StreamHubGemini.onError('Kolom chat Gemini tidak terdeteksi setelah 60 detik. Coba muat ulang halaman Gemini lalu mulai lagi.');}}},1000);})();";
 
     @Override protected void onDestroy() {
