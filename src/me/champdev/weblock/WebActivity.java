@@ -733,6 +733,9 @@ public class WebActivity extends Activity {
                 deferredPageFinished = false;
                 deferredPageFinishedUrl = null;
                 pendingDownload = null;
+                pendingBlobDownloads.clear();
+                blobChunkTransfers.clear();
+                capturedSubtitleBlobs.clear();
                 storagePermissionRequestActive = false;
                 storagePermissionResultReady = false;
                 storagePermissionGranted = false;
