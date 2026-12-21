@@ -105,9 +105,13 @@ public class WebActivity extends Activity {
         "poster:function(){send('poster',arguments);},videoPlaying:function(){send('videoPlaying',arguments);}" +
         "};" +
         "addEventListener('message',function(e){var m=e.data;" +
+        "var child=false;for(var i=0;i<window.frames.length;i++)if(e.source===window.frames[i]){child=true;break;}if(!child)return;" +
+        "if(m&&m.__streamhubBlob===1){if(typeof m.id!=='string'||m.id.length>2048||typeof m.chunk!=='string'||m.chunk.length>32768)return;" +
+        "if(window!==top){try{parent.postMessage(m,'*');}catch(x){}return;}" +
+        "var bm={__streamhubBridge:1,name:'blobChunk',args:[m.id,m.index,m.total,m.chunk],token:window.__streamhubNativeToken||'',page:location.href};" +
+        "try{if(bm.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(bm));}catch(x){}return;}" +
         "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
         "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
-        "var child=false;for(var i=0;i<window.frames.length;i++)if(e.source===window.frames[i]){child=true;break;}if(!child)return;" +
         "if(window!==top){try{parent.postMessage(m,'*');}catch(x){}return;}" +
         "m.token=window.__streamhubNativeToken||'';m.page=location.href;try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
         "},true);" +
@@ -151,6 +155,20 @@ public class WebActivity extends Activity {
     int fileNavigationGeneration, fileEpisodeGeneration, pageEpisodeGeneration;
     PendingDownload pendingDownload;
     private boolean storagePermissionRequestActive, storagePermissionResultReady, storagePermissionGranted;
+    private boolean blobCaptureEnabled;
+    private static final int MAX_CAPTURED_BLOB_BYTES = 30 * 1024 * 1024;
+    private static final int MAX_BLOB_CHUNK_CHARS = 32768;
+    private final Map<String, BlobChunkTransfer> blobChunkTransfers = new HashMap<>();
+    private final Map<String, byte[]> capturedSubtitleBlobs = new java.util.LinkedHashMap<>();
+    private final Map<String, PendingDownload> pendingBlobDownloads = new HashMap<>();
+
+    private static final class BlobChunkTransfer {
+        final StringBuilder encoded = new StringBuilder();
+        final int total;
+        int next;
+        long touchedAt = SystemClock.uptimeMillis();
+        BlobChunkTransfer(int count) { total = count; }
+    }
 
     final class PendingDownload {
         final WebView expectedWeb;
@@ -833,6 +851,12 @@ public class WebActivity extends Activity {
             String frameHook = bridgeHook + "\\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"));
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(web, frameHook, Collections.singleton("*"));
+            if (subtitleReturnMode() && secureBridge
+                    && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                String blobHook = Sites.readAll(getAssets().open("blob_capture.js"));
+                WebViewCompat.addDocumentStartJavaScript(web, blobHook, Collections.singleton("*"));
+                blobCaptureEnabled = true;
+            }
         } catch (IOException ignored) { }
         if (App.tv) {
             try {
@@ -1428,10 +1452,61 @@ public class WebActivity extends Activity {
         startDownload(request);
     }
 
+    private void acceptSubtitleBlobChunk(String url, int index, int total, String chunk) {
+        if (url == null || !url.startsWith("blob:") || url.length() > 2048
+                || index < 0 || total < 1 || total > 1400 || index >= total
+                || chunk == null || chunk.length() > MAX_BLOB_CHUNK_CHARS) return;
+        long now = SystemClock.uptimeMillis();
+        java.util.Iterator<Map.Entry<String, BlobChunkTransfer>> it = blobChunkTransfers.entrySet().iterator();
+        while (it.hasNext()) if (now - it.next().getValue().touchedAt > 30000L) it.remove();
+        BlobChunkTransfer transfer = blobChunkTransfers.get(url);
+        if (transfer == null) {
+            if (index != 0 || blobChunkTransfers.size() >= 2) return;
+            transfer = new BlobChunkTransfer(total);
+            blobChunkTransfers.put(url, transfer);
+        }
+        if (transfer.total != total || transfer.next != index
+                || transfer.encoded.length() + chunk.length() > 40 * 1024 * 1024) {
+            blobChunkTransfers.remove(url);
+            return;
+        }
+        transfer.encoded.append(chunk);
+        transfer.next++;
+        transfer.touchedAt = now;
+        if (transfer.next != transfer.total) return;
+        blobChunkTransfers.remove(url);
+        try {
+            byte[] bytes = Base64.decode(transfer.encoded.toString(), Base64.DEFAULT);
+            if (bytes.length == 0 || bytes.length > MAX_CAPTURED_BLOB_BYTES) return;
+            PendingDownload request = pendingBlobDownloads.remove(url);
+            if (request != null && request.active()) {
+                String name = URLUtil.guessFileName(url, request.disposition, request.mime);
+                writeSubtitleBytes(request, name, bytes);
+            } else {
+                capturedSubtitleBlobs.put(url, bytes);
+                while (capturedSubtitleBlobs.size() > 2)
+                    capturedSubtitleBlobs.remove(capturedSubtitleBlobs.keySet().iterator().next());
+            }
+        } catch (IllegalArgumentException ignored) { }
+    }
+
     /** Capture a Zimubaba subtitle download inside the app and return it to the active native player. */
     private void startSubtitleDownload(PendingDownload request) {
         if (request == null || !request.active()) return;
         String name = URLUtil.guessFileName(request.url, request.disposition, request.mime);
+        if (request.url.startsWith("blob:") && blobCaptureEnabled) {
+            byte[] captured = capturedSubtitleBlobs.remove(request.url);
+            if (captured != null) {
+                writeSubtitleBytes(request, name, captured);
+                return;
+            }
+            pendingBlobDownloads.put(request.url, request);
+            request.expectedWeb.postDelayed(() -> {
+                if (pendingBlobDownloads.remove(request.url, request) && request.active())
+                    readSubtitleBlobFallback(request, name);
+            }, 9000L);
+            return;
+        }
         if (request.url.startsWith("blob:") || request.url.startsWith("data:")) {
             request.expectedWeb.evaluateJavascript("(async()=>{try{const r=await fetch(" + JSONObject.quote(request.url)
                 + ");if(!r.ok)throw new Error('HTTP '+r.status);const b=await r.blob();if(b.size>31457280)throw new Error('File melebihi 30 MB');"
@@ -1501,6 +1576,32 @@ public class WebActivity extends Activity {
                 runOnUiThread(() -> { if (request.active()) toast(App.t(R.string.web_download_failed, message)); });
             }
         });
+    }
+
+    private void readSubtitleBlobFallback(PendingDownload request, String name) {
+        if (request == null || !request.active()) return;
+        request.expectedWeb.evaluateJavascript("(async()=>{try{const r=await fetch(" + JSONObject.quote(request.url)
+            + ");if(!r.ok)throw new Error('HTTP '+r.status);const b=await r.blob();if(b.size>31457280)throw new Error('File melebihi 30 MB');"
+            + "const f=new FileReader();return await new Promise((resolve,reject)=>{f.onload=()=>resolve(JSON.stringify({data:f.result,name:window.__dl||"
+            + JSONObject.quote(name) + "}));f.onerror=reject;f.readAsDataURL(b)})}catch(e){return JSON.stringify({error:String(e)})}})()",
+            value -> {
+                if (!request.active() || value == null || "null".equals(value)) return;
+                try {
+                    JSONObject result = new JSONObject(new JSONArray("[" + value + "]").getString(0));
+                    if (result.has("error")) { toast(App.t(R.string.web_download_failed, result.optString("error"))); return; }
+                    String data = result.optString("data", "");
+                    int comma = data.indexOf(',');
+                    if (comma < 0 || !data.substring(0, comma).toLowerCase(java.util.Locale.ROOT).contains(";base64"))
+                        throw new IOException("Data subtitle tidak valid");
+                    byte[] bytes = Base64.decode(data.substring(comma + 1), Base64.DEFAULT);
+                    if (bytes.length > MAX_CAPTURED_BLOB_BYTES) throw new IOException("Subtitle melebihi 30 MB");
+                    String fileName = result.optString("name", name).replaceAll("[\\\\/:*?\\\"<>|]", "_");
+                    if (fileName.trim().isEmpty()) fileName = name;
+                    writeSubtitleBytes(request, fileName, bytes);
+                } catch (Exception e) {
+                    if (request.active()) toast(App.t(R.string.web_download_failed, e.getMessage()));
+                }
+            });
     }
 
     private void writeSubtitleBytes(PendingDownload request, String name, byte[] bytes) {
@@ -1719,6 +1820,11 @@ public class WebActivity extends Activity {
             String name = message.optString("name", "");
             JSONArray args = message.optJSONArray("args");
             if (args == null || args.length() > 4) return;
+            if ("blobChunk".equals(name)) {
+                if (subtitleReturnMode() && args.length() == 4)
+                    acceptSubtitleBlobChunk(args.optString(0), args.optInt(1, -1), args.optInt(2, -1), args.optString(3));
+                return;
+            }
             // Only media metadata can be forwarded from an iframe by WEB_BRIDGE_HOOK.
             // State-changing UI actions remain callable only by the top-level document.
             switch (name) {
@@ -2759,6 +2865,9 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(waitedHandoff);
         handoffWaiting = false;
         pendingDownload = null;
+        pendingBlobDownloads.clear();
+        blobChunkTransfers.clear();
+        capturedSubtitleBlobs.clear();
         storagePermissionRequestActive = false;
         storagePermissionResultReady = false;
         storagePermissionGranted = false;
