@@ -232,6 +232,10 @@ public final class GeminiSubtitleActivity extends Activity {
                 fail("Gemini mencoba membuka halaman di luar gemini.google.com. Tidak ada proses login yang dijalankan.");
                 return true;
             }
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                Log.i("StreamHubGeminiFlow", "stage=page_commit_visible url=" + safeResourceLocation(Uri.parse(url)));
+                logWebViewState("page_commit_visible");
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 Log.i("StreamHubGeminiFlow", "stage=page_finished url=" + url);
                 logWebViewState("page_finished");
@@ -518,7 +522,7 @@ public final class GeminiSubtitleActivity extends Activity {
         Log.e("StreamHubGeminiFlow", "stage=failed message=" + message);
         if (finished) return;
         finished = true;
-        if (status != null) status.setText(message + "\\nTekan Back untuk kembali ke player.");
+        if (status != null) status.setText(message + "\nTekan Back untuk kembali ke player.");
         if (progress != null) {
             progress.setIndeterminate(false);
             progress.setProgress(web == null ? 0 : web.getProgress());
