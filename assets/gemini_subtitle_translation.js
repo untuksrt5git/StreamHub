@@ -101,6 +101,23 @@
     });
   }
 
+  // Never replace the composer while Gemini is generating. Require a sustained
+  // idle window so transient UI gaps do not trigger duplicate submissions.
+  async function waitForGeminiIdle(maxWaitMs = 120000, stableMs = 5000) {
+    const deadline = Date.now() + maxWaitMs;
+    let idleSince = 0;
+    while (Date.now() < deadline) {
+      if (!isGenerating()) {
+        if (!idleSince) idleSince = Date.now();
+        if (Date.now() - idleSince >= stableMs) return true;
+      } else {
+        idleSince = 0;
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    return false;
+  }
+
   function extractCompleteJsonArray(text) {
     if (typeof text !== "string" || !text) return null;
     for (let start = 0; start < text.length; start++) {
@@ -221,7 +238,7 @@
           watch.stableCount = 0;
         }
         const json = extractCompleteJsonArray(answer);
-        if (watch.stableCount >= 2 && (!isGenerating() || json)) {
+        if (watch.stableCount >= 4 && !isGenerating()) {
           stopResponseWatch(watch);
           const resultText = json || answer;
           status("Jawaban Gemini selesai. Mengirim hasil ke StreamHub untuk validasi…");
@@ -261,7 +278,13 @@
       return false;
     }
 
-    status("Menunggu kolom pesan Gemini siap untuk pengiriman otomatis…");
+    status("Menunggu Gemini benar-benar selesai dan siap menerima batch…");
+    const idle = await waitForGeminiIdle(120000, 5000);
+    if (!idle) {
+      sendBridgeMessage({ type: "send_failed", taskId: String(task.taskId),
+        message: "Gemini masih aktif atau belum stabil setelah menunggu. Tidak ada prompt baru yang dikirim." });
+      return false;
+    }
     const deadline = Date.now() + 30000;
     let editor = null;
     while (Date.now() < deadline) {
@@ -318,6 +341,13 @@
     // enabled composer and send button instead of failing on the first DOM snapshot.
     (async () => {
       const taskId = String(correction.taskId);
+      status("Menunggu Gemini berhenti sebelum mengirim koreksi…");
+      const idle = await waitForGeminiIdle(120000, 5000);
+      if (!idle) {
+        sendBridgeMessage({ type: "send_failed", taskId,
+          message: "Gemini belum berhenti setelah menunggu. Instruksi koreksi tidak dikirim agar tidak bertumpuk." });
+        return;
+      }
       const deadline = Date.now() + 30000;
       let editor = null;
       while (Date.now() < deadline) {
