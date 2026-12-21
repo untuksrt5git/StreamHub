@@ -66,6 +66,7 @@
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"/>
         <service android:name="me.champdev.weblock.DownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>
+        <service android:name="me.champdev.weblock.GeminiTranslationService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <service android:name="me.champdev.weblock.Update$Job" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
     </application>
 </manifest>
