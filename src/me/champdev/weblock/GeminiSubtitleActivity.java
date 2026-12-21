@@ -271,13 +271,14 @@ public final class GeminiSubtitleActivity extends Activity {
         JSONObject task = new JSONObject();
         try {
             task.put("taskId", "streamhub-subtitle-" + batchStart);
-            task.put("prompt", "Terjemahkan semua dialog subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. Pertahankan nama tokoh, makna, konteks, dan gaya percakapan. Jangan menambah atau menghapus dialog. Balas HANYA JSON array valid dengan format [{\"i\":1,\"t\":\"hasil terjemahan\"}]. Nilai i wajib sama persis dengan ID input. Jangan sertakan Markdown atau penjelasan.");
+            task.put("prompt", "Terjemahkan semua dialog subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. Pertahankan nama tokoh, makna, konteks, dan gaya percakapan. Jangan menambah atau menghapus dialog. Balas HANYA JSON array valid dengan format [{\\"i\\":1,\\"t\\":\\"hasil terjemahan\\"}]. Nilai i wajib sama persis dengan ID input. Jangan sertakan Markdown atau penjelasan.");
             task.put("items", items);
         } catch (Exception e) { fail("Tidak dapat membuat prompt terjemahan."); return; }
         taskSent = true;
-        Log.i("StreamHubGeminiFlow", "stage=batch_dispatch start=" + batchStart + " end=" + end);
-        status.setText("Mengirim batch " + (batchStart / BATCH_SIZE + 1) + " · dialog " + (batchStart + 1) + "–" + end + " dari " + cues.size() + "…");
-        web.evaluateJavascript("window.StreamHubGeminiTranslation.run(" + task.toString() + ")", null);
+        Log.i("StreamHubGeminiFlow", "stage=manual_prompt_prepare start=" + batchStart + " end=" + end);
+        status.setText("Menyiapkan prompt pertama · dialog " + (batchStart + 1) + "–" + end
+            + " dari " + cues.size() + ". Setelah terisi, tekan Kirim secara manual di Gemini.");
+        web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", null);
     }
 
     private void onBridgeMessage(String raw) {
