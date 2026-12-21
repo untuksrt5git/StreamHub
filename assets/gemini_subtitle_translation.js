@@ -242,7 +242,9 @@
           watch.stableCount = 0;
         }
         const json = extractCompleteJsonArray(answer);
-        if (watch.stableCount >= 4 && !isGenerating()) {
+        // Require a longer quiet window before accepting the DOM snapshot. This
+        // reduces the chance of treating a temporary streaming pause as completion.
+        if (watch.stableCount >= 8 && !isGenerating()) {
           stopResponseWatch(watch);
           const resultText = json || answer;
           status("Jawaban Gemini selesai. Mengirim hasil ke StreamHub untuk validasi…");
