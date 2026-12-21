@@ -83,6 +83,7 @@ public final class GeminiSubtitleActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        GeminiTranslationService.start(this);
         // Keep the page at the full available width/height. The small native status strip
         // overlays the WebView instead of shrinking the responsive Gemini viewport.
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
@@ -150,7 +151,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 parsedFile = validateInput(inputPath);
                 Log.i("StreamHubGeminiFlow", "stage=validate_ok bytes=" + parsedFile.length());
                 Log.i("StreamHubGeminiFlow", "stage=parse_begin");
-                parsedCues = parseSrt(parsedFile);
+                parsedCues = parseSubtitleFile(parsedFile);
                 if (parsedCues.isEmpty())
                     throw new IllegalArgumentException("Tidak ada dialog SRT yang dapat diterjemahkan.");
                 Log.i("StreamHubGeminiFlow", "stage=parse_ok cues=" + parsedCues.size()
@@ -412,12 +413,13 @@ public final class GeminiSubtitleActivity extends Activity {
             throw new SecurityException("File subtitle bukan file cache StreamHub yang valid.");
         if (file.length() <= 0 || file.length() > 30L * 1024L * 1024L)
             throw new IllegalArgumentException("Ukuran subtitle kosong atau melebihi 30 MB.");
-        if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".srt"))
-            throw new IllegalArgumentException("Uji terjemahan otomatis saat ini dibatasi ke SRT; file asli tidak diubah.");
+        String lowerName = file.getName().toLowerCase(Locale.ROOT);
+        if (!lowerName.endsWith(".srt") && !lowerName.endsWith(".vtt"))
+            throw new IllegalArgumentException("Format masukan Gemini hanya mendukung SRT dan WebVTT.");
         return file;
     }
 
-    private List<Cue> parseSrt(File file) throws Exception {
+    private List<Cue> parseSubtitleFile(File file) throws Exception {
         String raw;
         try (FileInputStream in = new FileInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[16384]; int n;
@@ -426,24 +428,39 @@ public final class GeminiSubtitleActivity extends Activity {
         }
         raw = raw.replace("\uFEFF", "").replace("\r\n", "\n").replace('\r', '\n');
         List<Cue> parsed = new ArrayList<>();
-        String[] blocks = raw.split("\\n[ \\t]*\\n+");
-        Pattern timingPattern = Pattern.compile("^(\\d{2}:\\d{2}:\\d{2},\\d{3}\\s+-->\\s+\\d{2}:\\d{2}:\\d{2},\\d{3}.*)$");
-        for (String block : blocks) {
-            String[] lines = block.trim().split("\\n");
+        Pattern timingPattern = Pattern.compile("^((?:\\d{2}:)?\\d{2}:\\d{2}[,.]\\d{3})\\s+-->\\s+((?:\\d{2}:)?\\d{2}:\\d{2}[,.]\\d{3})(?:\\s+.*)?$");
+        for (String block : raw.split("\\n[ \\t]*\\n+")) {
+            String trimmedBlock = block.trim();
+            if (trimmedBlock.isEmpty() || trimmedBlock.startsWith("WEBVTT")
+                    || trimmedBlock.startsWith("NOTE") || trimmedBlock.startsWith("STYLE")
+                    || trimmedBlock.startsWith("REGION")) continue;
+            String[] lines = trimmedBlock.split("\\n");
             int timingAt = -1;
-            for (int i = 0; i < lines.length; i++) if (timingPattern.matcher(lines[i].trim()).matches()) { timingAt = i; break; }
-            if (timingAt < 0 || timingAt + 1 >= lines.length) continue;
+            java.util.regex.Matcher timingMatcher = null;
+            for (int i = 0; i < lines.length; i++) {
+                java.util.regex.Matcher candidate = timingPattern.matcher(lines[i].trim());
+                if (candidate.matches()) { timingAt = i; timingMatcher = candidate; break; }
+            }
+            if (timingAt < 0 || timingAt + 1 >= lines.length || timingMatcher == null) continue;
             String number = timingAt > 0 ? lines[timingAt - 1].trim() : String.valueOf(parsed.size() + 1);
             if (!number.matches("\\d+")) number = String.valueOf(parsed.size() + 1);
+            String startTime = toSrtTimestamp(timingMatcher.group(1));
+            String endTime = toSrtTimestamp(timingMatcher.group(2));
             StringBuilder text = new StringBuilder();
             for (int i = timingAt + 1; i < lines.length; i++) {
                 if (text.length() > 0) text.append('\n');
                 text.append(lines[i]);
             }
             if (text.toString().trim().isEmpty()) continue;
-            parsed.add(new Cue(number, lines[timingAt].trim(), text.toString()));
+            parsed.add(new Cue(number, startTime + " --> " + endTime, text.toString()));
         }
         return parsed;
+    }
+
+    private String toSrtTimestamp(String value) {
+        String normalized = value.replace('.', ',');
+        if (normalized.length() == 9) normalized = "00:" + normalized;
+        return normalized;
     }
 
     private void waitForBridge(int attempt) {
@@ -915,13 +932,11 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        Log.i("StreamHubGeminiFlow", "stage=activity_pause pageProgress="
+        Log.i("StreamHubGeminiFlow", "stage=activity_pause_background_webview_kept pageProgress="
             + (web == null ? -1 : web.getProgress()));
         super.onPause();
-        if (web != null) {
-            web.onPause();
-            web.pauseTimers();
-        }
+        // Keep Gemini page timers active while the Activity is behind another app.
+        // The foreground service raises process importance; Android may still throttle WebView work.
         CookieManager.getInstance().flush();
     }
 
@@ -940,6 +955,7 @@ public final class GeminiSubtitleActivity extends Activity {
             + (web == null ? -1 : web.getProgress())
             + " attached=" + (web != null && web.isAttachedToWindow()));
         main.removeCallbacksAndMessages(null);
+        GeminiTranslationService.stop(this);
         if (web != null) {
             WebView oldWeb = web;
             web = null;
