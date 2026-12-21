@@ -408,10 +408,12 @@ public final class GeminiSubtitleActivity extends Activity {
         String providerName = "unknown";
         String providerVersion = "unknown";
         try {
-            android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
-            if (info != null) {
-                providerName = info.packageName;
-                providerVersion = info.versionName == null ? "unknown" : info.versionName;
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.content.pm.PackageInfo info = WebView.getCurrentWebViewPackage();
+                if (info != null) {
+                    providerName = info.packageName;
+                    providerVersion = info.versionName == null ? "unknown" : info.versionName;
+                }
             }
         } catch (Exception ignored) { }
         Log.i("StreamHubGeminiFlow", "stage=webview_profile provider=" + providerName
@@ -420,7 +422,8 @@ public final class GeminiSubtitleActivity extends Activity {
             + " domStorage=" + settings.getDomStorageEnabled()
             + " database=" + settings.getDatabaseEnabled()
             + " cacheMode=" + settings.getCacheMode()
-            + " mixedContent=" + settings.getMixedContentMode()
+            + " mixedContent=" + (android.os.Build.VERSION.SDK_INT >= 21
+                ? settings.getMixedContentMode() : -1)
             + " wideViewport=" + settings.getUseWideViewPort()
             + " overview=" + settings.getLoadWithOverviewMode()
             + " multipleWindows=" + settings.supportMultipleWindows()
@@ -468,7 +471,11 @@ public final class GeminiSubtitleActivity extends Activity {
             + "candidates:all.length,visible:visible.length,enabled:enabled.length,"
             + "contenteditable:document.querySelectorAll('[contenteditable=true]').length,"
             + "textareas:document.querySelectorAll('textarea').length,"
-            + "roleTextboxes:document.querySelectorAll('[role=textbox]').length})})()";
+            + "roleTextboxes:document.querySelectorAll('[role=textbox]').length,"
+            + "resourceCount:performance.getEntriesByType('resource').length,"
+            + "domContentLoaded:performance.timing?performance.timing.domContentLoadedEventEnd:0,"
+            + "loadEventEnd:performance.timing?performance.timing.loadEventEnd:0,"
+            + "visibility:document.visibilityState})})()";
         web.evaluateJavascript(js, value -> Log.i("StreamHubGeminiFlow",
             "stage=editor_diagnostic point=" + point + " result=" + value));
     }
