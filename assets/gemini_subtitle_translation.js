@@ -361,7 +361,13 @@
     const deadline = Date.now() + maxWaitMs;
     let attemptedFallback = false;
     while (Date.now() < deadline) {
-      if (isGenerating()) return true;
+      // A generation indicator here can belong to the previous response or a
+      // transient UI transition. The new prompt has not been sent yet, so never
+      // report success just because Gemini is generating.
+      if (isGenerating()) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        continue;
+      }
       const currentEditor = findEditor();
       if (currentEditor && editorReady(currentEditor) && editorText(currentEditor).trim()) {
         const button = findSendButton(currentEditor);
