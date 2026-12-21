@@ -159,8 +159,8 @@ public final class GeminiWebViewTestActivity extends Activity {
 
             @Override public boolean onConsoleMessage(ConsoleMessage cm) {
                 if (cm != null && cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                    log("console_error popup=" + (vIsPopup(cm) ? "unknown" : "no")
-                        + " sourceHost=" + safeHost(cm.sourceId()) + " line=" + cm.lineNumber());
+                    log("console_error sourceHost=" + safeHost(cm.sourceId())
+                        + " line=" + cm.lineNumber());
                 }
                 return true;
             }
@@ -245,22 +245,22 @@ public final class GeminiWebViewTestActivity extends Activity {
                 super.onReceivedError(v, req, error);
             }
 
-            @Override public void onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
                 log("stage=renderer_gone popup=" + (v != mainWeb));
                 if (v == popupWeb) {
                     boolean wasLogin = popupLoginChain;
                     removePopup(v, false);
                     if (wasLogin && mainWeb != null) loadSiteUrl(mainWeb, HOME);
-                    return;
+                    return true;
                 }
                 if (v == mainWeb) {
-                    String target = HOME;
                     webContainer.removeView(mainWeb);
                     try { mainWeb.destroy(); } catch (Exception ignored) {}
                     mainWeb = createWebView(false);
                     webContainer.addView(mainWeb, 0, new FrameLayout.LayoutParams(-1, -1));
-                    loadSiteUrl(mainWeb, target);
+                    loadSiteUrl(mainWeb, HOME);
                 }
+                return true;
             }
         });
         return view;
@@ -483,9 +483,6 @@ public final class GeminiWebViewTestActivity extends Activity {
         if (path == null || path.isEmpty()) return "/";
         return path.length() > 100 ? path.substring(0, 100) : path;
     }
-
-    // ConsoleMessage does not identify its owning WebView; keep this diagnostic neutral.
-    private boolean vIsPopup(ConsoleMessage ignored) { return false; }
 
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
