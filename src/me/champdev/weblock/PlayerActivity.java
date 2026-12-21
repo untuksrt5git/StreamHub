@@ -3836,7 +3836,7 @@ public class PlayerActivity extends Activity {
     private void installGeminiTranslatedSubtitle(java.io.File translatedFile) {
         if (translatedFile == null || !translatedFile.isFile() || !playerUiActive()) return;
         try {
-            String allowed = new java.io.File(getCacheDir(), "gemini-translated").getCanonicalPath()
+            String allowed = GeminiSubtitleActivity.getTranslatedDirectory(this).getCanonicalPath()
                 + java.io.File.separator;
             if (!translatedFile.getCanonicalPath().startsWith(allowed)
                     || !translatedFile.getName().toLowerCase(Locale.ROOT).endsWith(".srt")) {
