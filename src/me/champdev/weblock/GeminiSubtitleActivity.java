@@ -763,6 +763,14 @@ public final class GeminiSubtitleActivity extends Activity {
         return null;
     }
 
+    static File getTranslatedDirectory(android.content.Context context) {
+        File documents = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS);
+        File base = documents != null
+            ? new File(documents, "StreamHub/Translated")
+            : new File(context.getFilesDir(), "translated-subtitles");
+        return base;
+    }
+
     private void writeTranslatedSrt() throws Exception {
         if (translatedTexts == null || translatedTexts.length != cues.size())
             throw new IllegalStateException("Data terjemahan belum lengkap.");
@@ -778,7 +786,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 .append(translated.replace("\r\n", "\n").replace('\r', '\n').trim());
         }
 
-        File directory = new File(getCacheDir(), "gemini-translated");
+        File directory = getTranslatedDirectory(this);
         if (!directory.isDirectory() && !directory.mkdirs())
             throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
         File output = new File(directory, "subtitle_id_" + System.currentTimeMillis() + ".srt");
