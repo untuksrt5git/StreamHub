@@ -160,6 +160,10 @@ jobs:
       - name: Build
         run: ./build.sh
 
+      # A separate debuggable APK exposes the isolated Gemini guest-mode probe from Home.
+      - name: Build Gemini guest probe APKs
+        run: TEST_EXPORT=1 ./build.sh
+
       - name: Check the APKs
         run: |
           for f in StreamHub-*.apk; do
