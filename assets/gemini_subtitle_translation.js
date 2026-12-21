@@ -230,7 +230,8 @@
       if (!watch.submitted) {
         const currentText = editorText(findEditor());
         if (isGenerating()) markSubmitted("generation_indicator");
-        else if (watch.promptText && !currentText) markSubmitted("composer_cleared");
+        // Composer clearing alone is not proof of a user submission; never infer
+        // a send from a DOM mutation that may be caused by Gemini rerendering.
       }
 
       if (!watch.submitted) return;
@@ -326,19 +327,19 @@
         if (send) break;
         await new Promise(resolve => setTimeout(resolve, 200));
       }
-      if (send) {
-        send.click();
-        watch.markSubmitted("streamhub_automatic_batch_send");
-        console.info("[StreamHubGemini] automatic_batch_sent", task.taskId);
-        status("Batch dikirim otomatis. Menunggu jawaban Gemini…");
-        sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Batch dikirim otomatis. Menunggu jawaban Gemini." });
-        return true;
+      if (!send) {
+        stopResponseWatch(watch);
+        sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
+          message: "Tombol/area Kirim Gemini belum siap. Prompt tetap di editor dan tidak dikirim." });
+        return false;
       }
-
-      stopResponseWatch(watch);
-      sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
-        message: "Tombol Kirim otomatis tidak ditemukan; prompt tidak dikirim." });
-      return false;
+      // Semi-manual flow: StreamHub prepares the prompt, but the user submits it.
+      // The watcher observes the user's action and then handles the completed answer.
+      status("Prompt batch sudah terisi. Periksa isinya, lalu tekan Kirim di Gemini. StreamHub tidak menekan tombol Kirim.");
+      sendBridgeMessage({ type: "status", taskId: String(task.taskId),
+        message: "Prompt siap. Tekan Kirim secara manual di Gemini; setelah jawaban selesai, StreamHub akan memvalidasi dan menyiapkan batch berikutnya." });
+      console.info("[StreamHubGemini] prompt_ready_manual_submit", task.taskId);
+      return true;
     } catch (error) {
       if (responseWatch) stopResponseWatch(responseWatch);
       sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
@@ -405,10 +406,9 @@
           return;
         }
         const watch = armResponseWatch({ taskId, phase: "correction" }, editor, prompt, previousAnswer);
-        send.click();
-        watch.markSubmitted("streamhub_automatic_correction_send");
-        console.info("[StreamHubGemini] automatic_correction_sent", taskId);
-        status("Permintaan perbaikan dikirim otomatis. Menunggu jawaban Gemini…");
+        status("Instruksi koreksi sudah terisi. Tekan Kirim secara manual di Gemini setelah memeriksa prompt.");
+        sendBridgeMessage({ type: "status", taskId, message: "Instruksi koreksi siap. Tekan Kirim manual; StreamHub akan menunggu dan memvalidasi jawabannya." });
+        console.info("[StreamHubGemini] correction_prompt_ready_manual_submit", taskId);
       } catch (error) {
         sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
           message: "Gagal mengirim perbaikan otomatis: " + (error && error.message || String(error)) });
