@@ -161,7 +161,9 @@ public final class GeminiSubtitleActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 pageCommitted = false;
-                if (started && !finished) setStatus("Membuka halaman Chat Gemini…");
+                if (isGoogleAccountsUrl(url)) {
+                    if (started && !finished) setStatus("Google Sign in terbuka. Selesaikan prosesnya di WebView ini…");
+                } else if (started && !finished) setStatus("Membuka halaman Chat Gemini…");
             }
             @Override public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
@@ -174,21 +176,24 @@ public final class GeminiSubtitleActivity extends Activity {
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 pageCommitted = true;
-                if (url == null || !(url.startsWith("https://gemini.google.com/") || url.startsWith("https://accounts.google.com/"))) {
-                    fail("Navigasi di luar Gemini dihentikan demi keamanan.");
+                if (url == null || !(isGeminiUrl(url) || isAllowedGeminiAuthUrl(url))) {
+                    fail("Navigasi di luar Gemini dan alur autentikasi Google dihentikan demi keamanan.");
                     return;
                 }
-                if (url.startsWith("https://accounts.google.com/")) {
-                    fail("Gemini meminta login Google. Proses dihentikan tanpa mencoba login otomatis.");
+                if (isGoogleAccountsUrl(url) || url.contains("accounts.youtube.com")) {
+                    if (started && !finished) setStatus("Selesaikan Google Sign in. Setelah kembali ke Gemini, penerjemahan akan dilanjutkan.");
                     return;
                 }
-                if (url.startsWith("https://gemini.google.com/")) {
+                if (isGeminiUrl(url)) {
                     view.evaluateJavascript(AUTOMATION_JS, null);
                     setStatus("Gemini terbuka. Menunggu kolom chat siap…");
                 }
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return !(url != null && (url.startsWith("https://gemini.google.com/") || url.startsWith("https://accounts.google.com/")));
+                return url == null || !isAllowedGeminiAuthUrl(url);
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !isAllowedGeminiAuthUrl(request.getUrl().toString());
             }
         });
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
