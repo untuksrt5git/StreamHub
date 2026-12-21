@@ -54,7 +54,7 @@ public final class GeminiSubtitleActivity extends Activity {
     private ProgressBar progress;
     private File inputFile;
     private int batchStart;
-    private boolean taskSent, finished, bridgeInstalled;
+    private boolean taskSent, finished, bridgeInstalled, bridgePollStarted;
 
     private static final class Cue {
         final String number, timing, text;
@@ -146,7 +146,7 @@ public final class GeminiSubtitleActivity extends Activity {
         settings.setLoadWithOverviewMode(true);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setSupportMultipleWindows(true);
         if (android.os.Build.VERSION.SDK_INT >= 26) settings.setSafeBrowsingEnabled(true);
@@ -181,6 +181,7 @@ public final class GeminiSubtitleActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 Log.i("StreamHubGeminiFlow", "stage=page_started url=" + url);
                 logWebViewState("page_started");
+                startBridgePolling(url, "page_started");
             }
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                 Log.e("StreamHubGeminiFlow", "stage=render_process_gone didCrash=" + detail.didCrash()
@@ -210,10 +211,8 @@ public final class GeminiSubtitleActivity extends Activity {
                 Log.i("StreamHubGeminiFlow", "stage=page_finished url=" + url);
                 logWebViewState("page_finished");
                 diagnoseGeminiEditor("page_finished");
-                if (finished || !bridgeInstalled || !isGeminiUrl(url)) return;
-                Log.i("StreamHubGeminiFlow", "stage=guest_bridge_poll_begin");
-                status.setText("Gemini terbuka. Memeriksa akses tamu…");
-                main.postDelayed(() -> waitForBridge(0), 700);
+                // Fallback only: normally polling starts as soon as Gemini's main frame starts.
+                startBridgePolling(url, "page_finished");
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -238,6 +237,14 @@ public final class GeminiSubtitleActivity extends Activity {
         web.loadUrl(GEMINI_URL);
         Log.i("StreamHubGeminiFlow", "stage=webview_load_requested url=" + GEMINI_URL);
         logWebViewState("load_requested");
+    }
+
+    private void startBridgePolling(String url, String trigger) {
+        if (finished || !bridgeInstalled || bridgePollStarted || !isGeminiUrl(url)) return;
+        bridgePollStarted = true;
+        Log.i("StreamHubGeminiFlow", "stage=guest_bridge_poll_begin trigger=" + trigger);
+        if (status != null) status.setText("Gemini terbuka. Memeriksa akses tamu…");
+        main.postDelayed(() -> waitForBridge(0), 700);
     }
 
     private boolean isGeminiUrl(String value) {
