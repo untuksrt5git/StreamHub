@@ -63,18 +63,29 @@ public final class GeminiSubtitleActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(18, 14, 18, 10);
+        // Keep the page at the full available width/height. The small native status strip
+        // overlays the WebView instead of shrinking the responsive Gemini viewport.
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.setBackgroundColor(android.graphics.Color.BLACK);
+        web = new WebView(new android.view.ContextThemeWrapper(
+            getApplicationContext(), R.style.AppTheme));
+        root.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout statusPanel = new LinearLayout(this);
+        statusPanel.setOrientation(LinearLayout.VERTICAL);
+        statusPanel.setPadding(12, 6, 12, 4);
+        statusPanel.setBackgroundColor(0xCC101820);
         status = new TextView(this);
         status.setText("Menyiapkan subtitle…");
-        status.setTextSize(15);
+        status.setTextSize(13);
+        status.setTextColor(android.graphics.Color.WHITE);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
-        root.addView(status, new LinearLayout.LayoutParams(-1, -2));
-        root.addView(progress, new LinearLayout.LayoutParams(-1, 8));
-        web = new WebView(this);
-        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        statusPanel.addView(status, new LinearLayout.LayoutParams(-1, -2));
+        statusPanel.addView(progress, new LinearLayout.LayoutParams(-1, 5));
+        android.widget.FrameLayout.LayoutParams statusParams =
+            new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.TOP);
+        root.addView(statusPanel, statusParams);
         setContentView(root);
 
         final String inputPath = getIntent().getStringExtra(EXTRA_FILE);
@@ -120,6 +131,8 @@ public final class GeminiSubtitleActivity extends Activity {
         }
 
         WebSettings settings = web.getSettings();
+        // Match the working Favorites WebView's responsive rendering and Chrome-like UA.
+        // Keep file/content access disabled and mixed content blocked for this isolated page.
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
@@ -127,10 +140,18 @@ public final class GeminiSubtitleActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setSupportMultipleWindows(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setSupportMultipleWindows(true);
         if (android.os.Build.VERSION.SDK_INT >= 26) settings.setSafeBrowsingEnabled(true);
+        if (android.os.Build.VERSION.SDK_INT >= 33) settings.setAlgorithmicDarkeningAllowed(true);
+        else if (android.os.Build.VERSION.SDK_INT >= 29) settings.setForceDark(WebSettings.FORCE_DARK_ON);
+        settings.setUserAgentString(settings.getUserAgentString()
+            .replace("; wv", "").replace(" Version/4.0", ""));
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, true);
