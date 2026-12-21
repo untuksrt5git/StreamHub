@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -124,6 +125,8 @@ public final class GeminiSubtitleActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(true);
+        // Match Webmini's Gemini-compatible cookie policy.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         // Android WebView adds the explicit "; wv" marker and "Version/4.0"
         // to its default UA. Gemini's guest-chat flow can treat that embedded
         // browser identity differently from Chrome-based browsers. Keep the
@@ -233,7 +236,10 @@ public final class GeminiSubtitleActivity extends Activity {
         promptEditor.setEnabled(false);
         progress.setVisibility(View.VISIBLE);
         setStatus("Membuka Chat Gemini…");
-        web.loadUrl("https://gemini.google.com/app");
+        // Match Webmini: do not expose the app package via X-Requested-With.
+        java.util.Map<String, String> headers = new java.util.HashMap<>();
+        headers.put("X-Requested-With", "");
+        web.loadUrl("https://gemini.google.com/app", headers);
     }
 
     private String detectSourceLanguage() {
