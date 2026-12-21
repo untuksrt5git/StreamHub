@@ -19,11 +19,11 @@ import java.util.List;
 final class Sources {
     /** The one address built into the app, listed in Settings, Sources and added only when the user asks. */
     static final String INDEX = "https://raw.githubusercontent.com/AnantPlay/index/main/index.json";
-    static final String SITES = "sites", PLAYLIST = "playlist", DEEPLINKS = "deeplinks";
+    static final String SITES = IndexManifest.SITES, PLAYLIST = IndexManifest.PLAYLIST, DEEPLINKS = IndexManifest.DEEPLINKS, EVENTS = IndexManifest.EVENTS;
     static final long REFRESH = 12L * 3600 * 1000, LINKS_REFRESH = 3600_000L;
 
     static final class Source {
-        String id = "", name = "", description = "", type = "", url = "", languages = "", index = "";
+        String id = "", name = "", description = "", type = "", url = "", languages = "", index = "", scriptsBase = "";
         boolean adult, isDefault;
 
         /** A type this version can read; others are listed greyed out. */
@@ -31,9 +31,14 @@ final class Sources {
             return type.equals(SITES) || type.equals(PLAYLIST) || type.equals(DEEPLINKS);
         }
 
+        /** Explicit status for known-but-not-yet-implemented upstream source types. */
+        String unsupportedReason() {
+            return EVENTS.equals(type) ? "Events belum didukung StreamHub" : "Tipe sumber belum didukung versi aplikasi ini";
+        }
+
         JSONObject json() throws JSONException {
             return new JSONObject().put("id", id).put("name", name).put("description", description).put("type", type).put("url", url)
-                .put("languages", languages).put("index", index).put("adult", adult).put("default", isDefault);
+                .put("languages", languages).put("index", index).put("scriptsBase", scriptsBase).put("adult", adult).put("default", isDefault);
         }
 
         static Source of(JSONObject o, String index) {
@@ -44,6 +49,7 @@ final class Sources {
             s.description = o.optString("description");
             s.type = o.optString("type");
             s.languages = o.optString("languages").trim();
+            s.scriptsBase = o.optString("scriptsBase", "").trim();
             s.adult = o.optBoolean("adult");
             s.isDefault = o.optBoolean("default");
             s.index = index != null ? index : o.optString("index");
@@ -51,38 +57,56 @@ final class Sources {
         }
     }
 
-    /** An index: JSON ({"sources": [...]}) or the older text list ("label|url", "label|url|18", "@deeplinks|url"; # = note). */
+    /** Parse JSON/legacy source lists while retaining the optional index-level scripts base. */
     static List<Source> parseIndex(String text, String indexUrl) {
+        return toSources(IndexManifest.parse(text), indexUrl);
+    }
+
+    private static List<Source> toSources(IndexManifest.Document document, String indexUrl) {
         List<Source> out = new ArrayList<>();
-        String t = text.trim();
-        if (t.startsWith("{")) {
-            try {
-                JSONArray a = new JSONObject(t).getJSONArray("sources");
-                for (int i = 0; i < a.length(); i++) {
-                    JSONObject o = a.optJSONObject(i);
-                    Source s = o == null ? null : Source.of(o, indexUrl);
-                    if (s != null && s.url.matches("(?i)https?://.+") && !contains(out, s.url)) out.add(s);
-                }
-            } catch (JSONException ignored) { }
-            return out;
-        }
-        for (String line : t.split("\n")) {
-            String[] f = line.trim().split("\\|", 3);
-            if (line.trim().startsWith("#") || f.length < 2 || !f[1].trim().matches("(?i)https?://.+") || contains(out, f[1].trim())) continue;
-            Source s = new Source();
-            s.url = s.id = f[1].trim();
-            s.index = indexUrl;
-            s.isDefault = true;
-            if (f[0].trim().equals("@deeplinks")) s.type = DEEPLINKS;   // named on screen (App.t), this stays pure for the tests
-            else if (f[0].trim().startsWith("@")) continue;
-            else {
-                s.type = PLAYLIST;
-                s.name = f[0].trim();
-                s.adult = f.length > 2 && f[2].trim().equals("18");
-            }
-            out.add(s);
+        if (document == null || !document.valid()) return out;
+        for (IndexManifest.Entry entry : document.sources) {
+            Source source = new Source();
+            source.id = entry.id;
+            source.name = entry.name;
+            source.description = entry.description;
+            source.type = entry.type;
+            source.url = entry.url;
+            source.languages = entry.languages;
+            source.adult = entry.adult;
+            source.isDefault = entry.isDefault;
+            source.index = indexUrl == null ? "" : indexUrl;
+            source.scriptsBase = document.scriptsBase;
+            out.add(source);
         }
         return out;
+    }
+
+    // Home startup refresh and SourcesActivity can ask for the same index at once.
+    // Serialize each URL so its shared .tmp/.bak cache files cannot race.
+    private static final java.util.Map<String, Object> INDEX_FETCH_LOCKS = new java.util.HashMap<>();
+
+    private static Object indexFetchLock(String url) {
+        synchronized (INDEX_FETCH_LOCKS) {
+            Object lock = INDEX_FETCH_LOCKS.get(url);
+            if (lock == null) {
+                lock = new Object();
+                INDEX_FETCH_LOCKS.put(url, lock);
+            }
+            return lock;
+        }
+    }
+
+    static final class IndexFetchResult {
+        final boolean success;
+        final boolean usedCache;
+        final String message;
+
+        IndexFetchResult(boolean success, boolean usedCache, String message) {
+            this.success = success;
+            this.usedCache = usedCache;
+            this.message = message == null ? "" : message;
+        }
     }
 
     static boolean contains(List<Source> list, String url) {
@@ -198,38 +222,120 @@ final class Sources {
     /** Downloads into f when the answer looks like the type it should be (a site's error page never replaces a good copy); true if it changed. */
     static boolean fetch(String url, File f, String type) {
         try {
-            String text = Iptv.download(url), t = text.trim();
-            boolean ok = type.equals(PLAYLIST) ? t.startsWith("#EXTM3U") || t.startsWith("#EXTINF") : type.equals("index") ? t.startsWith("{") || t.contains("|http") : t.startsWith("{");
-            if (!ok || text.equals(read(f))) { if (ok) f.setLastModified(System.currentTimeMillis()); return false; }
-            File tmp = new File(f.getPath() + ".tmp");
-            try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(text.getBytes(StandardCharsets.UTF_8)); }
-            return tmp.renameTo(f);
+            String text = SourcePayloadValidator.normalize(Iptv.download(url));
+            if (!SourcePayloadValidator.isValid(type, text)) return false;
+            if (text.equals(read(f))) {
+                f.setLastModified(System.currentTimeMillis());
+                return false;
+            }
+            replaceCacheSafely(f, text);
+            return true;
         } catch (IOException e) {
             return false;
         }
     }
 
     /**
-     * Downloads an index; true when it could be read. Sources added from it follow it (a list that moved, a new name),
-     * so an index can relocate its lists without anyone adding them again.
+     * Downloads and validates an index before replacing the cache. A failed refresh keeps
+     * the last valid index available and returns the exact diagnostic to the UI.
      */
-    static boolean fetchIndex(String url) {
-        fetch(url, indexFile(url), "index");
-        List<Source> listed = listed(url);
-        if (listed.isEmpty()) return false;
+    static IndexFetchResult fetchIndexDetailed(String url) {
+        synchronized (indexFetchLock(url)) {
+            return fetchIndexLocked(url);
+        }
+    }
+
+    private static IndexFetchResult fetchIndexLocked(String url) {
+        File target = indexFile(url);
+        String host = indexHost(url);
+        List<Source> listed;
+        try {
+            String downloaded = SourcePayloadValidator.normalize(Iptv.download(url));
+            IndexManifest.Document document = IndexManifest.parse(downloaded);
+            if (!document.valid()) {
+                throw IndexFetchError.parse(document.errorCode, document.errorDetail, host);
+            }
+            try {
+                replaceCacheSafely(target, downloaded);
+            } catch (IOException storage) {
+                throw IndexFetchError.storage(storage, host);
+            }
+            listed = toSources(document, url);
+        } catch (IOException failure) {
+            List<Source> cached = listed(url);
+            if (!cached.isEmpty()) {
+                IndexFetchError diagnostic = failure instanceof IndexFetchError
+                    ? (IndexFetchError) failure
+                    : IndexFetchError.from(failure, "download", host);
+                return new IndexFetchResult(true, true,
+                    diagnostic.userMessage() + " Cache indeks lama yang valid tetap digunakan.");
+            }
+            IndexFetchError diagnostic = failure instanceof IndexFetchError
+                ? (IndexFetchError) failure
+                : IndexFetchError.from(failure, "download", host);
+            return new IndexFetchResult(false, false, diagnostic.userMessage());
+        }
+
         List<Source> all = added();
         boolean moved = false;
         for (int i = 0; i < all.size(); i++) {
-            Source s = all.get(i), l = null;
-            if (!s.index.equals(url)) continue;
-            for (Source x : listed) if (x.id.equals(s.id)) l = x;
-            if (l == null || !l.url.equals(s.url) && contains(all, l.url)) continue;
-            if (!l.url.equals(s.url)) { data(s).delete(); moved = true; }
-            all.set(i, l);
+            Source old = all.get(i), latest = null;
+            if (!old.index.equals(url)) continue;
+            for (Source offered : listed) if (offered.id.equals(old.id)) { latest = offered; break; }
+            if (latest == null || !latest.url.equals(old.url) && contains(all, latest.url)) continue;
+            if (!latest.url.equals(old.url)) { data(old).delete(); moved = true; }
+            all.set(i, latest);
         }
         save(all);
         if (moved) changed();
-        return true;
+        return new IndexFetchResult(true, false, "");
+    }
+
+    /** Backwards-compatible boolean entry point used by migration and refresh callers. */
+    static boolean fetchIndex(String url) {
+        return fetchIndexDetailed(url).success;
+    }
+
+    private static String indexHost(String address) {
+        try { return new java.net.URL(address).getHost(); }
+        catch (Exception ignored) { return ""; }
+    }
+
+    /** Preserve the previous valid cache unless the complete new document is already validated. */
+    private static void replaceCacheSafely(File target, String value) throws IOException {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) throw new IOException("index cache directory unavailable");
+        File temporary = new File(target.getPath() + ".tmp");
+        File backup = new File(target.getPath() + ".bak");
+        // Recover a previous valid cache if the app was stopped between the backup
+        // rename and the new-file rename on an earlier refresh attempt.
+        if (!target.exists() && backup.exists() && !backup.renameTo(target)) {
+            throw new IOException("previous index cache backup cannot be restored");
+        }
+        try (FileOutputStream out = new FileOutputStream(temporary)) {
+            out.write(value.getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+        }
+        if (backup.exists() && !backup.delete()) {
+            temporary.delete();
+            throw new IOException("stale index backup cannot be removed");
+        }
+        boolean backedUp = false;
+        if (target.exists()) {
+            if (!target.renameTo(backup)) {
+                temporary.delete();
+                throw new IOException("existing index cache cannot be backed up");
+            }
+            backedUp = true;
+        }
+        if (!temporary.renameTo(target)) {
+            if (backedUp && !backup.renameTo(target)) {
+                throw new IOException("new index install failed and old cache restore failed");
+            }
+            temporary.delete();
+            throw new IOException("new index cache cannot be installed");
+        }
+        if (backedUp) backup.delete();
     }
 
     static boolean fetch(Source s) {

@@ -7,7 +7,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,8 +29,11 @@ final class History {
     static final Pattern GENERIC = Pattern.compile("(?i)^(watch|free|online|hd|movies?|films?|tv|shows?|series|anime|dramas?|cartoons?|stream(ing)?|and|for|in|[,&|·:\\s-])+$");
     static final Pattern JUNK_TAIL = Pattern.compile("(?i)\\s+(online|free|hd|streaming|full movie|for free|eng(lish)? sub(bed)?|subbed|dubbed)\\b.*$");
 
+    private static long nextSession = 1;
+    private static final Map<String, Long> activeSessions = new HashMap<>();
+
     static final class Entry {
-        String site, siteUrl, title, url, image, episode;
+        String site, siteUrl, title, url, image, episode, catalogId = "";
         long time;
         long pos, dur;          // where the native player left off (ms), and the video's length; 0 = from the start
         long posAt;             // when pos was saved: the newest one wins across sites
@@ -53,6 +58,7 @@ final class History {
                 e.title = o.getString("title").replaceAll("\\s*[(\\[]\\d{4}[)\\]]$", "");   // older versions kept "Verity (2026)"
                 e.url = o.getString("url");
                 e.image = o.optString("image");
+                e.catalogId = o.optString("catalogId");
                 e.episode = o.optString("episode");
                 e.time = o.getLong("time");
                 e.pos = o.optLong("pos");
@@ -66,15 +72,19 @@ final class History {
         return out;
     }
 
-    static void save(List<Entry> list) {
+    static void save(List<Entry> list) { save(list, false); }
+
+    /** apply() keeps the UI non-blocking during playback; lifecycle/low-memory checkpoints can wait for disk. */
+    static void save(List<Entry> list, boolean durable) {
         JSONArray a = new JSONArray();
         try {
             for (Entry e : list.subList(0, Math.min(MAX, list.size())))
                 a.put(new JSONObject().put("site", e.site).put("siteUrl", e.siteUrl).put("title", e.title).put("url", e.url)
-                    .put("image", e.image).put("episode", e.episode).put("time", e.time)
+                    .put("image", e.image).put("catalogId", e.catalogId).put("episode", e.episode).put("time", e.time)
                     .put("pos", e.pos).put("dur", e.dur).put("posEp", e.posEpisode).put("posAt", e.posAt).put("done", e.done));
         } catch (JSONException ignored) { }
-        App.prefs.edit().putString("history", a.toString()).apply();
+        android.content.SharedPreferences.Editor editor = App.prefs.edit().putString("history", a.toString());
+        if (durable) editor.commit(); else editor.apply();
     }
 
     /** The name Continue watching shows for a page title: "Watch Verity (2026) S1 E2 | Site" -> "Verity". "" when it isn't one. */
@@ -91,33 +101,79 @@ final class History {
         return t.replaceAll("[(\\[]\\d{4}[)\\]]", " ").replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
     }
 
-    /** The entry for a page title on a site, null if there is none. */
-    static Entry find(List<Entry> list, String site, String title) {
+    /** Prefer a stable catalog identity; old entries without one can be upgraded by site/title. */
+    static Entry find(List<Entry> list, String site, String title, String catalogId) {
         String key = same(title);
+        if (catalogId != null && !catalogId.isEmpty()) {
+            for (Entry x : list) if (x.site.equals(site) && catalogId.equals(x.catalogId)) return x;
+            for (Entry x : list) if (x.site.equals(site) && x.catalogId.isEmpty() && same(x.title).equals(key)) return x;
+            return null;
+        }
         for (Entry x : list) if (x.site.equals(site) && same(x.title).equals(key)) return x;
         return null;
     }
 
-    /** Records a page if it looks like a movie/episode/stream page; the same title on the same site (another server, a year added) updates in place. */
-    static void record(String site, String siteUrl, String url, String rawTitle, String image) {
-        recordInternal(site, siteUrl, url, rawTitle, image, false);
+    static Entry find(List<Entry> list, String site, String title) { return find(list, site, title, ""); }
+
+    /** IMDb is preferred; TMDB is the stable fallback. */
+    static String catalogId(String imdb, String tmdb, String explicit) {
+        if (explicit != null && !explicit.trim().isEmpty()) return explicit.trim();
+        if (imdb != null && !imdb.trim().isEmpty() && !imdb.equalsIgnoreCase("null")) return "imdb:" + imdb.trim();
+        if (tmdb != null && !tmdb.trim().isEmpty() && !tmdb.equalsIgnoreCase("null") && !tmdb.equals("0")) return "tmdb:" + tmdb.trim();
+        return "";
     }
 
-    /** A title selected from the user's indexed catalog is already known to be a video page,
-     * even when its site's URL uses an unusual path (for example, a slug without /watch/).
-     */
-    static void recordCatalogPlayback(String site, String siteUrl, String url, String rawTitle, String image) {
-        recordInternal(site, siteUrl, url, rawTitle, image, true);
+    /** Add catalog episode coordinates when the page URL/title does not expose them. */
+    static String withEpisode(String rawTitle, int season, int number) {
+        if (rawTitle == null || number <= 0 || !episode("", rawTitle).isEmpty()) return rawTitle == null ? "" : rawTitle;
+        return rawTitle + (season > 0 ? " S" + season : "") + " E" + number;
+    }
+
+    private static String sessionKey(String site, String title, String catalogId) {
+        return catalogId != null && !catalogId.isEmpty() ? "id:" + catalogId : "site:" + site + "|title:" + same(title);
+    }
+
+    /** Records a page if it looks like a movie/episode/stream page; the same identity on the same site updates in place. */
+    static void record(String site, String siteUrl, String url, String rawTitle, String image) {
+        record(site, siteUrl, url, rawTitle, image, "");
+    }
+
+    static void record(String site, String siteUrl, String url, String rawTitle, String image, String catalogId) {
+        recordInternal(site, siteUrl, url, rawTitle, image, false, catalogId);
+    }
+
+    /** A catalog playback starts a new session; its token rejects late writes from an older player. */
+    static synchronized long recordCatalogPlayback(String site, String siteUrl, String url, String rawTitle, String image) {
+        return recordCatalogPlayback(site, siteUrl, url, rawTitle, image, "");
+    }
+
+    static synchronized long recordCatalogPlayback(String site, String siteUrl, String url, String rawTitle, String image, String catalogId) {
+        recordInternal(site, siteUrl, url, rawTitle, image, true, catalogId);
+        if (site == null || rawTitle == null || titleOf(rawTitle, site).isEmpty()) return 0;
+        long token = nextSession++;
+        activeSessions.put(sessionKey(site, titleOf(rawTitle, site), catalogId), token);
+        return token;
+    }
+
+    static synchronized void endPlayback(String site, String rawTitle, String catalogId, long token) {
+        if (site == null || rawTitle == null || token <= 0) return;
+        String key = sessionKey(site, titleOf(rawTitle, site), catalogId);
+        Long active = activeSessions.get(key);
+        if (active != null && active.longValue() == token) activeSessions.remove(key);
     }
 
     static void recordInternal(String site, String siteUrl, String url, String rawTitle, String image, boolean knownVideo) {
+        recordInternal(site, siteUrl, url, rawTitle, image, knownVideo, "");
+    }
+
+    static void recordInternal(String site, String siteUrl, String url, String rawTitle, String image, boolean knownVideo, String catalogId) {
         if ((!knownVideo && !isContent(url)) || rawTitle == null || site == null || siteUrl == null || url == null) return;
         String title = titleOf(rawTitle, site);
         String episode = episode(url, rawTitle);
         if (title.isEmpty()) return;
 
         List<Entry> list = list();
-        Entry e = find(list, site, title);
+        Entry e = find(list, site, title, catalogId);
         if (e == null) {
             e = new Entry();
             e.site = site;
@@ -126,7 +182,18 @@ final class History {
         } else {
             // Older versions kept "Verity" and "Verity (2026)" apart: fold every copy into this one
             String key = same(title);
-            list.removeIf(x -> x.site.equals(site) && same(x.title).equals(key));
+            list.remove(e);
+            list.removeIf(x -> x.site.equals(site) && same(x.title).equals(key)
+                && (catalogId == null || catalogId.isEmpty() ? x.catalogId.isEmpty()
+                    : x.catalogId.isEmpty() || catalogId.equals(x.catalogId)));
+        }
+        if (catalogId != null && !catalogId.isEmpty()) e.catalogId = catalogId;
+        // A different episode is a different resume point. Replaying an episode already marked
+        // complete must also clear that completion before the new session starts.
+        if (!episode.isEmpty() && e.episode != null && !e.episode.isEmpty() && !e.episode.equals(episode)) {
+            e.pos = 0; e.dur = 0; e.posAt = 0; e.posEpisode = ""; e.done = false;
+        } else if (knownVideo && e.done) {
+            e.pos = 0; e.dur = 0; e.posAt = 0; e.done = false;
         }
         e.title = title;   // the clean name, also for an entry an older version saved as "Verity (2026)"
         e.siteUrl = siteUrl;
@@ -142,31 +209,67 @@ final class History {
     }
 
     /** Remembers where the player is in this page's title, so another stream of it (a new server, tomorrow) carries on there. */
+    static boolean isComplete(long pos, long dur) {
+        if (pos < 0 || dur <= 0) return false;
+        long threshold = Math.max(dur - 120000L, dur * 9L / 10L);
+        return pos >= threshold;
+    }
+
     static void savePosition(String site, String rawTitle, String url, long pos, long dur) {
-        if (site == null || rawTitle == null) return;
+        savePosition(site, rawTitle, url, "", 0, pos, dur, false);
+    }
+
+    static void savePosition(String site, String rawTitle, String url, long pos, long dur, boolean durable) {
+        savePosition(site, rawTitle, url, "", 0, pos, dur, durable);
+    }
+
+    static synchronized void savePosition(String site, String rawTitle, String url, String catalogId,
+                                          long sessionToken, long pos, long dur, boolean durable) {
+        if (site == null || rawTitle == null || pos < 0 || dur <= 0) return;
+        String title = titleOf(rawTitle, site);
+        if (sessionToken > 0) {
+            Long active = activeSessions.get(sessionKey(site, title, catalogId));
+            if (active == null || active.longValue() != sessionToken) return;
+        }
         List<Entry> list = list();
-        Entry e = find(list, site, titleOf(rawTitle, site));
+        Entry e = find(list, site, title, catalogId);
         if (e == null) return;
-        boolean done = dur > 0 && pos > dur - 120000;   // the credits: next time starts over
+        // Finish at the later of the final 10% or the final two minutes. The 90% floor
+        // prevents short videos from being marked complete at position zero.
+        boolean done = isComplete(pos, dur);
         e.pos = done || pos < 10000 ? 0 : pos;
         e.done = done;
         e.dur = dur;
         e.posEpisode = episode(String.valueOf(url), rawTitle);
         e.posAt = System.currentTimeMillis();
-        save(list);
+        e.time = e.posAt;
+        list.remove(e);
+        list.add(0, e);
+        save(list, durable);
     }
 
     /**
      * Where to start this page's title, on whatever site it was last watched: the newest spot saved for the same title and episode.
      * 0 for the beginning (nothing saved, watched to the end, or only another episode saved).
      */
-    static long position(String site, String rawTitle, String url) {
+    static long position(String site, String rawTitle, String url) { return position(site, rawTitle, url, ""); }
+
+    static long position(String site, String rawTitle, String url, String catalogId) {
         if (site == null || rawTitle == null) return 0;
         String key = same(titleOf(rawTitle, site)), ep = episode(String.valueOf(url), rawTitle);
         if (key.isEmpty()) return 0;
+        List<Entry> entries = list();
+        boolean hasExactCatalogEntry = false;
+        if (catalogId != null && !catalogId.isEmpty())
+            for (Entry e : entries) if (catalogId.equals(e.catalogId)) { hasExactCatalogEntry = true; break; }
         Entry best = null;
-        for (Entry e : list())
-            if (e.posAt > 0 && e.posEpisode.equals(ep) && same(e.title).equals(key) && (best == null || e.posAt > best.posAt)) best = e;
+        for (Entry e : entries) {
+            boolean sameItem = catalogId != null && !catalogId.isEmpty()
+                ? hasExactCatalogEntry ? catalogId.equals(e.catalogId)
+                    : e.catalogId.isEmpty() && same(e.title).equals(key)
+                : same(e.title).equals(key);
+            if (e.posAt > 0 && e.posEpisode.equals(ep) && sameItem && (best == null || e.posAt > best.posAt)) best = e;
+        }
         return best == null ? 0 : best.pos;
     }
 
@@ -174,10 +277,19 @@ final class History {
      * The episode to start a series from: where it was last watched (on any site; `list` is newest first), or the next one when that was
      * watched to the end. {season, number} out of `episodes` (the same pairs); null when it was never watched or that episode is not in them.
      */
-    static int[] resume(List<Entry> list, String title, List<int[]> episodes) {
+    static int[] resume(List<Entry> list, String title, List<int[]> episodes) { return resume(list, title, episodes, ""); }
+
+    static int[] resume(List<Entry> list, String title, List<int[]> episodes, String catalogId) {
         String key = same(title);
+        boolean hasExactCatalogEntry = false;
+        if (catalogId != null && !catalogId.isEmpty())
+            for (Entry e : list) if (catalogId.equals(e.catalogId)) { hasExactCatalogEntry = true; break; }
         for (Entry e : list) {
-            if (e.episode == null || !same(e.title).equals(key)) continue;
+            boolean sameItem = catalogId != null && !catalogId.isEmpty()
+                ? hasExactCatalogEntry ? catalogId.equals(e.catalogId)
+                    : e.catalogId.isEmpty() && same(e.title).equals(key)
+                : same(e.title).equals(key);
+            if (e.episode == null || !sameItem) continue;
             Matcher m = SEASON_EP.matcher(e.episode);
             if (!m.find()) continue;
             int season = m.group(1) == null ? 0 : Integer.parseInt(m.group(1)), number = Integer.parseInt(m.group(2));
@@ -202,7 +314,8 @@ final class History {
 
     static void remove(Entry e) {
         List<Entry> list = list();
-        list.removeIf(x -> x.site.equals(e.site) && x.title.equals(e.title));
+        list.removeIf(x -> x.site.equals(e.site) && (e.catalogId != null && !e.catalogId.isEmpty()
+            ? e.catalogId.equals(x.catalogId) : x.catalogId.isEmpty() && x.title.equals(e.title)));
         save(list);
     }
 

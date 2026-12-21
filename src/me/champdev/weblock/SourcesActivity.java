@@ -6,7 +6,11 @@ import android.widget.EditText;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * Settings, Sources: AnantPlay's index is always offered, added only on request, plus any index added by link. An added index lists
@@ -14,6 +18,8 @@ import java.util.List;
  */
 public class SourcesActivity extends Home {
     static final List<String> busy = new ArrayList<>();   // indexes and sources being downloaded right now
+    static final Map<String, String> indexErrors = new HashMap<>();   // last index-specific diagnostic shown inline
+    final Set<String> tried = new HashSet<>();   // do not auto-retry a failed empty-cache index on every rebuild
 
     @Override boolean tabs() { return false; }
 
@@ -46,19 +52,23 @@ public class SourcesActivity extends Home {
         section(indexName(index), R.drawable.ic_folder, true);
         String help = index.equals(Sources.INDEX) ? App.t(R.string.sources_index_help) : index;
         secBox.addView(settingRow(R.drawable.ic_language, App.t(added ? R.string.sources_index_added : R.string.sources_index_add), help, null, v -> {
-            if (!Sources.indexes().contains(index)) { Sources.addIndex(index); fetchIndex(index); }
+            if (!Sources.indexes().contains(index)) { indexErrors.remove(index); Sources.addIndex(index); fetchIndex(index); }
             else confirm(App.t(R.string.sources_remove_index_title), App.t(R.string.sources_remove_index_msg, indexName(index)), App.t(R.string.home_remove), () -> {
                 Sources.removeIndex(index);
+                indexErrors.remove(index);
                 build();
             });
         }));
         if (!added) return;
 
+        String lastError = indexErrors.get(index);
+        if (lastError != null && !lastError.isEmpty()) secBox.addView(note(lastError));
+
         List<Sources.Source> listed = Sources.listed(index);
         if (listed.isEmpty()) {
             boolean loading = busy.contains(index);
             secBox.addView(settingRow(R.drawable.ic_refresh, App.t(loading ? R.string.sources_loading : R.string.sources_unreachable), index, null, v -> fetchIndex(index)));
-            if (!loading && !Sources.indexFile(index).exists()) fetchIndex(index);
+            if (!loading && !Sources.indexFile(index).exists() && tried.add(index)) fetchIndex(index);
             return;
         }
         boolean adult = App.prefs.getBoolean("adult", false);
@@ -68,7 +78,7 @@ public class SourcesActivity extends Home {
             TextView value = new TextView(this);
             String name = s.name.isEmpty() ? App.t(R.string.sources_title_links) : s.name;
             String kind = App.t(s.type.equals(Sources.SITES) ? R.string.sources_type_sites : s.type.equals(Sources.PLAYLIST) ? R.string.sources_type_playlist : R.string.sources_type_deeplinks);
-            String about = !s.known() ? App.t(R.string.sources_newer) : (kind.equals(name) ? "" : kind) + (s.adult ? " · 18+" : "") + (s.description.isEmpty() ? "" : " · " + s.description);
+            String about = !s.known() ? (s.type.equals(Sources.EVENTS) ? s.unsupportedReason() : App.t(R.string.sources_newer)) : (kind.equals(name) ? "" : kind) + (s.adult ? " · 18+" : "") + (s.description.isEmpty() ? "" : " · " + s.description);
             about = about.replaceFirst("^ · ", "");
             int icon = s.type.equals(Sources.PLAYLIST) ? R.drawable.ic_live : s.type.equals(Sources.SITES) ? R.drawable.ic_language : R.drawable.ic_movie;
             secBox.addView(settingRow(icon, name, about, value, v -> {
@@ -86,10 +96,15 @@ public class SourcesActivity extends Home {
         busy.add(index);
         build();
         Warp.whenSettled(() -> App.io.execute(() -> {
-            boolean ok = Sources.fetchIndex(index);
+            Sources.IndexFetchResult result = Sources.fetchIndexDetailed(index);
             runOnUiThread(() -> {
                 busy.remove(index);
-                if (!ok) toast(App.t(R.string.sources_unreachable_toast));
+                if (!result.message.isEmpty()) {
+                    indexErrors.put(index, result.message);
+                    toast(result.message);
+                } else {
+                    indexErrors.remove(index);
+                }
                 if (!isFinishing()) build();
             });
         }));

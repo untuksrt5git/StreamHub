@@ -795,7 +795,7 @@ public class TitleActivity extends Home {
         if (e == null && t.series()) {
             List<int[]> all = new ArrayList<>();
             for (Catalog.Episode x : t.episodes) all.add(new int[]{x.season, x.number});
-            int[] at = History.resume(History.list(), t.name, all);
+            int[] at = History.resume(History.list(), t.name, all, History.catalogId(t.id, String.valueOf(t.tmdb), ""));
             for (Catalog.Episode x : t.episodes)
                 if (at != null ? x.season == at[0] && x.number == at[1] : e == null || x.season < e.season || (x.season == e.season && x.number < e.number)) e = x;
         }

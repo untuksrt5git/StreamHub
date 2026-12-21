@@ -41,6 +41,9 @@ import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
+import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -69,6 +72,7 @@ public class PlayerActivity extends Activity {
     static final Map<String, Long> resume = new HashMap<>();
     // A server/quality switch happens on the page and starts a new stream: keep the position across it
     static long carryMs, carryAt;
+    static String carryIdentity = "";
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
     static final int REQ_CAST = 7, REQ_SUBTITLE = 8;
     String casting;                  // the TV this video was sent to, while the phone is its remote
@@ -76,6 +80,12 @@ public class PlayerActivity extends Activity {
     static final int GESTURE_BAR_DP = 140;
 
     ExoPlayer player;
+    // Invalidates delayed work when the active media item is replaced or reconfigured.
+    int playbackGeneration;
+    boolean sessionEnding;
+    long historySessionToken;
+    int subtitleRequestGeneration, syncGeneration = -1, castRequest;
+    int remoteCastRequest, remotePlaybackGeneration;
     SurfaceView surface;
     android.view.TextureView texture;   // Crop and Stretch draw here (see fit)
     boolean onTexture;
@@ -169,12 +179,41 @@ public class PlayerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         String url = getIntent().getStringExtra("url");
         if (url == null) { finish(); return; }
-        try { NuvioNetworkGuard.validate(new java.net.URL(url)); }
-        catch (Exception blocked) {
-            android.widget.Toast.makeText(this, "Private/LAN video sources are blocked: " + blocked.getMessage(), android.widget.Toast.LENGTH_LONG).show();
-            finish();
-            return;
-        }
+        validateInitialMediaUrlAsync(url);
+    }
+
+    /**
+     * URL policy performs DNS checks. Run it off the UI thread: Android 14
+     * throws NetworkOnMainThreadException when InetAddress is called from
+     * Activity.onCreate(), even when WARP's own tunnel DNS is healthy.
+     */
+    private void validateInitialMediaUrlAsync(String url) {
+        new Thread(() -> {
+            Exception failure = null;
+            try {
+                validateMediaDestination(new URL(url));
+            } catch (Exception error) {
+                failure = error;
+            }
+            final Exception validationError = failure;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (validationError != null) {
+                    networkFailure("INITIAL_URL", url, validationError);
+                    String reason = validationError.getMessage();
+                    if (reason == null || reason.trim().isEmpty())
+                        reason = validationError.getClass().getSimpleName();
+                    Toast.makeText(this, "StreamHub rejected media URL (INITIAL_URL): " + reason,
+                        Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
+                }
+                initializePlayerAfterUrlValidation(url);
+            });
+        }, "StreamHub-URL-validation").start();
+    }
+
+    private void initializePlayerAfterUrlValidation(String url) {
         base = Sniffer.path(url);
         Subs.delayMs = 0;   // timing belongs to one video
         // The manifest says fullUser: a phone opens the player the way it is held (no landscape flash), a TV is landscape anyway.
@@ -365,6 +404,7 @@ public class PlayerActivity extends Activity {
     }
 
     void showCues(CueGroup group) {
+        if (!playerUiActive() || subtitle == null || group == null) return;
         StringBuilder sb = new StringBuilder();
         for (Cue c : group.cues) {
             if (c.text == null) continue;
@@ -386,6 +426,14 @@ public class PlayerActivity extends Activity {
     private android.graphics.Typeface sinTypeface;
     private boolean sinFontAttempted, styledSinhala;
     private int subtitleRequest;   // the newest subtitle download: an older one (or a retry of it) is dropped when you pick something else
+
+    private boolean playerUiActive() {
+        return player != null && !sessionEnding && !isFinishing() && !isDestroyed() && !offScreen;
+    }
+
+    private boolean currentPlayerUi(ExoPlayer expected) {
+        return expected != null && player == expected && playerUiActive();
+    }
 
     private void styleSubtitle(boolean sinhala) {
         if (sinhala && !sinFontAttempted) {
@@ -1321,7 +1369,54 @@ public class PlayerActivity extends Activity {
         catch (Exception ignored) { return "unknown"; }
     }
 
+    private static String responseHeaderValue(Map<String, List<String>> headers, String name) {
+        if (headers == null || name == null) return "";
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (entry.getKey() != null && name.equalsIgnoreCase(entry.getKey())
+                    && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                String value = entry.getValue().get(0);
+                return value == null ? "" : value.trim();
+            }
+        }
+        return "";
+    }
+
+    private static String mediaRequestKind(android.net.Uri uri) {
+        if (uri == null) return "unknown";
+        String path = uri.getPath();
+        if (path == null) return "unknown";
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".m3u8") || p.endsWith(".mpd")) return "playlist/manifest";
+        if (p.matches(".*\\.(ts|m4s|mp4|m4v|cmfv|cmfa|aac|mp3|webm|vtt)$")) return "media segment/file";
+        return "media request (extension not identified)";
+    }
+
+    /**
+     * Apply the same destination policy as PublicMediaDataSource: direct/bypass
+     * hosts must resolve publicly on-device; proxied hosts may use WARP tunnel DNS
+     * when Android DNS cannot resolve them. Literal/private/special destinations
+     * remain rejected by NuvioNetworkGuard in either path.
+     */
+    static URL validateMediaDestination(URL target) throws Exception {
+        if (target == null) throw new SecurityException("Missing media URL");
+        Proxy mediaProxy = Warp.proxyFor(target.getHost());
+        return NuvioNetworkGuard.validateForProxy(target, mediaProxy);
+    }
+
+    /** Log only stage, host and exception metadata; never the full URL or query. */
+    static void networkFailure(String stage, String address, Throwable error) {
+        String host = safeHost(address);
+        Throwable root = error;
+        for (int i = 0; i < 8 && root != null && root.getCause() != null && root.getCause() != root; i++)
+            root = root.getCause();
+        String type = root == null ? "Unknown" : root.getClass().getSimpleName();
+        String message = root == null || root.getMessage() == null ? "(no message)" : root.getMessage();
+        Log.e(TAG, "media network failure stage=" + stage + " host=" + host
+            + " exception=" + type + " message=" + message, error);
+    }
+
     void startPlayer(String url) {
+        playbackGeneration++;
         // Never write media URLs or request credentials to logcat.
         Log.i(TAG, "Starting playback");
         Map<String, String> headers = new HashMap<>();
@@ -1350,11 +1445,13 @@ public class PlayerActivity extends Activity {
                 android.net.Uri effective = upstream.getUri();
                 try {
                     if (effective == null) throw new SecurityException("Missing effective media URL");
-                    NuvioNetworkGuard.validate(new URL(effective.toString()));
+                    URL effectiveUrl = new URL(effective.toString());
+                    validateMediaDestination(effectiveUrl);
                     return length;
                 } catch (Exception blocked) {
+                    networkFailure("EFFECTIVE_URL", effective == null ? url : effective.toString(), blocked);
                     try { upstream.close(); } catch (Exception ignored) { }
-                    throw new IOException("Media redirect was blocked by StreamHub network policy", blocked);
+                    throw new IOException("Media URL rejected by StreamHub network policy", blocked);
                 }
             }
             @Override public int read(byte[] buffer, int offset, int length) throws IOException {
@@ -1438,8 +1535,24 @@ public class PlayerActivity extends Activity {
                     .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{meter}).build();
             }
         };
+        LoadErrorHandlingPolicy mediaLoadPolicy = new DefaultLoadErrorHandlingPolicy() {
+            @Override public long getRetryDelayMsFor(LoadErrorHandlingPolicy.LoadErrorInfo loadErrorInfo) {
+                // HTTP 429 is an explicit server rate-limit response. Treat it as fatal for
+                // this load instead of letting Media3 immediately reopen the same URL.
+                for (Throwable cause = loadErrorInfo.exception; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof HttpDataSource.InvalidResponseCodeException
+                            && ((HttpDataSource.InvalidResponseCodeException) cause).responseCode == 429) {
+                        Log.w(TAG, "loadRetrySuppressed status=429");
+                        return C.TIME_UNSET;
+                    }
+                }
+                return super.getRetryDelayMsFor(loadErrorInfo);
+            }
+        };
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(data)
+            .setLoadErrorHandlingPolicy(mediaLoadPolicy);
         player = new ExoPlayer.Builder(this, renderers.setEnableDecoderFallback(true).setMediaCodecSelector(PlayerActivity::decoders))
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(data)).setHandleAudioBecomingNoisy(true)
+            .setMediaSourceFactory(mediaSourceFactory).setHandleAudioBecomingNoisy(true)
             .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder().setTargetBufferBytes(PlayerStats.bufferBytes(Runtime.getRuntime().maxMemory())).build()).build();
         player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
@@ -1457,13 +1570,16 @@ public class PlayerActivity extends Activity {
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .setPreferredAudioLanguages(audioLanguages()).setMaxVideoSize(Integer.MAX_VALUE, maxHeight(this)).build());
         player.addAnalyticsListener(stats);
+        final ExoPlayer listenerPlayer = player;
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
+                if (!currentPlayerUi(listenerPlayer)) return;
+                final int eventGeneration = playbackGeneration;
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
-                spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+                if (spinner != null) spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (s == Player.STATE_READY && getIntent().hasExtra("mime")) Iptv.played(channel());
-                if (s == Player.STATE_READY && !scrobbled && player.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
-                if (s == Player.STATE_READY && !subsTried) { subsTried = true; autoSubs(); loadSkips(); }
+                if (s == Player.STATE_READY && !scrobbled && listenerPlayer.getPlayWhenReady()) { scrobbled = true; scrobble("start"); }
+                if (s == Player.STATE_READY && !subsTried) { subsTried = true; autoSubs(); loadSkips(listenerPlayer, eventGeneration); }
                 if (s == Player.STATE_ENDED) {
                     resume.remove(base);
                     scrobble("stop");
@@ -1475,16 +1591,19 @@ public class PlayerActivity extends Activity {
 
             // Play and pause by the user (not buffering) go to Simkl; leaving the player sends the stop
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
-                if (scrobbled && !isFinishing()) scrobble(play ? "start" : "pause");
+                if (!currentPlayerUi(listenerPlayer)) return;
+                if (scrobbled) scrobble(play ? "start" : "pause");
             }
 
             @Override public void onIsPlayingChanged(boolean playing) {
+                if (!currentPlayerUi(listenerPlayer)) return;
                 update();
                 updatePip();
                 if (playing) hideAt = System.currentTimeMillis() + 3500; else showControls();
             }
 
             @Override public void onVideoSizeChanged(VideoSize v) {
+                if (!currentPlayerUi(listenerPlayer)) return;
                 measuredFps = 0;
                 fpsMinGapUs = Long.MAX_VALUE;
                 fpsFrames = 0;
@@ -1499,14 +1618,22 @@ public class PlayerActivity extends Activity {
             }
 
             @Override public void onTracksChanged(Tracks t) {
+                if (!currentPlayerUi(listenerPlayer)) return;
                 refreshChips();
             }
 
-            @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) { refreshChips(); }
+            @Override public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters p) {
+                if (!currentPlayerUi(listenerPlayer)) return;
+                refreshChips();
+            }
 
-            @Override public void onCues(CueGroup group) { showCues(group); }
+            @Override public void onCues(CueGroup group) {
+                if (!currentPlayerUi(listenerPlayer)) return;
+                showCues(group);
+            }
 
             @Override public void onPlayerError(PlaybackException e) {
+                if (!currentPlayerUi(listenerPlayer)) return;
                 if (reconnect(e)) return;
                 // Some Nuvio providers expose an extension-labeled endpoint whose bytes are not
                 // a valid MP4/known container. Fall back once to StreamHub's embedded WebView
@@ -1609,9 +1736,12 @@ public class PlayerActivity extends Activity {
                 for (Throwable c = e.getCause(); c != null; c = c.getCause()) {
                     if (c instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException r = (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
+                        String retryAfter = responseHeaderValue(r.headerFields, "Retry-After");
                         Log.w(TAG, "Media request failed: HTTP " + r.responseCode
-                            + " host=" + (r.dataSpec.uri == null ? "" : r.dataSpec.uri.getHost())
-                            + " responseType=" + r.headerFields.get("content-type"));
+                            + " host=" + (r.dataSpec == null || r.dataSpec.uri == null ? "" : r.dataSpec.uri.getHost())
+                            + " request=" + mediaRequestKind(r.dataSpec == null ? null : r.dataSpec.uri)
+                            + " retryAfter=" + (retryAfter.isEmpty() ? "(not supplied)" : retryAfter)
+                            + " responseType=" + responseHeaderValue(r.headerFields, "Content-Type"));
                     } else if (c instanceof androidx.media3.datasource.HttpDataSource.HttpDataSourceException) {
                         androidx.media3.datasource.HttpDataSource.HttpDataSourceException failure =
                             (androidx.media3.datasource.HttpDataSource.HttpDataSourceException) c;
@@ -1633,12 +1763,18 @@ public class PlayerActivity extends Activity {
                         androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http =
                             (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c;
                         detail.append("\\n\\nHTTP status: ").append(http.responseCode);
-                        if (http.responseCode == 429) {
-                            detail.append("\\nServer membatasi jumlah permintaan (rate limit). Ini bukan kesalahan format video; tunggu pembatasan server berakhir atau gunakan sumber dari host lain.");
-                        }
                         if (http.dataSpec != null && http.dataSpec.uri != null) {
                             failedRequestUrl[0] = http.dataSpec.uri.toString();
                             detail.append("\\nHost: ").append(http.dataSpec.uri.getHost());
+                            detail.append("\\nJenis permintaan: ").append(mediaRequestKind(http.dataSpec.uri));
+                        }
+                        String retryAfter = responseHeaderValue(http.headerFields, "Retry-After");
+                        if (!retryAfter.isEmpty()) detail.append("\\nRetry-After: ").append(retryAfter);
+                        if (http.responseCode == 429) {
+                            detail.append("\\nServer membatasi permintaan (HTTP 429). StreamHub tidak akan mengulang permintaan ke host yang sama secara agresif.");
+                            detail.append(retryAfter.isEmpty()
+                                ? "\\nTunggu beberapa saat sebelum mencoba lagi atau gunakan sumber host lain."
+                                : "\\nIkuti waktu/jeda yang ditentukan server pada Retry-After sebelum mencoba lagi.");
                         }
                         break;
                     }
@@ -1718,12 +1854,15 @@ public class PlayerActivity extends Activity {
         // (Continue watching), else where this very stream was left
         Long at = null;
         if (at == null && !getIntent().hasExtra("mime")) {
-            long saved = History.position(getIntent().getStringExtra("site"), getIntent().getStringExtra("pageTitle"), getIntent().getStringExtra("pageUrl"));
+            long saved = History.position(getIntent().getStringExtra("site"), historyRawTitle(),
+                getIntent().getStringExtra("pageUrl"), historyCatalogId());
             if (saved > 0) at = saved;
         }
         if (at == null) at = resume.get(base);
-        if (carryMs > 0 && SystemClock.elapsedRealtime() - carryAt < 45000) at = carryMs;
+        if (carryMs > 0 && SystemClock.elapsedRealtime() - carryAt < 45000
+                && !carryIdentity.isEmpty() && carryIdentity.equals(historyIdentityKey())) at = carryMs;
         carryMs = 0;
+        carryIdentity = "";
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
@@ -1731,6 +1870,16 @@ public class PlayerActivity extends Activity {
         else player.setMediaItem(item.build());
         player.prepare();
         player.play();
+        // Establish this playback as the active history entry once, not on every progress tick.
+        // This clears a previous "completed" marker when the viewer deliberately replays it.
+        Intent historyIntent = getIntent();
+        String historySite = historyIntent.getStringExtra("site");
+        String historySiteUrl = historyIntent.getStringExtra("siteUrl");
+        String historyPageUrl = historyIntent.getStringExtra("pageUrl");
+        String historyTitle = historyIntent.getStringExtra("pageTitle");
+        if (historySite != null && historySiteUrl != null && historyPageUrl != null && historyTitle != null)
+            historySessionToken = History.recordCatalogPlayback(historySite, historySiteUrl, historyPageUrl,
+                historyRawTitle(), historyIntent.getStringExtra("image"), historyCatalogId());
         episodeLine();
         loadSeries();
         showControls();
@@ -1820,23 +1969,39 @@ public class PlayerActivity extends Activity {
     /** While Fill or Stretch is on: a small copy of the frame every 2 s, to find those bars. The smallest seen is kept, since a dark scene shows more black than there is. */
     final Runnable barLoop = new Runnable() {
         @Override public void run() {
-            if (zoom == 0 || isFinishing()) return;
+            if (!playerUiActive() || zoom == 0 || !player.isPlaying()) return;
             App.main.postDelayed(this, 2000);
-            if (player == null || !player.isPlaying()) return;
             if (onTexture) {   // the frame as the decoder gave it (the view's scaling is not in it)
                 android.graphics.Bitmap b = texture.isAvailable() ? texture.getBitmap(160, 90) : null;
-                if (b != null) bars(b);
+                if (b != null) {
+                    try { if (playerUiActive() && zoom != 0) bars(b); }
+                    finally { if (!b.isRecycled()) b.recycle(); }
+                }
                 return;
             }
             if (surface.getWidth() == 0 || !surface.getHolder().getSurface().isValid()) return;
+            final SurfaceView sampledSurface = surface;
+            final ExoPlayer sampledPlayer = player;
+            final int sampledGeneration = playbackGeneration;
             android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(160, 90, android.graphics.Bitmap.Config.ARGB_8888);
             try {
-                android.view.PixelCopy.request(surface, bmp, res -> { if (res == android.view.PixelCopy.SUCCESS) bars(bmp); }, App.main);
-            } catch (RuntimeException ignored) { }   // a protected video cannot be copied: nothing to measure
+                android.view.PixelCopy.request(sampledSurface, bmp, res -> {
+                    try {
+                        if (res == android.view.PixelCopy.SUCCESS && currentPlayerUi(sampledPlayer)
+                                && playbackGeneration == sampledGeneration && zoom != 0 && surface == sampledSurface)
+                            bars(bmp);
+                    } finally {
+                        if (!bmp.isRecycled()) bmp.recycle();
+                    }
+                }, App.main);
+            } catch (RuntimeException ignored) {
+                if (!bmp.isRecycled()) bmp.recycle();
+            }   // a protected video cannot be copied: nothing to measure
         }
     };
 
     void bars(android.graphics.Bitmap b) {
+        if (!playerUiActive() || zoom == 0 || b == null || b.isRecycled()) return;
         int w = b.getWidth(), h = b.getHeight();
         int[] px = new int[w * h], rows = new int[h], cols = new int[w];
         b.getPixels(px, 0, w, 0, 0, w, h);
@@ -1904,6 +2069,14 @@ public class PlayerActivity extends Activity {
 
     /** Retry expiring IPTV/live links at the live edge. Site VOD errors are left to the page/player fallback. */
     boolean reconnect(PlaybackException e) {
+        // Never restart the same media URL after an explicit HTTP rate-limit response.
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException
+                    && ((HttpDataSource.InvalidResponseCodeException) cause).responseCode == 429) {
+                Log.w(TAG, "reconnectSuppressed status=429");
+                return false;
+            }
+        }
         // Nuvio VOD sources must go through the source failover path in onPlayerError.
         // Retrying the same expiring URL here would prevent trying the next provider URL.
         if (getIntent().getBooleanExtra("nuvio_stream", false)) return false;
@@ -1914,11 +2087,14 @@ public class PlayerActivity extends Activity {
         if (now - lastRetryAt > 120000) retries = 0;
         if (retries >= RETRY_WAIT.length || isFinishing()) return false;
         long wait = behind ? 0 : RETRY_WAIT[retries];
+        final int expectedGeneration = playbackGeneration;
+        final ExoPlayer expectedPlayer = player;
         retries++;
         lastRetryAt = now + wait;
         say("Koneksi terputus. Menyambungkan ulang (" + retries + "/" + RETRY_WAIT.length + ")…", wait + 3000);
         App.main.postDelayed(() -> {
-            if (isFinishing() || player == null) return;
+            if (isFinishing() || isDestroyed() || offScreen || player == null
+                    || player != expectedPlayer || playbackGeneration != expectedGeneration) return;
             if (behind) player.seekToDefaultPosition();
             else player.setMediaItem(mediaItem.build());
             player.prepare();
@@ -1929,6 +2105,7 @@ public class PlayerActivity extends Activity {
 
     /** A notice for `ms`: a reason (why a download is not started) needs time to be read. */
     void say(String s, long ms) {
+        if (!playerUiActive() || notice == null) return;
         notice.setText(s);
         notice.setVisibility(View.VISIBLE);
         App.main.removeCallbacks(hideNotice);
@@ -1938,7 +2115,7 @@ public class PlayerActivity extends Activity {
     final Runnable hideNotice = () -> notice.setVisibility(View.GONE);
 
     void showControls() {
-        if (inPip) return;
+        if (!playerUiActive() || inPip || controls == null) return;
         controls.setVisibility(View.VISIBLE);
         hideAt = System.currentTimeMillis() + (inRow() ? 8000 : 3500);
         refreshChips();
@@ -1946,13 +2123,14 @@ public class PlayerActivity extends Activity {
     }
 
     void hideControls() {
+        if (!playerUiActive() || controls == null || tip == null) return;
         tip.setVisibility(View.GONE);
         rowFocus(false);
         controls.setVisibility(View.GONE);
     }
 
     void update() {
-        if (player == null) return;
+        if (!playerUiActive()) return;
         boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
         playPause.setImageResource(playing ? R.drawable.ic_p_pause : R.drawable.ic_p_play);
         long dur = player.getDuration(), pos = pending >= 0 ? pending : player.getCurrentPosition();
@@ -2106,12 +2284,19 @@ public class PlayerActivity extends Activity {
 
     void pickFromPage(Map<String, String[]> list, String title, String none) {
         WebActivity page = WebActivity.active;
-        if (page == null || list == null || list.isEmpty()) { say(none); return; }
+        if (!playerUiActive() || page == null || page.isFinishing() || page.isDestroyed()
+                || list == null || list.isEmpty()) { say(none); return; }
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         List<String> keys = new ArrayList<>(list.keySet()), labels = new ArrayList<>();
         for (String k : keys) labels.add(list.get(k)[0] + (list.get(k)[1].isEmpty() ? "" : "  \u2713"));
         sheet(title, labels.toArray(new String[0]), (d, i) -> {
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration
+                    || WebActivity.active != page || page.isFinishing() || page.isDestroyed()
+                    || i < 0 || i >= keys.size()) return;
             carryMs = player.getCurrentPosition();
             carryAt = SystemClock.elapsedRealtime();
+            carryIdentity = historyIdentityKey();
             page.switchServer(keys.get(i));
             finish();
         });
@@ -2131,6 +2316,9 @@ public class PlayerActivity extends Activity {
 
     // Quality: the best track of each height, plus Auto
     void pickVideo(Tracks tracks) {
+        if (!playerUiActive()) return;
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         // key = height * 1000 + frame rate, so 1080p30 and 1080p60 are two entries; the best bitrate of each is kept
         TreeMap<Integer, TrackSelectionOverride> byKey = new TreeMap<>(Collections.reverseOrder());
         TreeMap<Integer, Integer> bitrate = new TreeMap<>();
@@ -2160,6 +2348,7 @@ public class PlayerActivity extends Activity {
             picks.add(en.getValue());
         }
         sheet(App.t(R.string.player_quality), labels.toArray(new String[0]), (d, i) -> {
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration || i < 0 || i >= picks.size()) return;
             androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO);
             if (picks.get(i) != null) b.addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
@@ -2168,6 +2357,9 @@ public class PlayerActivity extends Activity {
     }
 
     void pickTrack(Tracks tracks, int type, String name, boolean canOff) {
+        if (!playerUiActive()) return;
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         List<String> labels = new ArrayList<>(), plain = new ArrayList<>(), langs = new ArrayList<>();   // plain, langs: the same rows without the check mark, for remembering the pick
         List<Integer> nums = new ArrayList<>();
         List<TrackSelectionOverride> picks = new ArrayList<>();
@@ -2198,11 +2390,13 @@ public class PlayerActivity extends Activity {
         int positionAt = type == C.TRACK_TYPE_TEXT ? labels.size() : -1;
         if (positionAt >= 0) labels.add(App.t(R.string.home_tab_settings));   // size, position, color, background, timing
         sheet(name, labels.toArray(new String[0]), (d, i) -> {
-            if (i == uploadAt) { subtitleRequest++; chooseSubtitleFile(); return; }
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+            if (i == uploadAt) { subtitleRequest++; subtitleRequestGeneration = playbackGeneration; chooseSubtitleFile(); return; }
             if (i == searchAt) { searchSubs(); return; }
             if (i == positionAt) { subtitleStyle(); return; }
+            if (i < 0 || i >= picks.size()) return;
             // Off keeps a file or track picked before from coming back; a track of the stream replaces a file; either way the next resume does the same
-            if (type == C.TRACK_TYPE_TEXT) subtitleRequest++;
+            if (type == C.TRACK_TYPE_TEXT) { subtitleRequest++; subtitleRequestGeneration = playbackGeneration; }
             if (type == C.TRACK_TYPE_TEXT) for (String k : subKeys(false)) {
                 Subs.remember(k, null);
                 Subs.rememberTrack(k, picks.get(i) == null ? null : langs.get(i), plain.get(i), nums.get(i));
@@ -2451,6 +2645,12 @@ public class PlayerActivity extends Activity {
 
     /** Where the intro, recap and credits are (TheIntroDB, AniSkip), once the title is known. */
     void loadSkips() {
+        if (!playerUiActive()) return;
+        loadSkips(player, playbackGeneration);
+    }
+
+    private void loadSkips(ExoPlayer expectedPlayer, int expectedGeneration) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
         WebActivity page = WebActivity.active;
         Catalog.Title t = seriesInfo != null ? seriesInfo : page != null ? page.show : null;
         if (t == null || skipsAsked || !getIntent().hasExtra("pageTitle")) return;
@@ -2460,7 +2660,10 @@ public class PlayerActivity extends Activity {
         App.io.execute(() -> {
             if (t.tmdb.isEmpty() && t.id.startsWith("tt")) Catalog.fill(t);   // the catalog's detail page has the TMDB id
             List<Skips.Part> found = Skips.find(t, pe == null ? 0 : pe[0], pe == null ? 0 : pe[1]);
-            runOnUiThread(() -> skips = found);
+            runOnUiThread(() -> {
+                if (currentPlayerUi(expectedPlayer) && playbackGeneration == expectedGeneration)
+                    skips = found;
+            });
         });
     }
 
@@ -2525,6 +2728,8 @@ public class PlayerActivity extends Activity {
     void loadSeries() {
         WebActivity page = WebActivity.active;
         if (page == null || seriesInfo != null || !getIntent().hasExtra("pageTitle")) return;
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         Catalog.Title known = page.show;
         if (known != null && !known.series()) return;
         if (known == null && pageEpisode() == null) return;   // a movie, or a page that doesn't say it is an episode
@@ -2542,11 +2747,12 @@ public class PlayerActivity extends Activity {
             if (t.episodes.isEmpty()) Catalog.fill(t);
             Catalog.Title done = t;
             runOnUiThread(() -> {
-                if (isFinishing() || done.episodes.isEmpty()) return;
+                if (!playerUiActive() || player != expectedPlayer || playbackGeneration != expectedGeneration
+                        || WebActivity.active != page || done.episodes.isEmpty()) return;
                 seriesInfo = done;
                 if (page.show == null) page.show = done;
                 refreshChips();
-                loadSkips();
+                loadSkips(expectedPlayer, expectedGeneration);
             });
         });
     }
@@ -2565,9 +2771,10 @@ public class PlayerActivity extends Activity {
 
     /** Leave the player and let the page open that episode (WebActivity.openEpisode); its stream comes back here. */
     void playEpisode(int season, int episode) {
+        if (sessionEnding || isFinishing() || isDestroyed() || season < 1 || episode < 1) return;
         WebActivity page = WebActivity.active;
-        if (page == null) { finish(); return; }
-        page.pendingEpisode = new int[]{season, episode};
+        if (page == null || page.isFinishing() || page.isDestroyed()) { finish(); return; }
+        if (!page.queueEpisode(season, episode)) return;
         Toast.makeText(this, App.t(R.string.player_season_episode, season, episode), Toast.LENGTH_SHORT).show();
         finish();
     }
@@ -2666,17 +2873,18 @@ public class PlayerActivity extends Activity {
 
     void switchSubDub(String label, String key) {
         WebActivity page = WebActivity.active;
-        if (page == null) return;
+        if (!playerUiActive() || page == null || page.isFinishing() || page.isDestroyed()) return;
         page.rememberAudio(label);
         carryMs = player.getCurrentPosition();   // the same episode in the other language: carry on from here
         carryAt = SystemClock.elapsedRealtime();
+        carryIdentity = historyIdentityKey();
         if (!key.isEmpty()) {
             for (Map.Entry<String, String[]> e : page.audios.entrySet()) e.getValue()[1] = e.getKey().equals(key) ? "1" : "";   // the pick is now the one playing
             page.switchServer(key);
         }
         else {
             int[] pe = pageEpisode();
-            page.pendingEpisode = new int[]{Math.max(1, pe[0]), pe[1]};
+            if (pe == null || !page.queueEpisode(Math.max(1, pe[0]), pe[1])) return;
         }
         say(label);
         finish();
@@ -2691,9 +2899,14 @@ public class PlayerActivity extends Activity {
 
     /** Search: pick a language (the one picked last, the device's and English first), then a file in it. */
     void searchSubs() {
+        if (!playerUiActive()) return;
+        final ExoPlayer expectedPlayer = player;
+        final int expectedGeneration = playbackGeneration;
         List<String> codes = Subs.languages(), names = new ArrayList<>();
         for (String c : codes) names.add(Subs.language(c));
         sheet(App.t(R.string.player_subs_language), names.toArray(new String[0]), (d, i) -> {
+                if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration
+                        || i < 0 || i >= codes.size()) return;
                 say(App.t(R.string.player_searching_subs));
                 findSubs(codes.get(i), found -> pickRelease(codes.get(i), found), true);
             });
@@ -2707,11 +2920,15 @@ public class PlayerActivity extends Activity {
         int[] pe = pageEpisode();
         final int s = pe == null ? 0 : Math.max(1, pe[0]), e = pe == null ? 0 : pe[1];
         final boolean needsEpisode = in.getBooleanExtra("series", false) && pe == null;
+        final int expectedGeneration = playbackGeneration;
+        final int expectedSubtitleRequest = ++subtitleRequest;
+        subtitleRequestGeneration = expectedGeneration;
         App.io.execute(() -> {
             String id = needsEpisode ? "" : imdb == null || !imdb.startsWith("tt") ? Subs.imdbFor(title, s > 0) : imdb;
             List<Subs.Sub> found = id.isEmpty() ? null : Subs.search(id, s, e, lang);
             runOnUiThread(() -> {
-                if (isFinishing() || player == null) return;
+                if (!playerUiActive() || playbackGeneration != expectedGeneration
+                        || subtitleRequest != expectedSubtitleRequest) return;
                 if (found == null) { if (loud) say(App.t(needsEpisode ? R.string.player_open_episode : R.string.player_not_on_opensubs)); }
                 else if (found.isEmpty()) { if (loud) say(App.t(R.string.player_no_subs_lang, Subs.language(lang))); }
                 else then.accept(found);
@@ -2720,10 +2937,14 @@ public class PlayerActivity extends Activity {
     }
 
     void pickRelease(String lang, List<Subs.Sub> found) {
+        final int expectedGeneration = playbackGeneration;
+        final int expectedSubtitleRequest = subtitleRequest;
         List<Subs.Sub> files = found.subList(0, Math.min(60, found.size()));
         List<String> names = new ArrayList<>();
         for (Subs.Sub f : files) names.add(f.release + (f.hearingImpaired ? "  \u00B7  CC" : "") + (f.source.equals("OpenSubtitles") ? "" : "  \u00B7  " + f.source));
         sheet(App.t(R.string.player_pick_release, Subs.language(lang)), names.toArray(new String[0]), (d, j) -> {
+                if (!playerUiActive() || playbackGeneration != expectedGeneration
+                        || subtitleRequest != expectedSubtitleRequest) return;
                 for (String k : subKeys(false)) { Subs.remember(k, files.get(j)); Subs.rememberTrack(k, null, "", 0); }   // the file replaces a track picked before
                 addSubtitle(files.get(j));
             });
@@ -2777,6 +2998,7 @@ public class PlayerActivity extends Activity {
         // configuration that may fail on CDN cookies, Referer requirements or wrong MIME types.
         ArrayList<String> inlineSubs = getIntent().getStringArrayListExtra("subs");
         if (inlineSubs != null && !inlineSubs.isEmpty()) {
+            subtitleRequestGeneration = playbackGeneration;
             fetchAddonSubtitleTracks(++subtitleRequest);
             return;
         }
@@ -2874,6 +3096,7 @@ public class PlayerActivity extends Activity {
                 boolean playing = player.getPlayWhenReady();
                 player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+                playbackGeneration++;
                 player.setMediaItem(mediaItem.build(), position);
                 player.prepare();
                 player.setPlayWhenReady(playing);
@@ -2915,10 +3138,12 @@ public class PlayerActivity extends Activity {
             if ("https".equalsIgnoreCase(original.getProtocol()) && !"https".equalsIgnoreCase(current.getProtocol()))
                 throw new SecurityException("Subtitle redirect from HTTPS to HTTP is blocked");
             // Site/add-on subtitles are public resources, not a LAN exception.
-            // Validate DNS and the destination on every hop before selecting a proxy.
-            NuvioNetworkGuard.validate(current);
+            // Validate each redirect against the route used for the connection;
+            // WARP may resolve a public hostname when Android DNS cannot.
+            Proxy subtitleProxy = Warp.proxyFor(current.getHost());
+            NuvioNetworkGuard.validateForProxy(current, subtitleProxy);
             HttpURLConnection connection = Warp.connect(current.toString(),
-                Warp.proxyFor(current.getHost()), 12000, 20000);
+                subtitleProxy, 12000, 20000);
             connection.setConnectTimeout(12000);
             connection.setReadTimeout(20000);
             connection.setInstanceFollowRedirects(false);
@@ -3047,6 +3272,7 @@ public class PlayerActivity extends Activity {
     // Side-load the file and restart the stream at the same spot with it switched on
     /** Downloads the file (unpacked, converted to UTF-8, kept for next time), then shows it as the subtitle track. */
     void addSubtitle(Subs.Sub sub) {
+        subtitleRequestGeneration = playbackGeneration;
         fetchSubtitle(sub, ++subtitleRequest, 0);
     }
 
@@ -3071,7 +3297,7 @@ public class PlayerActivity extends Activity {
     }
 
     private boolean currentSubtitleRequest(int request) {
-        return request == subtitleRequest && player != null && !isFinishing() && !isDestroyed();
+        return request == subtitleRequest && subtitleRequestGeneration == playbackGeneration && playerUiActive();
     }
 
     void showSubtitle(Subs.Sub sub, SubFetch.Fetched f) {
@@ -3083,6 +3309,7 @@ public class PlayerActivity extends Activity {
         long pos = player.getCurrentPosition();
         boolean playing = player.getPlayWhenReady();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+        playbackGeneration++;
         player.setMediaItem(mediaItem.build(), pos);
         player.prepare();
         player.setPlayWhenReady(playing);
@@ -3092,10 +3319,15 @@ public class PlayerActivity extends Activity {
         syncCues = null;
         syncTries = 0;
         syncSet = Subs.delayMs;
+        syncGeneration = playbackGeneration;
+        final int expectedSyncGeneration = syncGeneration;
         App.io.execute(() -> {
             try {
                 List<long[]> cues = SubSync.cues(f.file);
-                runOnUiThread(() -> syncCues = cues);
+                runOnUiThread(() -> {
+                    if (playerUiActive() && playbackGeneration == expectedSyncGeneration && syncGeneration == expectedSyncGeneration)
+                        syncCues = cues;
+                });
             } catch (java.io.IOException ignored) { }
         });
         App.main.removeCallbacks(syncCheck);
@@ -3124,14 +3356,17 @@ public class PlayerActivity extends Activity {
     /** Every 45 s (8 times at most) until the file is lined up with the speech, unless you set the timing yourself. */
     final Runnable syncCheck = new Runnable() {
         @Override public void run() {
-            if (player == null || isFinishing() || syncCues == null || Subs.delayMs != syncSet || syncTries++ >= 8) return;
+            if (!playerUiActive() || syncGeneration != playbackGeneration || syncCues == null
+                    || Subs.delayMs != syncSet || syncTries++ >= 8) return;
+            final int expectedGeneration = syncGeneration;
             float[] level = meter.snapshot();
             List<long[]> cues = syncCues;
             App.io.execute(() -> {
                 Long d = SubSync.offset(level, cues);
                 Log.i("SubSync", "try " + syncTries + ": " + (d == null ? "not sure yet" : d + " ms"));
                 runOnUiThread(() -> {
-                    if (player == null || isFinishing() || Subs.delayMs != syncSet) return;
+                    if (!playerUiActive() || playbackGeneration != expectedGeneration
+                            || syncGeneration != expectedGeneration || Subs.delayMs != syncSet) return;
                     if (d == null) { App.main.postDelayed(syncCheck, 45000); return; }
                     if (Math.abs(d - Subs.delayMs) < 250) return;   // already in sync
                     boolean jump = Math.abs(d - Subs.delayMs) > 5000;
@@ -3201,36 +3436,90 @@ public class PlayerActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         offScreen = false;
-        if (debugOn && player != null) debugTick.run();
+        // These UI/decoder sampling loops are only useful while the player is visible.
+        // A stopped Activity may be retained (for example while another Activity is on top),
+        // so restart them here rather than letting their Runnables keep the old Activity alive.
+        if (player != null) {
+            if (spinner != null) spinner.setVisibility(player.getPlaybackState() == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+            if (subtitle != null) showCues(player.getCurrentCues());
+            update();
+            App.main.removeCallbacks(tick);
+            App.main.post(tick);
+            if (zoom != 0) {
+                App.main.removeCallbacks(barLoop);
+                App.main.post(barLoop);
+            }
+        }
+        if (debugOn && player != null) {
+            App.main.removeCallbacks(debugTick);
+            debugTick.run();
+        }
+        if (syncCues != null && syncGeneration == playbackGeneration) {
+            App.main.removeCallbacks(syncCheck);
+            App.main.postDelayed(syncCheck, 45000);
+        }
     }
 
     @Override protected void onStop() {
-        super.onStop();
         offScreen = true;
+        if (spinner != null) spinner.setVisibility(View.GONE);
+        if (subtitle != null) subtitle.setVisibility(View.GONE);
+        App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(barLoop);
+        App.main.removeCallbacks(debugTick);
+        App.main.removeCallbacks(syncCheck);
+        super.onStop();
         if (player == null) return;
-        player.pause();
-        savePosition();
+        if (!sessionEnding) {
+            player.pause();
+            savePosition(true);
+        }
     }
 
     /**
      * Remembers where this video is, for Continue watching and the next time it opens: on leaving and every 10 s while it plays.
      * Not a spot under 10 s of a video that was resumed (leaving right after opening must not wipe the saved place).
      */
-    void savePosition() {
-        if (player == null) return;
-        long dur = player.getDuration(), pos = player.getCurrentPosition();
-        if (pos < 10000 && startedAt > 10000) return;
-        if (dur != C.TIME_UNSET && !player.isCurrentMediaItemLive() && pos < dur - 30000) resume.put(base, pos); else resume.remove(base);
-        if (dur != C.TIME_UNSET && dur > 0 && !player.isCurrentMediaItemLive()) {
+    private String historyCatalogId() {
+        Intent in = getIntent();
+        return History.catalogId(in.getStringExtra("imdb"), in.getStringExtra("tmdb"), in.getStringExtra("historyCatalogId"));
+    }
+
+    private String historyRawTitle() {
+        Intent in = getIntent();
+        return History.withEpisode(in.getStringExtra("pageTitle"), in.getIntExtra("season", 0), in.getIntExtra("episode", 0));
+    }
+
+    private String historyIdentityKey() {
+        Intent in = getIntent();
+        String id = historyCatalogId(), site = in.getStringExtra("site");
+        String title = site == null ? "" : History.same(History.titleOf(historyRawTitle(), site));
+        String episode = History.episode(String.valueOf(in.getStringExtra("pageUrl")), historyRawTitle());
+        if (!id.isEmpty()) return id + "|" + episode;
+        return site == null || title.isEmpty() ? "" : site + "|" + title + "|" + episode;
+    }
+
+    void savePosition() { savePosition(false); }
+
+    void savePosition(boolean durable) {
+        if (sessionEnding) return;   // teardown already saved and invalidated this session's history token
+        ExoPlayer expectedPlayer = player;
+        String positionKey = base;
+        if (expectedPlayer == null || positionKey == null || positionKey.isEmpty()) return;
+        long dur = expectedPlayer.getDuration(), pos = expectedPlayer.getCurrentPosition();
+        if (pos < 0 || pos < 10000 && startedAt > 10000) return;
+        // An unknown duration is not evidence that the saved VOD position is invalid.
+        // Keep the previous resume point rather than deleting it during preparation/buffering.
+        if (dur == C.TIME_UNSET || dur <= 0 || expectedPlayer.isCurrentMediaItemLive()) return;
+        if (!History.isComplete(pos, dur)) resume.put(positionKey, pos); else resume.remove(positionKey);
+        if (dur > 0) {
             Intent in = getIntent();
             // Indexed website videos can carry a MIME extra too; that does not make them live TV.
             // Record only when the caller supplied the page identity, so IPTV/channel playback stays out.
             String site = in.getStringExtra("site"), siteUrl = in.getStringExtra("siteUrl");
             String pageUrl = in.getStringExtra("pageUrl"), pageTitle = in.getStringExtra("pageTitle");
-            if (site != null && siteUrl != null && pageUrl != null && pageTitle != null) {
-                History.recordCatalogPlayback(site, siteUrl, pageUrl, pageTitle, in.getStringExtra("image"));
-                History.savePosition(site, pageTitle, pageUrl, pos, dur);
-            }
+            if (site != null && siteUrl != null && pageUrl != null && pageTitle != null)
+                History.savePosition(site, historyRawTitle(), pageUrl, historyCatalogId(), historySessionToken, pos, dur, durable);
         }
     }
 
@@ -3263,6 +3552,8 @@ public class PlayerActivity extends Activity {
     // ---- Cast (phone): send this video to an AnantPlay TV on the same Wi-Fi, then be its remote ----
 
     void pickTv() {
+        if (!playerUiActive()) return;
+        final int scanRequest = ++castRequest;
         java.util.List<String[]> list = Cast.targets();
         String[] labels = new String[list.size() + 1];
         for (int i = 0; i < list.size(); i++) labels[i] = list.get(i)[0];
@@ -3271,12 +3562,17 @@ public class PlayerActivity extends Activity {
             if (i < list.size()) { castTo(list.get(i)); return; }
             Cast.rescan(this);
             say(App.t(R.string.cast_looking));
-            App.main.postDelayed(() -> { if (!isFinishing() && casting == null) pickTv(); }, 4000);
+            App.main.postDelayed(() -> {
+                if (playerUiActive() && castRequest == scanRequest && casting == null) pickTv();
+            }, 4000);
         });
     }
 
     /** t = {label, "cast" or "app", name, host:port}: Google Cast through the phone, or StreamHub on the TV. */
     void castTo(String[] t) {
+        if (!playerUiActive() || t == null || t.length < 4) return;
+        final int request = ++castRequest;
+        final int expectedGeneration = playbackGeneration;
         if ("app".equals(t[1]) && Cast.pairedToken(t[3]).isEmpty()) {
             android.widget.EditText code = new android.widget.EditText(this);
             code.setSingleLine(true);
@@ -3290,9 +3586,15 @@ public class PlayerActivity extends Activity {
                     App.io.execute(() -> {
                         try {
                             Cast.pair(t[3], entered);
-                            App.main.post(() -> { if (!isFinishing()) castTo(t); });
+                            App.main.post(() -> {
+                                if (playerUiActive() && castRequest == request && playbackGeneration == expectedGeneration)
+                                    castTo(t);
+                            });
                         } catch (Exception e) {
-                            App.main.post(() -> Toast.makeText(this, "TV pairing failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                            App.main.post(() -> {
+                                if (playerUiActive() && castRequest == request && playbackGeneration == expectedGeneration)
+                                    Toast.makeText(this, "TV pairing failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                            });
                         }
                     });
                 }).show();
@@ -3302,6 +3604,10 @@ public class PlayerActivity extends Activity {
     }
 
     void castToConnected(String[] t) {
+        final int request = ++castRequest;
+        final int expectedGeneration = playbackGeneration;
+        final ExoPlayer expectedPlayer = player;
+        if (!playerUiActive()) return;
         String name = t[2];
         say(App.t(R.string.cast_sending, name));
         final org.json.JSONObject m;
@@ -3314,7 +3620,11 @@ public class PlayerActivity extends Activity {
             try { why = tv.start(m); } catch (Exception e) { android.util.Log.w(TAG, "cast", e); why = App.t(R.string.cast_unreachable, name); tv.close(); }
             String err = why;
             App.main.post(() -> {
-                if (isFinishing()) { if (err == null) tv.close(); return; }
+                if (!playerUiActive() || castRequest != request || playbackGeneration != expectedGeneration
+                        || player != expectedPlayer) {
+                    tv.close();
+                    return;
+                }
                 if (err != null) { Toast.makeText(this, err, Toast.LENGTH_LONG).show(); return; }
                 if (Cast.session != null) Cast.session.close();
                 Cast.session = tv;
@@ -3327,7 +3637,10 @@ public class PlayerActivity extends Activity {
     }
 
     void openRemote() {
+        if (!playerUiActive()) return;
         if (Cast.session == null) { casting = null; refreshChips(); return; }
+        remoteCastRequest = castRequest;
+        remotePlaybackGeneration = playbackGeneration;
         startActivityForResult(new android.content.Intent(this, Cast.Remote.class).putExtra("name", casting)
             .putExtra("title", title.getText().toString()), REQ_CAST);
     }
@@ -3343,7 +3656,9 @@ public class PlayerActivity extends Activity {
     }
 
     private void installLocalSubtitle(Uri uri) {
-        if (uri == null || player == null) return;
+        if (uri == null || !playerUiActive()) return;
+        final int expectedGeneration = playbackGeneration;
+        final ExoPlayer expectedPlayer = player;
         App.io.execute(() -> {
             java.io.File copied = null;
             String display = "subtitle";
@@ -3372,7 +3687,10 @@ public class PlayerActivity extends Activity {
                 final java.io.File ready = copied;
                 final String label = display;
                 runOnUiThread(() -> {
-                    if (player == null || isFinishing() || isDestroyed()) return;
+                    if (!playerUiActive() || player != expectedPlayer || playbackGeneration != expectedGeneration) {
+                        ready.delete();
+                        return;
+                    }
                     String mime = ext.equals("vtt") ? MimeTypes.TEXT_VTT
                         : ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
                     subList.removeIf(sc -> "local-upload".equals(sc.id) || "opensubtitles".equals(sc.id));
@@ -3384,6 +3702,7 @@ public class PlayerActivity extends Activity {
                     boolean playing = player.getPlayWhenReady();
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+                    playbackGeneration++;
                     player.setMediaItem(mediaItem.build(), pos);
                     player.prepare();
                     player.setPlayWhenReady(playing);
@@ -3394,7 +3713,9 @@ public class PlayerActivity extends Activity {
             } catch (Exception e) {
                 if (copied != null) copied.delete();
                 String message = e.getMessage() == null ? "File subtitle gagal dibaca" : e.getMessage();
-                runOnUiThread(() -> { if (player != null && !isFinishing()) say(message); });
+                runOnUiThread(() -> {
+                    if (playerUiActive() && player == expectedPlayer && playbackGeneration == expectedGeneration) say(message);
+                });
             }
         });
     }
@@ -3405,7 +3726,8 @@ public class PlayerActivity extends Activity {
             if (res == RESULT_OK && data != null && data.getData() != null) installLocalSubtitle(data.getData());
             return;
         }
-        if (req != REQ_CAST || player == null) return;
+        if (req != REQ_CAST || !playerUiActive() || castRequest != remoteCastRequest
+                || playbackGeneration != remotePlaybackGeneration) return;
         if (data != null && data.hasExtra("at")) {
             // Stopped casting (or the TV closed the video): carry on here from where the TV was
             casting = null;
@@ -3417,13 +3739,59 @@ public class PlayerActivity extends Activity {
         refreshChips();
     }
 
+    private void beginSessionTeardown() {
+        if (sessionEnding) return;
+        // Persist the current item before invalidating its generation or releasing ExoPlayer.
+        savePosition(true);
+        Intent historyIntent = getIntent();
+        History.endPlayback(historyIntent.getStringExtra("site"), historyRawTitle(), historyCatalogId(), historySessionToken);
+        historySessionToken = 0;
+        scrobble("stop");
+        sessionEnding = true;
+        playbackGeneration++;
+        subtitleRequest++;
+        subtitleRequestGeneration = -1;
+        castRequest++;
+        remoteCastRequest = -1;
+        syncGeneration = -1;
+        syncCues = null;
+        App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(debugTick);
+        App.main.removeCallbacks(barLoop);
+        App.main.removeCallbacks(backStep);
+        App.main.removeCallbacks(commit);
+        App.main.removeCallbacks(syncCheck);
+        App.main.removeCallbacks(hideNotice);
+        if (spinner != null) spinner.setVisibility(View.GONE);
+        if (subtitle != null) subtitle.setVisibility(View.GONE);
+        if (player != null) player.pause();
+    }
+
+    @Override public void finish() {
+        beginSessionTeardown();
+        super.finish();
+    }
+
+    @Override public void finishAndRemoveTask() {
+        beginSessionTeardown();
+        super.finishAndRemoveTask();
+    }
+
     @Override protected void onDestroy() {
+        beginSessionTeardown();
+        castRequest++;
+        remoteCastRequest = -1;
+        syncGeneration = -1;
         try { unregisterReceiver(pipToggle); } catch (IllegalArgumentException ignored) { }
         if (current == this) current = null;
         scrobble("stop");
         if (getIntent().hasExtra("mime")) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
         App.main.removeCallbacks(debugTick);
+        App.main.removeCallbacks(barLoop);
+        App.main.removeCallbacks(backStep);
+        App.main.removeCallbacks(commit);
+        App.main.removeCallbacks(syncCheck);
         App.main.removeCallbacks(hideNotice);
         if (booster != null) { booster.release(); booster = null; }
         if (voices != null) { voices.release(); voices = null; }

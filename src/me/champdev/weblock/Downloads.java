@@ -1458,9 +1458,12 @@ final class Downloads {
         return u;
     }
 
-    private static void validateDownloadTarget(URL target) throws IOException {
-        try { NuvioNetworkGuard.validate(target); }
+    /** Select and validate the exact route that will open this download connection. */
+    private static java.net.Proxy validateDownloadTarget(URL target) throws IOException {
+        java.net.Proxy proxy = Warp.proxyFor(target.getHost());
+        try { NuvioNetworkGuard.validateForProxy(target, proxy); }
         catch (Exception blocked) { throw new IOException("Blocked unsafe download destination", blocked); }
+        return proxy;
     }
 
     /** Header allowlist shared by same-origin and redirect requests; rejects injection and HTTP framing overrides. */
@@ -1471,11 +1474,11 @@ final class Downloads {
     private static HttpURLConnection connect(Item it, String url, long from, long to) throws IOException {
         checkedDownloadUrl(it.url);
         URL current = checkedDownloadUrl(url);
-        validateDownloadTarget(current);
         URL original = current;
+        java.net.Proxy proxy = validateDownloadTarget(current);
         for (int hop = 0; hop <= 5; hop++) {
             String cur = current.toString();
-            HttpURLConnection c = Warp.connect(cur, Warp.proxyFor(current.getHost()), 15000, 30000);
+            HttpURLConnection c = Warp.connect(cur, proxy, 15000, 30000);
             c.setInstanceFollowRedirects(false);
             boolean sameAsOriginal = sameOrigin(original, current);
             try {
@@ -1510,8 +1513,9 @@ final class Downloads {
                 URL next = checkedDownloadUrl(new URL(current, where).toString());
                 if ("https".equalsIgnoreCase(current.getProtocol()) && "http".equalsIgnoreCase(next.getProtocol()))
                     throw new IOException("blocked HTTPS to HTTP redirect downgrade");
-                validateDownloadTarget(next);
+                java.net.Proxy nextProxy = validateDownloadTarget(next);
                 current = next;
+                proxy = nextProxy;
                 continue;
             }
             return c;

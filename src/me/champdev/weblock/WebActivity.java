@@ -7,6 +7,7 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
+import android.content.DialogInterface;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -93,8 +94,8 @@ public class WebActivity extends Activity {
         + "b.onclick=e=>{e.stopPropagation();location.href='streamhub://open-native'};document.documentElement.appendChild(b)})()";
     private static final String WEB_BRIDGE_HOOK =
         "(function(){'use strict';" +
-        "function send(name,args){args=Array.prototype.slice.call(args||[]);var m={__streamhubBridge:1,name:name,args:args};" +
-        "if(window===top){try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(e){}}" +
+        "function send(name,args){args=Array.prototype.slice.call(args||[]);var m={__streamhubBridge:1,name:name,args:args,token:window.__streamhubNativeToken||'',page:location.href};" +
+        "if(window===top){try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(e){}}" +
         "else{try{parent.postMessage(m,'*');}catch(e){}}}" +
         "window.AnantPlay={" +
         "servers:function(){send('servers',arguments);},subtitle:function(){send('subtitle',arguments);}," +
@@ -103,10 +104,12 @@ public class WebActivity extends Activity {
         "searched:function(){send('searched',arguments);},picked:function(){send('picked',arguments);}," +
         "poster:function(){send('poster',arguments);},videoPlaying:function(){send('videoPlaying',arguments);}" +
         "};" +
-        "if(window===top)addEventListener('message',function(e){var m=e.data;" +
+        "addEventListener('message',function(e){var m=e.data;" +
         "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
         "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
-        "try{if(window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
+        "var child=false;for(var i=0;i<window.frames.length;i++)if(e.source===window.frames[i]){child=true;break;}if(!child)return;" +
+        "if(window!==top){try{parent.postMessage(m,'*');}catch(x){}return;}" +
+        "m.token=window.__streamhubNativeToken||'';m.page=location.href;try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
         "},true);" +
         "})();";
     // Remember <a download="name"> so blob downloads keep the page's filename
@@ -143,12 +146,44 @@ public class WebActivity extends Activity {
     volatile long userGestureAt;
     ValueCallback<Uri[]> fileCb;
     WebChromeClient.FileChooserParams fileParams;
+    WebView fileWeb;
+    String fileUrl;
+    int fileNavigationGeneration, fileEpisodeGeneration, pageEpisodeGeneration;
+    PendingDownload pendingDownload;
+    private boolean storagePermissionRequestActive, storagePermissionResultReady, storagePermissionGranted;
+
+    final class PendingDownload {
+        final WebView expectedWeb;
+        final int navigation, episode;
+        final String pageUrl, url, ua, disposition, mime;
+        final long length;
+        PendingDownload(WebView view, int nav, int ep, String page, String target, String agent,
+                String contentDisposition, String contentType, long contentLength) {
+            expectedWeb = view; navigation = nav; episode = ep; pageUrl = page;
+            url = target; ua = agent; disposition = contentDisposition; mime = contentType; length = contentLength;
+        }
+        boolean active() {
+            return pageContextActive(expectedWeb, navigation, episode, pageUrl);
+        }
+    }
+    Uri[] pendingFileUris;
+    boolean pendingFileResultReady;
+    final List<PendingPageDialog> pageDialogs = new ArrayList<>();
+    final List<WebView> popupProbes = new ArrayList<>();
+    final List<Runnable> popupCallbacks = new ArrayList<>();
+    // Delayed page-capture work belongs to this Activity and is canceled when its page/lifecycle changes.
+    final List<Runnable> captureCallbacks = new ArrayList<>();
+    // Page actions are shorter-lived than capture work: cancel them on navigation, pause and teardown.
+    final List<PageAction> pageActionCallbacks = new ArrayList<>();
     View fullscreen;
     WebChromeClient.CustomViewCallback fullscreenCb;
     String spatnav;
     Pointer pointer;
     final Sniffer sniffer = new Sniffer(this::onSeen, this::onStream);
-    boolean resumed;
+    volatile boolean resumed, destroying;
+    volatile int episodeRequestGeneration, navigationGeneration;
+    String bridgeToken = "", bridgeUrl = "";
+    int bridgeTokenSnifferGeneration = -1;
     // The native player lists these (found on the page when a stream starts) and asks us to press one
     static WebActivity active;
     final java.util.Map<String, String[]> servers = new java.util.LinkedHashMap<>(), qualities = new java.util.LinkedHashMap<>(), audios = new java.util.LinkedHashMap<>();
@@ -157,6 +192,18 @@ public class WebActivity extends Activity {
     String audioTriedAt = "";   // the page address the remembered Sub / Dub pick was last applied on
     String pendingServer;
     int[] pendingEpisode;      // {season, episode} picked in the player's Episodes list, opened when the page is back
+    private static final String STATE_WEBVIEW = "streamhub.webview.state";
+    private Bundle pendingWebRestoreState;
+    private String initialPageUrl;
+    private boolean initialRouteReady, initialPageStarted, pageReady, deferredPageFinished;
+    private String deferredPageFinishedUrl;
+    private int deferredPageFinishedNavigation;
+    private boolean episodeResolutionPending, episodeResolutionResume;
+    private int episodeResolutionSeason, episodeResolutionNumber;
+    private String episodeResolutionFallback;
+    private boolean awaitingPlayerResult, pendingPlayerResult, pendingPlayerResume;
+    private String playerReturnUrl;
+    private int playerReturnSeason, playerReturnEpisode;
     View opening;              // the backdrop (poster, title, what the app is doing now) while it drives the page
     TextView openingText;
     GifView openingGif;        // the cats (Settings, Loading screen), null for the spinner
@@ -164,6 +211,8 @@ public class WebActivity extends Activity {
     boolean okOnScreen;        // an OK press began while the backdrop was up: its release takes the backdrop down
     boolean dismissed;         // you looked at the page (or it gave up, or the player took over): the backdrop stays down until the app starts something new
     Runnable openingGiveUp = () -> { };   // never null: Handler.removeCallbacks(null) would drop every message without a callback
+    String openingGiveUpNote;
+    boolean openingFailurePending;
     int[] episodeAfterLoad;    // the episode to press on the page once it has loaded (a site without an episode address)
     boolean playAfterLoad;     // an episode page opened from the app: press its Play once it has loaded
     volatile boolean episodeFound;
@@ -179,7 +228,14 @@ public class WebActivity extends Activity {
         return new Intent(c, WebActivity.class).putExtra("site", site).putExtra("siteUrl", siteUrl).putExtra("url", url);
     }
 
-    final Runnable capture = () -> web.evaluateJavascript(CAPTURE, json -> {
+    final Runnable capture = () -> {
+        final WebView expectedWeb = web;
+        if (!webCallbackActive(expectedWeb)) return;
+        final int expectedNavigation = navigationGeneration;
+        final String expectedUrl = expectedWeb.getUrl();
+        expectedWeb.evaluateJavascript(CAPTURE, json -> {
+        if (!webCallbackActive(expectedWeb) || navigationGeneration != expectedNavigation
+                || !java.util.Objects.equals(expectedUrl, expectedWeb.getUrl())) return;
         try {
             JSONObject o = new JSONObject(new JSONArray("[" + json + "]").getString(0));
             String image = o.optString("image");
@@ -188,24 +244,40 @@ public class WebActivity extends Activity {
             String name = getIntent().getStringExtra("name"), poster = getIntent().getStringExtra("poster");
             if (!History.isTmdb(image) && name != null && poster != null && poster.startsWith("http")
                 && History.same(History.titleOf(o.optString("title"), site)).equals(History.same(name))) image = poster;
-            History.record(site, siteUrl, web.getUrl(), o.optString("title"), image);
+            Intent pageIntent = getIntent();
+            String catalogId = History.catalogId(pageIntent.getStringExtra("imdb"), pageIntent.getStringExtra("tmdb"),
+                pageIntent.getStringExtra("historyCatalogId"));
+            String pageTitle = History.withEpisode(o.optString("title"), pageIntent.getIntExtra("season", 0),
+                pageIntent.getIntExtra("episode", 0));
+            History.record(site, siteUrl, expectedUrl, pageTitle, image, catalogId);
         } catch (Exception ignored) { }
-    });
+        });
+    };
 
     final WebChromeClient chrome = new WebChromeClient() {
         @Override public void onProgressChanged(WebView v, int p) {
+            if (!webCallbackActive(v) || !resumed || progress == null) return;
             progress.setProgress(p);
             progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
         }
 
         @Override public void onReceivedTitle(WebView v, String title) {
-            scheduleCapture();
+            if (!webCallbackActive(v) || !resumed || !java.util.Objects.equals(v.getUrl(), web.getUrl())) return;
+            scheduleCapture(v);
         }
 
         @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-            if (fileCb != null) fileCb.onReceiveValue(null);
+            if (!webCallbackActive(v) || !resumed || cb == null || p == null) {
+                if (cb != null) cb.onReceiveValue(null);
+                return true;
+            }
+            cancelFileChooser();
             fileCb = cb;
             fileParams = p;
+            fileWeb = v;
+            fileUrl = v.getUrl();
+            fileNavigationGeneration = navigationGeneration;
+            fileEpisodeGeneration = pageEpisodeGeneration;
             openChooser();
             return true;
         }
@@ -217,59 +289,91 @@ public class WebActivity extends Activity {
 
         @Override public void onPermissionRequest(PermissionRequest r) {
             // Streaming sites may need the protected-media identifier for DRM.
-            // Do not grant unknown future WebView capabilities by default.
+            // Deny stale requests and unknown future capabilities by default.
+            WebView v = web;
+            if (!webCallbackActive(v) || !resumed || !sameOrigin(r.getOrigin().toString(), v.getUrl())) {
+                r.deny();
+                return;
+            }
             List<String> ok = new ArrayList<>();
             for (String res : r.getResources())
                 if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) ok.add(res);
             if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
         }
 
-        // JS dialogs: with an application-context WebView the default ones can't show, so draw them here
+        // JS dialogs are bound to the exact page and are canceled on navigation/pause/teardown.
         @Override public boolean onJsAlert(WebView v, String url, String message, JsResult r) {
-            new AlertDialog.Builder(WebActivity.this).setMessage(message)
-                .setPositiveButton(android.R.string.ok, (d, w) -> r.confirm()).setOnCancelListener(d -> r.cancel()).show();
+            PendingPageDialog pending = newPageDialog(v, url, r::cancel,
+                new AlertDialog.Builder(WebActivity.this).setMessage(message).create());
+            if (pending == null) return true;
+            pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(android.R.string.ok),
+                (d, w) -> { if (pending.resolve()) r.confirm(); });
+            pending.show();
             return true;
         }
 
         @Override public boolean onJsConfirm(WebView v, String url, String message, JsResult r) {
-            new AlertDialog.Builder(WebActivity.this).setMessage(message)
-                .setPositiveButton(android.R.string.ok, (d, w) -> r.confirm()).setNegativeButton(android.R.string.cancel, (d, w) -> r.cancel())
-                .setOnCancelListener(d -> r.cancel()).show();
+            PendingPageDialog pending = newPageDialog(v, url, r::cancel,
+                new AlertDialog.Builder(WebActivity.this).setMessage(message).create());
+            if (pending == null) return true;
+            pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(android.R.string.ok),
+                (d, w) -> { if (pending.resolve()) r.confirm(); });
+            pending.dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel),
+                (d, w) -> pending.cancel());
+            pending.show();
             return true;
         }
 
         @Override public boolean onJsPrompt(WebView v, String url, String message, String def, JsPromptResult r) {
             EditText in = field(WebActivity.this, "", InputType.TYPE_CLASS_TEXT);
             in.setText(def);
-            new AlertDialog.Builder(WebActivity.this).setMessage(message).setView(box(WebActivity.this, in))
-                .setPositiveButton(android.R.string.ok, (d, w) -> r.confirm(in.getText().toString())).setNegativeButton(android.R.string.cancel, (d, w) -> r.cancel())
-                .setOnCancelListener(d -> r.cancel()).show();
+            PendingPageDialog pending = newPageDialog(v, url, r::cancel,
+                new AlertDialog.Builder(WebActivity.this).setMessage(message).setView(box(WebActivity.this, in)).create());
+            if (pending == null) return true;
+            pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(android.R.string.ok),
+                (d, w) -> { if (pending.resolve()) r.confirm(in.getText().toString()); });
+            pending.dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel),
+                (d, w) -> pending.cancel());
+            pending.show();
             return true;
         }
 
         @Override public boolean onJsBeforeUnload(WebView v, String url, String message, JsResult r) {
-            r.confirm();
+            if (webCallbackActive(v) && resumed && samePage(v, url)) r.confirm(); else r.cancel();
             return true;
         }
 
         // Pop-ups (sports sites open their channels this way): the new window's address is caught in a throwaway WebView,
         // then dropped when it looks like an ad (see popupIsAd) and otherwise opened in this view, so Back comes back here
         @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, Message msg) {
+            if (!webCallbackActive(v) || !resumed) return false;
+            final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+            final String expectedPage = v.getUrl();
             String link = clickedLink();
             if (gesture && link != null && sameSite(link, v.getUrl())) { openHere(v, link); return false; }
             if (!gesture) { toast(App.t(R.string.web_popup_blocked)); return false; }
             long asked = SystemClock.uptimeMillis();
             WebView probe = new WebView(WebActivity.this);
+            popupProbes.add(probe);
             boolean[] state = {false, false};   // decided, destroyed
-            Runnable dispose = () -> { if (!state[1]) { state[1] = true; probe.destroy(); } };
+            Runnable dispose = () -> {
+                if (!state[1]) {
+                    state[1] = true;
+                    popupProbes.remove(probe);
+                    try { probe.stopLoading(); probe.setWebViewClient(null); probe.destroy(); } catch (Exception ignored) { }
+                }
+            };
+            java.util.function.BooleanSupplier currentPopup = () ->
+                pageContextActive(v, expectedNavigation, expectedEpisode, expectedPage);
             probe.setWebViewClient(new WebViewClient() {
                 void decide(String url) {
+                    if (!currentPopup.getAsBoolean()) { dispose.run(); return; }
                     if (state[0] || url == null || url.startsWith("about:")) return;   // window.open() then a later address
                     state[0] = true;
                     App.main.post(dispose);
                     // Wait a moment: if the same click also moves this page, the pop-up was the ad
-                    App.main.postDelayed(() -> {
-                        if (isFinishing()) return;
+                    postPopupCallback(() -> {
+                        if (!currentPopup.getAsBoolean()) { dispose.run(); return; }
                         boolean ad = popupIsAd(url, asked, link);
                         android.util.Log.i("web", "pop-up " + (ad ? "dropped " : "opened here ") + url);
                         if (!ad) { openHere(v, url); return; }
@@ -288,7 +392,11 @@ public class WebActivity extends Activity {
                 @Override public void onPageStarted(WebView w, String url, Bitmap f) { decide(url); w.stopLoading(); }
             });
             // A window that never gets a real address (about:blank only) is dropped
-            App.main.postDelayed(() -> { if (!state[0]) { state[0] = true; toast(App.t(R.string.web_popup_blocked)); } dispose.run(); }, 4000);
+            postPopupCallback(() -> {
+                if (!currentPopup.getAsBoolean()) { dispose.run(); return; }
+                if (!state[0]) { state[0] = true; toast(App.t(R.string.web_popup_blocked)); }
+                dispose.run();
+            }, 4000);
             ((WebView.WebViewTransport) msg.obj).setWebView(probe);
             msg.sendToTarget();
             return true;
@@ -300,6 +408,7 @@ public class WebActivity extends Activity {
         }
 
         @Override public void onShowCustomView(View v, CustomViewCallback cb) {
+            if (!webCallbackActive(web) || !resumed) { cb.onCustomViewHidden(); return; }
             if (fullscreen != null) { cb.onCustomViewHidden(); return; }
             fullscreen = v;
             fullscreenCb = cb;
@@ -311,10 +420,13 @@ public class WebActivity extends Activity {
 
         @Override public void onHideCustomView() {
             if (fullscreen == null) return;
-            decor().removeView(fullscreen);
+            View old = fullscreen;
+            CustomViewCallback callback = fullscreenCb;
             fullscreen = null;
-            decor().setSystemUiVisibility(0);
-            fullscreenCb.onCustomViewHidden();
+            fullscreenCb = null;
+            try { decor().removeView(old); } catch (Exception ignored) { }
+            if (!isFinishing() && !isDestroyed()) decor().setSystemUiVisibility(0);
+            if (callback != null) callback.onCustomViewHidden();
         }
     };
 
@@ -325,6 +437,38 @@ public class WebActivity extends Activity {
         siteUrl = getIntent().getStringExtra("siteUrl");
         pendingQuery = getIntent().getStringExtra("q");
         pendingPick = pendingQuery;
+        pendingServer = getIntent().getStringExtra("streamhub_pending_server");
+        if (state != null) {
+            pendingWebRestoreState = state.getBundle(STATE_WEBVIEW);
+            pendingQuery = state.getString("streamhub_pending_query");
+            pendingPick = state.getString("streamhub_pending_pick");
+            searchTries = state.getInt("streamhub_search_tries", 0);
+            pageError = state.getBoolean("streamhub_page_error", false);
+            dismissed = state.getBoolean("streamhub_dismissed", false);
+            scanGen = state.getInt("streamhub_scan_generation", 0);
+            listsGen = state.getInt("streamhub_lists_generation", 0);
+            audiosAt = state.getString("streamhub_audios_at");
+            restoreChoices(servers, state.getString("streamhub_servers"));
+            restoreChoices(qualities, state.getString("streamhub_qualities"));
+            restoreChoices(audios, state.getString("streamhub_audios"));
+            episodeResolutionPending = state.getBoolean("streamhub_episode_resolution_pending", false);
+            episodeResolutionResume = episodeResolutionPending;
+            episodeResolutionSeason = state.getInt("streamhub_episode_resolution_season", 0);
+            episodeResolutionNumber = state.getInt("streamhub_episode_resolution_number", 0);
+            episodeResolutionFallback = state.getString("streamhub_episode_resolution_fallback");
+            episodeAfterLoad = state.getIntArray("streamhub_episode_after_load");
+            holdForEpisode = state.getBoolean("streamhub_hold_for_episode", false);
+            awaitingPlayerResult = state.getBoolean("streamhub_awaiting_player_result", false);
+            pendingPlayerResult = state.getBoolean("streamhub_pending_player_result", false);
+            pendingPlayerResume = state.getBoolean("streamhub_pending_player_resume", false);
+            playerReturnUrl = state.getString("streamhub_player_return_url");
+            playerReturnSeason = state.getInt("streamhub_player_return_season", 0);
+            playerReturnEpisode = state.getInt("streamhub_player_return_episode", 0);
+        }
+        int pendingSeason = getIntent().getIntExtra("streamhub_pending_season", 0);
+        int pendingEpisodeNumber = getIntent().getIntExtra("streamhub_pending_episode", 0);
+        if (pendingSeason > 0 && pendingEpisodeNumber > 0)
+            pendingEpisode = new int[]{pendingSeason, pendingEpisodeNumber};
         playAfterLoad = getIntent().getBooleanExtra("play", false);   // the title's own page, opened from the catalog
         String imdb = getIntent().getStringExtra("imdb");
         if (imdb != null && !imdb.isEmpty()) {
@@ -527,6 +671,9 @@ public class WebActivity extends Activity {
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                final int requestNavigation = navigationGeneration;
+                final int requestEpisode = episodeRequestGeneration;
+                final int requestSnifferGeneration = sniffer.generation();
                 String requestUrl = r.getUrl().toString();
                 String requestScheme = String.valueOf(r.getUrl().getScheme()).toLowerCase(java.util.Locale.ROOT);
                 if (requestScheme.equals("http") || requestScheme.equals("https")) {
@@ -536,7 +683,9 @@ public class WebActivity extends Activity {
                         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                     }
                 }
-                sniffer.request(requestUrl, r.getRequestHeaders());
+                if (!destroying && v == web && requestNavigation == navigationGeneration
+                        && requestEpisode == episodeRequestGeneration)
+                    sniffer.request(requestUrl, r.getRequestHeaders(), requestSnifferGeneration);
                 String host = r.getUrl().getHost();
                 boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
                     || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
@@ -544,49 +693,109 @@ public class WebActivity extends Activity {
                 return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
             }
 
-            @Override public void onPageStarted(WebView v, String url, Bitmap f) { mainNavAt = SystemClock.uptimeMillis(); pageError = false; if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE); }
+            @Override public void onPageStarted(WebView v, String url, Bitmap f) {
+                if (!webCallbackActive(v)) return;
+                cancelCaptureCallbacks();
+                cancelPageActionCallbacks();
+                cancelOpeningGiveUp();
+                if (opening != null && opening.getVisibility() == View.VISIBLE && !dismissed) {
+                    openingFailurePending = false;
+                    scheduleOpeningGiveUp(40000);
+                }
+                App.main.removeCallbacks(waitedHandoff);
+                handoffWaiting = false;
+                disposePopupProbes();
+                navigationGeneration++;
+                pageReady = false;
+                deferredPageFinished = false;
+                deferredPageFinishedUrl = null;
+                pendingDownload = null;
+                storagePermissionRequestActive = false;
+                storagePermissionResultReady = false;
+                storagePermissionGranted = false;
+                sniffer.navigate(url);
+                if (fullscreen != null) chrome.onHideCustomView();
+                cancelFileChooser();
+                cancelPageDialogs();
+                episodeFound = false;
+                bridgeUrl = url;
+                rotateBridgeToken(v, url);
+                mainNavAt = SystemClock.uptimeMillis();
+                pageError = false;
+                if (resumed && nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
+            }
 
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
+                if (!webCallbackActive(v) || !java.util.Objects.equals(url, v.getUrl())) return;
+                if (!java.util.Objects.equals(bridgeUrl, url)) {
+                    cancelCaptureCallbacks();
+                    cancelPageActionCallbacks();
+                    cancelOpeningGiveUp();
+                    if (opening != null && opening.getVisibility() == View.VISIBLE && !dismissed) {
+                        openingFailurePending = false;
+                        scheduleOpeningGiveUp(40000);
+                    }
+                    App.main.removeCallbacks(waitedHandoff);
+                    handoffWaiting = false;
+                    disposePopupProbes();
+                    navigationGeneration++;
+                    sniffer.navigate(url);
+                    bridgeUrl = url;
+                    rotateBridgeToken(v, url);
+                }
                 mainNavAt = SystemClock.uptimeMillis();
                 if (!Sniffer.path(url).equals(Sniffer.path(String.valueOf(audiosAt)))) { audios.clear(); servers.clear(); qualities.clear(); }   // another episode or title
                 audiosAt = url;
-                if (urlBar != null) urlBar.setText(url);
+                if (resumed && urlBar != null) urlBar.setText(url);
                 sniffer.page(url);
                 scheduleCapture();
             }
 
             @Override public void onPageFinished(WebView v, String url) {
-                if (pageError) return;
-                cloudflareCheck(v);
-                v.evaluateJavascript(DL_HOOK, null);
-                if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) v.evaluateJavascript(spatnav, null);
-                if (pointer != null && pointer.on) v.evaluateJavascript("window.__fpClear&&__fpClear()", null);
-                String q = pendingQuery;
-                if (q != null && searchTries++ < 4) { step(App.t(R.string.web_step_search), null); autosearch(v, q, false); }
-                else if (pendingPick != null && searchTries++ < 8) { step(App.t(R.string.web_step_search), null); autosearch(v, pendingPick, true); }   // a results page that loaded anew
-                if (playAfterLoad) {
-                    playAfterLoad = false;
-                    step(App.t(R.string.web_step_play), sorry());
-                    // twice: single-page players set themselves up a few seconds after the load; never once a stream is found
-                    for (long at : new long[]{2500, 6000}) App.main.postDelayed(() -> { if (!sniffer.has() && !isFinishing()) v.evaluateJavascript("postMessage({fp:'play'},'*')", null); }, at);
+                final int expectedNavigation = navigationGeneration;
+                if (!webCallbackActive(v) || !isCurrentPage(v, url, expectedNavigation)) return;
+                pageReady = true;
+                if (!resumed) {
+                    deferredPageFinished = true;
+                    deferredPageFinishedUrl = url;
+                    deferredPageFinishedNavigation = expectedNavigation;
+                    return;
                 }
-                if (episodeAfterLoad != null && pendingPick == null) {   // on the show's page, not the search
-                    int[] ep = episodeAfterLoad;
-                    episodeAfterLoad = null;
-                    App.main.postDelayed(() -> pressEpisode(ep[0], ep[1]), 2500);   // single-page sites draw their episode list after the load
-                }
-                scheduleCapture();
+                processPageFinished(v, url, expectedNavigation, episodeRequestGeneration);
             }
 
             // The page the app is driving did not load (no network, timed out, no route): say so now, not after 40 seconds. An abort is not an error (a redirect).
             @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) {
-                if (!r.isForMainFrame() || String.valueOf(e.getDescription()).contains("ERR_ABORTED")) return;
-                pageError = true;   // the error page that follows is "finished" too: it is not the page to press play on
-                if (opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
+                final int errorNavigation = navigationGeneration;
+                final int errorEpisode = episodeRequestGeneration;
+                final String errorUrl = v == null ? null : v.getUrl();
+                if (!webCallbackActive(v) || !r.isForMainFrame()
+                        || errorUrl == null || !java.util.Objects.equals(r.getUrl().toString(), errorUrl)
+                        || String.valueOf(e.getDescription()).contains("ERR_ABORTED")
+                        || navigationGeneration != errorNavigation || episodeRequestGeneration != errorEpisode
+                        || !java.util.Objects.equals(errorUrl, v.getUrl())) return;
+                pageError = true;
+                if (resumed && opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override public void onReceivedError(WebView v, int errorCode, String description, String failingUrl) {
+                if (!webCallbackActive(v) || failingUrl == null
+                        || !java.util.Objects.equals(failingUrl, v.getUrl())
+                        || "ERR_ABORTED".equals(description)) return;
+                final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+                final String expectedUrl = v.getUrl();
+                if (navigationGeneration != expectedNavigation || episodeRequestGeneration != expectedEpisode
+                        || !java.util.Objects.equals(expectedUrl, v.getUrl())) return;
+                pageError = true;
+                if (resumed && opening != null && opening.getVisibility() == View.VISIBLE) fail(sorry());
             }
 
             @Override public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String host, String realm) {
-                httpAuth(h, host, realm);
+                if (!webCallbackActive(v) || !resumed || host == null || v.getUrl() == null) { h.cancel(); return; }
+                final int authNavigation = navigationGeneration, authEpisode = episodeRequestGeneration;
+                final String authUrl = v.getUrl();
+                httpAuth(v, h, host, realm, authNavigation, authEpisode, authUrl);
             }
         });
         web.setWebChromeClient(chrome);
@@ -600,8 +809,8 @@ public class WebActivity extends Activity {
                 (view, message, sourceOrigin, isMainFrame, replyProxy) -> {
                     // The listener must support arbitrary streaming-site origins, but a wildcard
                     // rule is not permission to accept messages from a different/stale origin.
-                    if (!isTrustedBridgeOrigin(view, sourceOrigin, isMainFrame)) return;
-                    handleWebBridgeMessage(message == null ? null : message.getData(), true);
+                    if (!webCallbackActive(view) || !isTrustedBridgeOrigin(view, sourceOrigin, isMainFrame)) return;
+                    handleWebBridgeMessage(message == null ? null : message.getData(), true, view);
                 });
         }
 
@@ -624,29 +833,89 @@ public class WebActivity extends Activity {
                 WebViewCompat.addDocumentStartJavaScript(web, spatnav, Collections.singleton("*"));
         }
 
-        // Don't let the first request leak out before the WARP tunnel is in place
-        String url = getIntent().getStringExtra("url");
+        initialPageUrl = getIntent().getStringExtra("url");
         if (Warp.state == Warp.State.CONNECTING) status.setText(App.t(R.string.web_connecting_warp));
+        final WebView initialWeb = web;
         Warp.whenSettled(() -> {
-            status.setVisibility(View.GONE);
-            if (opening.getVisibility() == View.VISIBLE) step(App.t(R.string.web_step_loading), null);
-            if (Warp.state == Warp.State.FAILED) toast(App.t(R.string.web_warp_failed));
-            // The page loads once the route is really set (it is set here, not at app start)
+            if (!webCallbackActive(initialWeb)) return;
+            if (resumed && status != null) status.setVisibility(View.GONE);
+            if (resumed && opening != null && opening.getVisibility() == View.VISIBLE)
+                step(App.t(R.string.web_step_loading), null);
+            if (Warp.state == Warp.State.FAILED && resumed) toast(App.t(R.string.web_warp_failed));
             Warp.route(!Warp.bypassed(siteOf(String.valueOf(Uri.parse(siteUrl).getHost()))), () -> {
-                if (isFinishing() || isDestroyed()) return;
-                int sn = getIntent().getIntExtra("season", 0), en = getIntent().getIntExtra("episode", 0);
-                if (show != null && show.series() && en > 0) openEpisode(Math.max(1, sn), en, url);
-                else web.loadUrl(url);
-                web.requestFocus();
+                if (!webCallbackActive(initialWeb)) return;
+                initialRouteReady = true;
+                if (resumed) {
+                    startInitialPage(initialWeb);
+                    resumePageCallbacks();
+                }
             });
         });
     }
 
     // Sites fill in the poster (og:image) a few seconds after the title, so look twice
-    void scheduleCapture() {
-        App.main.removeCallbacks(capture);
-        App.main.postDelayed(capture, 2500);
-        App.main.postDelayed(capture, 9000);
+    void scheduleCapture() { scheduleCapture(web); }
+
+    void scheduleCapture(WebView expected) {
+        if (!webCallbackActive(expected) || !resumed) return;
+        final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+        final String expectedUrl = expected.getUrl();
+        postCapture(expected, expectedNavigation, expectedEpisode, expectedUrl, 2500);
+        postCapture(expected, expectedNavigation, expectedEpisode, expectedUrl, 9000);
+    }
+
+    private void postCapture(WebView expected, int nav, int episode, String url, long delay) {
+        Runnable delayed = new Runnable() {
+            @Override public void run() {
+                captureCallbacks.remove(this);
+                if (!pageContextActive(expected, nav, episode, url)) return;
+                capture.run();
+            }
+        };
+        captureCallbacks.add(delayed);
+        App.main.postDelayed(delayed, delay);
+    }
+
+    private void cancelCaptureCallbacks() {
+        for (Runnable callback : new ArrayList<>(captureCallbacks)) App.main.removeCallbacks(callback);
+        captureCallbacks.clear();
+    }
+
+    private final class PageAction implements Runnable {
+        final WebView expectedWeb;
+        final int navigation, episode;
+        final String url;
+        final Runnable action, onCancel;
+        boolean finished;
+        PageAction(WebView view, int nav, int ep, String page, Runnable run, Runnable cancel) {
+            expectedWeb = view; navigation = nav; episode = ep; url = page; action = run; onCancel = cancel;
+        }
+        @Override public void run() {
+            if (finished) return;
+            finished = true;
+            pageActionCallbacks.remove(this);
+            if (pageContextActive(expectedWeb, navigation, episode, url)) action.run();
+            else if (onCancel != null) onCancel.run();
+        }
+        void cancel() {
+            if (finished) return;
+            finished = true;
+            App.main.removeCallbacks(this);
+            pageActionCallbacks.remove(this);
+            if (onCancel != null) onCancel.run();
+        }
+    }
+
+    private void postPageAction(WebView expectedWeb, int nav, int episode, String url,
+            long delay, Runnable action, Runnable onCancel) {
+        PageAction callback = new PageAction(expectedWeb, nav, episode, url, action, onCancel);
+        pageActionCallbacks.add(callback);
+        App.main.postDelayed(callback, Math.max(0L, delay));
+    }
+
+    private void cancelPageActionCallbacks() {
+        for (PageAction callback : new ArrayList<>(pageActionCallbacks)) callback.cancel();
+        pageActionCallbacks.clear();
     }
 
     // A stream started on the page: hand it to the native player unless the user turned that off
@@ -664,8 +933,9 @@ public class WebActivity extends Activity {
         web.evaluateJavascript("var b=document.getElementById('fp-native');if(b)b.remove()", null);
     }
 
-    void onSeen() {
-        if (!resumed || isFinishing()) return;
+    void onSeen(int expectedSnifferGeneration) {
+        if (!webCallbackActive(web) || !resumed || sniffer.generation() != expectedSnifferGeneration) return;
+        rotateBridgeToken(web, web.getUrl());
         Sniffer.Hit hit = sniffer.best();
         if (isLuluCdn(hit)) {
             keepLuluPageControlsClear();
@@ -681,8 +951,8 @@ public class WebActivity extends Activity {
     }
 
     // Hand the stream over, but let the server scan finish first (it needs the page awake; the player pauses it), at most 3 s (a Servers menu takes a second to open)
-    void onStream() {
-        if (!resumed || isFinishing()) return;
+    void onStream(int expectedSnifferGeneration) {
+        if (!webCallbackActive(web) || !resumed || sniffer.generation() != expectedSnifferGeneration) return;
         Sniffer.Hit hit = sniffer.best();
         if (isLuluCdn(hit)) {
             keepLuluPageControlsClear();
@@ -696,6 +966,10 @@ public class WebActivity extends Activity {
         handoffWaiting = false;
         App.main.removeCallbacks(waitedHandoff);
         if (holdForEpisode) return;   // picking the episode on the page: its stream comes next
+        if (playAfterLoad) {
+            playAfterLoad = false;
+            getIntent().removeExtra("play");
+        }
         hideOpening();
         web.evaluateJavascript(CHIP, null);
     }
@@ -703,10 +977,11 @@ public class WebActivity extends Activity {
     // (not Handler.hasCallbacks: it needs Android 10 and the app runs on 8 and 9)
     volatile boolean handoffWaiting;
     int scanGen, listsGen;   // the newest scan asked for, and the scan the Servers / Quality lists come from
-    final Runnable waitedHandoff = () -> { handoffWaiting = false; if (resumed && !isFinishing() && !holdForEpisode && sniffer.best() != null) playNative(); };
+    final Runnable waitedHandoff = () -> { handoffWaiting = false; if (webCallbackActive(web) && resumed && !holdForEpisode && sniffer.best() != null) playNative(); };
 
     void playNative() {
         Sniffer.Hit h = sniffer.lastSeen();   // also the stream held back by a switch that did not happen
+        if (!webCallbackActive(web) || !resumed) return;
         if (h == null) { toast(App.t(R.string.web_no_video)); return; }
         if (isLuluCdn(h)) {
             // Do not place any StreamHub overlay over LuluStream's own controls.
@@ -756,12 +1031,19 @@ public class WebActivity extends Activity {
         String streamMime = h.dash ? androidx.media3.common.MimeTypes.APPLICATION_MPD
             : streamPath.endsWith(".flv") ? androidx.media3.common.MimeTypes.VIDEO_FLV
             : streamPath.endsWith(".mp4") ? "" : androidx.media3.common.MimeTypes.APPLICATION_M3U8;
+        awaitingPlayerResult = true;
+        pendingPlayerResult = false;
+        playerReturnUrl = web.getUrl();
+        playerReturnSeason = in.getIntExtra("season", 0);
+        playerReturnEpisode = in.getIntExtra("episode", 0);
         startActivityForResult(PlayerActivity.open(this, h.url, streamMime, hd, sniffer.subtitles(), String.valueOf(web.getTitle()))
             .putExtra("subLabels", new JSONObject(sniffer.subLabels).toString())
             .putExtra("subHeaders", new JSONObject(sniffer.subHeaders).toString())
             .putExtra("pageTitle", String.valueOf(web.getTitle())).putExtra("pageUrl", String.valueOf(web.getUrl())).putExtra("site", site)
             .putExtra("siteUrl", siteUrl).putExtra("image", lastPoster)
-            .putExtra("imdb", in.getStringExtra("imdb")).putExtra("series", in.getBooleanExtra("series", false))
+            .putExtra("imdb", in.getStringExtra("imdb")).putExtra("tmdb", in.getStringExtra("tmdb"))
+            .putExtra("historyCatalogId", in.getStringExtra("historyCatalogId"))
+            .putExtra("series", in.getBooleanExtra("series", false))
             .putExtra("season", in.getIntExtra("season", 0)).putExtra("episode", in.getIntExtra("episode", 0)), REQ_PLAY);
     }
 
@@ -791,16 +1073,21 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(waitedHandoff);
         handoffWaiting = false;
         sniffer.switching();
+        rotateBridgeToken(web, url);
         web.evaluateJavascript(clickJs(wantKey), null);
-        final String back = nowKey;
-        App.main.postDelayed(() -> {
-            if (!resumed || isFinishing() || sniffer.has()) return;
+        final String back = nowKey, expectedUrl = url;
+        final int expectedNavigation = navigationGeneration;
+        final int expectedEpisode = episodeRequestGeneration;
+        final int expectedSnifferGeneration = sniffer.generation();
+        postPageAction(web, expectedNavigation, expectedEpisode, expectedUrl, 3500, () -> {
+            if (sniffer.generation() != expectedSnifferGeneration || sniffer.has()) return;
             // no new stream: it was playing already (a site whose buttons don't say which is on), the episode has no such
             // audio, or the press missed. Go back when we know where back is, and hand over what plays
             if (back != null) web.evaluateJavascript(clickJs(back), null);
             else audioNoop = want;
             sniffer.unswitch();
-        }, 3500);   // a real switch brings its stream in about a second; a press that changes nothing (the page was in that language already) is not worth more waiting
+            rotateBridgeToken(web, expectedUrl);
+        }, () -> { if (sniffer.generation() == expectedSnifferGeneration) sniffer.unswitch(); });   // a real switch brings its stream in about a second; a press that changes nothing (the page was in that language already) is not worth more waiting
         return true;
     }
 
@@ -809,11 +1096,30 @@ public class WebActivity extends Activity {
      * else the page it is on (or `fallback`) and the episode pressed in its list. The stream that starts goes to the player as usual.
      */
     void openEpisode(int season, int episode, String fallback) {
+        if (season < 1 || episode < 1 || !webCallbackActive(web) || !resumed) return;
+        pageEpisodeGeneration++;
+        App.main.removeCallbacks(waitedHandoff);
+        handoffWaiting = false;
+        disposePopupProbes();
+        cancelOpeningGiveUp();
+        final WebView expectedWeb = web;
+        final int expectedRequest = ++episodeRequestGeneration;
+        sniffer.switching();
+        rotateBridgeToken(expectedWeb, expectedWeb.getUrl());
+        playAfterLoad = false;
+        getIntent().removeExtra("play");
+        episodeAfterLoad = null;
+        holdForEpisode = false;
         getIntent().putExtra("season", season).putExtra("episode", episode);
+        episodeResolutionPending = true;
+        episodeResolutionResume = false;
+        episodeResolutionSeason = season;
+        episodeResolutionNumber = episode;
+        episodeResolutionFallback = fallback;
         dismissed = false;   // a new episode: the backdrop again
         step(App.t(R.string.web_opening_episode, season, episode), App.t(R.string.web_pick_episode, season, episode));
         Catalog.Title t = show;
-        String here = web.getUrl(), hereTitle = String.valueOf(web.getTitle());   // read here: the lookup below runs off the main thread
+        String here = expectedWeb.getUrl(), hereTitle = String.valueOf(expectedWeb.getTitle());   // read here: the lookup below runs off the main thread
         String audio = App.prefs.getString("siteAudio:" + siteKey(), "").toLowerCase(java.util.Locale.ROOT).contains("dub") ? "dub" : "sub";
         App.io.execute(() -> {
             String link = null;
@@ -835,14 +1141,18 @@ public class WebActivity extends Activity {
             if (link == null) link = History.episodeUrl(here, History.episodeNumber(here, hereTitle), episode);
             String go = link;
             runOnUiThread(() -> {
-                if (isFinishing()) return;
-                sniffer.switching();
+                if (episodeRequestGeneration != expectedRequest || !resumed
+                        || !webCallbackActive(expectedWeb) || !java.util.Objects.equals(here, expectedWeb.getUrl())) return;
+                episodeResolutionPending = false;
+                episodeResolutionResume = false;
+                episodeResolutionSeason = episodeResolutionNumber = 0;
+                episodeResolutionFallback = null;
                 if (go != null) {
                     pendingQuery = pendingPick = null;   // the episode's own page: no search for the name on it
                     playAfterLoad = true;
-                    web.loadUrl(go);
+                    expectedWeb.loadUrl(go);
                 }
-                else if (fallback != null) { holdForEpisode = true; episodeAfterLoad = new int[]{season, episode}; web.loadUrl(fallback); }
+                else if (fallback != null) { holdForEpisode = true; episodeAfterLoad = new int[]{season, episode}; expectedWeb.loadUrl(fallback); }
                 else { holdForEpisode = true; pressEpisode(season, episode); }
             });
         });
@@ -850,15 +1160,20 @@ public class WebActivity extends Activity {
 
     /** Press the episode in the page's own list (assets/frame.js); say so when no frame found it. */
     void pressEpisode(int season, int episode) {
-        if (isFinishing()) return;
+        if (!resumed || !webCallbackActive(web) || season < 1 || episode < 1) return;
+        final WebView expectedWeb = web;
+        final int expectedRequest = episodeRequestGeneration;
+        final int expectedNavigation = navigationGeneration;
+        final String expectedUrl = expectedWeb.getUrl();
         episodeFound = false;
-        web.evaluateJavascript("postMessage({fp:'episode',s:" + season + ",e:" + episode + "},'*')", null);
-        App.main.postDelayed(() -> {
-            if (episodeFound || isFinishing()) return;
+        expectedWeb.evaluateJavascript("postMessage({fp:'episode',s:" + season + ",e:" + episode
+            + ",g:" + expectedRequest + "},'*')", null);
+        postPageAction(expectedWeb, expectedNavigation, expectedRequest, expectedUrl, 30000, () -> {
+            if (episodeFound) return;
             fail(App.t(R.string.web_pick_episode, season, episode));
             holdForEpisode = false;
-            if (sniffer.has()) onStream();   // hand over what plays now
-        }, 30000);   // a player that first looks for a source (P-Stream) shows its Episodes button late
+            if (sniffer.has()) onStream(sniffer.generation());   // hand over only the current scan window
+        }, null);   // a player that first looks for a source (P-Stream) shows its Episodes button late
     }
 
     /** Press a listed choice on the page; its name and kind go along, so frame.js can find it again if the page was redrawn. */
@@ -868,9 +1183,19 @@ public class WebActivity extends Activity {
         return "postMessage({fp:'click',k:" + JSONObject.quote(key) + ",kind:'" + kind + "',label:" + JSONObject.quote(v == null ? "" : v[0]) + "},'*')";
     }
 
+    /** Keep the handoff across WebActivity recreation while PlayerActivity is on top. */
+    boolean queueEpisode(int season, int episode) {
+        if (season < 1 || episode < 1 || destroying || isFinishing() || isDestroyed()) return false;
+        pendingEpisode = new int[]{season, episode};
+        getIntent().putExtra("streamhub_pending_season", season).putExtra("streamhub_pending_episode", episode);
+        return true;
+    }
+
     /** From the native player's Servers list: leave the player, press that button on the page, and go native again when its stream starts. */
     void switchServer(String key) {
+        if (key == null || key.isEmpty()) return;
         pendingServer = key;
+        getIntent().putExtra("streamhub_pending_server", key);
     }
 
     static String header(Map<String, String> m, String name) {
@@ -889,6 +1214,7 @@ public class WebActivity extends Activity {
 
     /** Loads a pop-up's address or a tapped link here, once (the link's own new window may ask for it too). */
     void openHere(WebView v, String url) {
+        if (!webCallbackActive(v) || !resumed || url == null) return;
         if (url.equals(lastOpened) && SystemClock.uptimeMillis() - lastOpenedAt < 3000) return;
         lastOpened = url;
         lastOpenedAt = SystemClock.uptimeMillis();
@@ -964,34 +1290,90 @@ public class WebActivity extends Activity {
         }
     }
 
-    void httpAuth(HttpAuthHandler h, String host, String realm) {
+    void httpAuth(WebView expectedWeb, HttpAuthHandler h, String host, String realm,
+            int expectedNavigation, int expectedEpisode, String expectedUrl) {
+        if (!pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)
+                || host == null || Uri.parse(expectedUrl).getHost() == null) { h.cancel(); return; }
         WebViewDatabase db = WebViewDatabase.getInstance(this);
         String[] saved = db.getHttpAuthUsernamePassword(host, realm);
-        if (saved != null && h.useHttpAuthUsernamePassword()) { h.proceed(saved[0], saved[1]); return; }
+        if (saved != null && h.useHttpAuthUsernamePassword()) {
+            if (pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)) h.proceed(saved[0], saved[1]);
+            else h.cancel();
+            return;
+        }
         EditText user = field(this, App.t(R.string.web_username), InputType.TYPE_CLASS_TEXT);
         EditText pass = field(this, App.t(R.string.web_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle(App.t(R.string.web_sign_in_to, host)).setView(box(this, user, pass))
-            .setPositiveButton(App.t(R.string.web_sign_in), (d, w) -> {
-                String u = user.getText().toString(), p = pass.getText().toString();
-                db.setHttpAuthUsernamePassword(host, realm, u, p);
-                h.proceed(u, p);
-            })
-            .setNegativeButton(android.R.string.cancel, (d, w) -> h.cancel())
-            .setOnCancelListener(d -> h.cancel())
-            .show();
+        PendingPageDialog pending = newPageDialog(expectedWeb, expectedUrl, h::cancel,
+            new AlertDialog.Builder(this).setTitle(App.t(R.string.web_sign_in_to, host)).setView(box(this, user, pass)).create());
+        if (pending != null && (pending.expectedNavigation != expectedNavigation
+                || pending.expectedEpisode != expectedEpisode)) { pending.cancel(); h.cancel(); return; }
+        if (pending == null) return;
+        pending.dialog.setButton(DialogInterface.BUTTON_POSITIVE, getString(R.string.web_sign_in), (d, w) -> {
+            if (!pending.resolve()) return;
+            String u = user.getText().toString(), p = pass.getText().toString();
+            db.setHttpAuthUsernamePassword(host, realm, u, p);
+            h.proceed(u, p);
+        });
+        pending.dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), (d, w) -> pending.cancel());
+        pending.show();
     }
 
     void download(String url, String ua, String disposition, String mime, long length) {
+        WebView expectedWeb = web;
+        if (!webCallbackActive(expectedWeb) || !resumed || url == null || url.isEmpty()) return;
+        PendingDownload request = new PendingDownload(expectedWeb, navigationGeneration, episodeRequestGeneration,
+            expectedWeb.getUrl(), url, ua, disposition, mime, length);
+        if (!request.active()) return;
         if (Build.VERSION.SDK_INT < 29 && !granted(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
-            toast(App.t(R.string.web_allow_storage));
+            pendingDownload = request;
+            storagePermissionRequestActive = true;
+            storagePermissionResultReady = false;
+            try {
+                requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
+                toast(App.t(R.string.web_allow_storage));
+            } catch (Exception e) {
+                pendingDownload = null;
+                storagePermissionRequestActive = false;
+                storagePermissionResultReady = false;
+                toast(App.t(R.string.web_download_failed, e.getMessage()));
+            }
             return;
         }
+        startDownload(request);
+    }
+
+    private void startDownload(PendingDownload request) {
+        if (request == null || !request.active()) return;
+        String url = request.url, ua = request.ua, disposition = request.disposition, mime = request.mime;
         String name = URLUtil.guessFileName(url, disposition, mime);
         if (url.startsWith("blob:") || url.startsWith("data:")) {
-            // DownloadManager can't fetch these; read them in the page and hand bytes to Bridge.save
-            web.evaluateJavascript("fetch(" + JSONObject.quote(url) + ").then(r=>r.blob()).then(b=>{const f=new FileReader();"
-                + "f.onload=()=>{AnantPlay.save(f.result,window.__dl||" + JSONObject.quote(name) + ");window.__dl=''};f.readAsDataURL(b)})", null);
+            WebView expectedWeb = request.expectedWeb;
+            expectedWeb.evaluateJavascript("(async()=>{try{const r=await fetch(" + JSONObject.quote(url)
+                + ");if(!r.ok)throw new Error('HTTP '+r.status);const b=await r.blob();if(b.size>31457280)throw new Error('File melebihi 30 MB');"
+                + "const f=new FileReader();return await new Promise((resolve,reject)=>{f.onload=()=>resolve(JSON.stringify({data:f.result,name:window.__dl||"
+                + JSONObject.quote(name) + "}));f.onerror=reject;f.readAsDataURL(b)})}catch(e){return JSON.stringify({error:String(e)})}})()",
+                value -> {
+                    if (!request.active() || value == null || "null".equals(value)) return;
+                    try {
+                        JSONObject result = new JSONObject(new JSONArray("[" + value + "]").getString(0));
+                        if (result.has("error")) { toast(App.t(R.string.web_download_failed, result.optString("error"))); return; }
+                        String data = result.optString("data", "");
+                        int comma = data.indexOf(',');
+                        if (comma < 0 || !data.substring(0, comma).toLowerCase(java.util.Locale.ROOT).contains(";base64"))
+                            throw new IOException("Data unduhan tidak valid");
+                        byte[] bytes = Base64.decode(data.substring(comma + 1), Base64.DEFAULT);
+                        if (bytes.length > 30 * 1024 * 1024) throw new IOException("File melebihi 30 MB");
+                        String fileName = result.optString("name", name).replaceAll("[\\\\/:*?\"<>|]", "_");
+                        if (fileName.trim().isEmpty()) fileName = name;
+                        try (OutputStream out = openDownload(fileName, mime == null ? "application/octet-stream" : mime)) {
+                            if (out == null) throw new IOException("Lokasi unduhan tidak tersedia");
+                            out.write(bytes);
+                        }
+                        if (request.active()) toast(App.t(R.string.web_downloading, fileName));
+                    } catch (Exception e) {
+                        if (request.active()) toast(App.t(R.string.web_download_failed, e.getMessage()));
+                    }
+                });
             return;
         }
         try {
@@ -1002,11 +1384,36 @@ public class WebActivity extends Activity {
                 .addRequestHeader("User-Agent", ua)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+            if (!request.active()) return;
             ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
-            toast(App.t(R.string.web_downloading, name));
+            if (request.active()) toast(App.t(R.string.web_downloading, name));
         } catch (Exception e) {
-            toast(App.t(R.string.web_download_failed, e.getMessage()));
+            if (request.active()) toast(App.t(R.string.web_download_failed, e.getMessage()));
         }
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(req, permissions, results);
+        if (req != REQ_STORAGE) return;
+        storagePermissionRequestActive = false;
+        storagePermissionResultReady = true;
+        storagePermissionGranted = results != null && results.length > 0
+            && results[0] == PackageManager.PERMISSION_GRANTED
+            && granted(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        finishStoragePermissionResult();
+    }
+
+    private void finishStoragePermissionResult() {
+        if (!storagePermissionResultReady || !resumed) return;
+        storagePermissionResultReady = false;
+        boolean allowed = storagePermissionGranted;
+        storagePermissionGranted = false;
+        PendingDownload request = pendingDownload;
+        pendingDownload = null;
+        if (request == null || !request.active()) return;
+        if (allowed && granted(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+            startDownload(request);
+        else toast(App.t(R.string.web_download_failed, "Izin penyimpanan ditolak"));
     }
 
     /** Types the title into the site's search box (assets/autosearch.js); the page calls AnantPlay.searched() once it has. */
@@ -1028,8 +1435,8 @@ public class WebActivity extends Activity {
     }
 
     /** Resolve and validate page-discovered media URLs off the WebView UI thread. */
-    private void validateMediaUrlAsync(String value, Runnable accepted) {
-        if (!safeBridgeUrl(value)) return;
+    private void validateMediaUrlAsync(String value, Bridge context, Runnable accepted) {
+        if (!safeBridgeUrl(value) || context == null || !context.active()) return;
         App.io.execute(() -> {
             boolean allowed;
             try {
@@ -1039,7 +1446,7 @@ public class WebActivity extends Activity {
                 allowed = false;
             }
             if (allowed) App.main.post(() -> {
-                if (!isFinishing() && !isDestroyed()) accepted.run();
+                if (context.active()) accepted.run();
             });
         });
     }
@@ -1061,15 +1468,22 @@ public class WebActivity extends Activity {
         }
     }
 
-    private void handleWebBridgeMessage(String raw, boolean isMainFrame) {
-        if (!isMainFrame || raw == null || raw.length() > 65536) return;
+    private void handleWebBridgeMessage(String raw, boolean isMainFrame, WebView view) {
+        if (!isMainFrame || !webCallbackActive(view) || !resumed || raw == null || raw.length() > 65536) return;
         try {
             JSONObject message = new JSONObject(raw);
             if (message.optInt("__streamhubBridge", 0) != 1) return;
+            String token = message.optString("token", "");
+            String messagePage = message.optString("page", "");
+            String expectedUrl = view.getUrl();
+            if (token.isEmpty() || !token.equals(bridgeToken) || messagePage.isEmpty()
+                    || !java.util.Objects.equals(messagePage, expectedUrl)) return;
+            int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+            Bridge bridge = new Bridge(view, expectedNavigation, expectedEpisode, expectedUrl, token);
+            if (!bridge.active()) return;
             String name = message.optString("name", "");
             JSONArray args = message.optJSONArray("args");
             if (args == null || args.length() > 4) return;
-            Bridge bridge = new Bridge();
             // Only media metadata can be forwarded from an iframe by WEB_BRIDGE_HOOK.
             // State-changing UI actions remain callable only by the top-level document.
             switch (name) {
@@ -1085,8 +1499,8 @@ public class WebActivity extends Activity {
                 case "stream":
                     if (args.length() >= 4) bridge.stream(args.optString(0), args.optBoolean(1), args.optString(2), args.optString(3));
                     break;
-                case "episodeFound": bridge.episodeFound(); break;
-                case "scanDone": bridge.scanDone(); break;
+                case "episodeFound": if (args.length() >= 1) bridge.episodeFound(args.optInt(0, -1)); break;
+                case "scanDone": if (args.length() >= 1) bridge.scanDone(args.optInt(0, -1)); break;
                 case "searched": bridge.searched(); break;
                 case "picked": bridge.picked(); break;
                 case "poster": if (args.length() >= 1) bridge.poster(args.optString(0)); break;
@@ -1097,6 +1511,24 @@ public class WebActivity extends Activity {
     }
 
     public class Bridge {
+        private final WebView expectedWeb;
+        private final int expectedNavigation, expectedEpisode, expectedSnifferGeneration;
+        private final String expectedUrl, expectedToken;
+
+        Bridge(WebView view, int nav, int episode, String url, String token) {
+            expectedWeb = view;
+            expectedNavigation = nav;
+            expectedEpisode = episode;
+            expectedSnifferGeneration = sniffer.generation();
+            expectedUrl = url;
+            expectedToken = token;
+        }
+
+        boolean active() {
+            return bridgeContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl, expectedToken)
+                && sniffer.generation() == expectedSnifferGeneration;
+        }
+
         // A frame found server buttons: keep them for the native player's Servers list
         @JavascriptInterface public void servers(String json, int gen) {
             if (json == null || json.length() > 65536) return;
@@ -1104,7 +1536,7 @@ public class WebActivity extends Activity {
                 JSONArray a = new JSONArray(json);
                 App.main.post(() -> {
                     try {
-                        if (gen < listsGen) return;   // an answer to an older scan
+                        if (!active() || gen != scanGen || gen < listsGen) return;   // an answer to an older scan
                         if (gen > listsGen) { servers.clear(); qualities.clear(); listsGen = gen; }   // the first answer to a newer one starts the lists afresh
                         int limit = Math.min(a.length(), 100);
                         for (int i = 0; i < limit; i++) {
@@ -1129,7 +1561,7 @@ public class WebActivity extends Activity {
 
         // A frame's player exposes a subtitle file it has not downloaded yet (a <track> or its settings).
         @JavascriptInterface public void subtitle(String url, String label, String page) {
-            if (!safeBridgeUrl(url)) return;
+            if (!active() || !safeBridgeUrl(url)) return;
             if (label != null && label.length() > 160) label = label.substring(0, 160);
             final String subtitleLabel = label;
             Map<String, String> h = new HashMap<>();
@@ -1140,17 +1572,18 @@ public class WebActivity extends Activity {
                     h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 }
             } catch (Exception ignored) { }
-            validateMediaUrlAsync(url, () -> sniffer.subtitle(url, subtitleLabel, h));
+            validateMediaUrlAsync(url, this, () -> sniffer.subtitle(url, subtitleLabel, h));
         }
 
         // A real HTML5 <video> element selected this MP4 source. Preserve the signed URL and page origin.
         @JavascriptInterface public void html5(String url, String type, String page) {
-            if (!safeBridgeUrl(url)) return;
+            if (!active() || !safeBridgeUrl(url)) return;
             String clean = url.toLowerCase(java.util.Locale.ROOT);
             boolean hls = (type != null && type.matches("(?i).*(application/x-mpegurl|application/vnd\\.apple\\.mpegurl|application/mpegurl).*"))
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
                 || clean.contains("stream_optim=");
-            if (!clean.contains(".mp4") && !hls) return;
+            boolean mp4 = type != null && type.matches("(?i).*video/mp4.*");
+            if (!clean.contains(".mp4") && !mp4 && !hls) return;
             Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
             if (safeBridgeUrl(page)) {
                 h.put("Referer", page);
@@ -1159,53 +1592,70 @@ public class WebActivity extends Activity {
                     if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 } catch (Exception ignored) { }
             }
-            validateMediaUrlAsync(url, () -> sniffer.manifest(url, false, h));
+            validateMediaUrlAsync(url, this, () -> sniffer.html5(url, h));
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
         @JavascriptInterface public void stream(String url, boolean dash, String referer, String origin) {
-            if (!safeBridgeUrl(url)) return;
+            if (!active() || !safeBridgeUrl(url)) return;
             Map<String, String> h = new HashMap<>();
             if (safeBridgeUrl(referer)) h.put("Referer", referer);
             if (safeBridgeUrl(origin)) h.put("Origin", origin);
-            validateMediaUrlAsync(url, () -> sniffer.manifest(url, dash, h));
+            validateMediaUrlAsync(url, this, () -> sniffer.manifest(url, dash, h));
         }
 
         // The page's own frame has finished looking for servers
-        @JavascriptInterface public void episodeFound() {
+        @JavascriptInterface public void episodeFound(int requestGeneration) {
+            if (!active() || requestGeneration != expectedEpisode) return;
             episodeFound = true;
             runOnUiThread(() -> {
+                if (!active()) return;
                 step(App.t(R.string.web_step_play), sorry());
                 if (!holdForEpisode) return;
                 holdForEpisode = false;
-                sniffer.switching();   // the first episode's stream is not the one: wait for the picked one's
+                sniffer.switching();
+                rotateBridgeToken(expectedWeb, expectedUrl);   // the first episode's stream is not the one: wait for the picked one's
             });
         }
 
-        @JavascriptInterface public void scanDone() {
-            App.main.postDelayed(() -> {
+        @JavascriptInterface public void scanDone(int requestGeneration) {
+            if (!active() || requestGeneration != scanGen) return;
+            final WebView expectedWeb = web;
+            final int nav = navigationGeneration, episode = episodeRequestGeneration;
+            final String url = expectedWeb == null ? null : expectedWeb.getUrl();
+            postPageAction(expectedWeb, nav, episode, url, 250, () -> {
+                if (requestGeneration != scanGen) return;
                 scanDone = true;
                 if (tryPreferredAudio()) return;   // the page restarts in your language: the hand-off follows with that stream
                 if (handoffWaiting) { App.main.removeCallbacks(waitedHandoff); waitedHandoff.run(); }
-            }, 250);
+            }, null);
         }
 
         // Native player hand-off uses a main-frame-only custom URL handled by WebViewClient.
         // It is deliberately not exposed as a JavascriptInterface callable by arbitrary iframes.
 
         @JavascriptInterface public void searched() {
-            pendingQuery = null;
+            if (active()) pendingQuery = null;
         }
 
         // The title was pressed among the results: its page is next (a single-page site shows it without a new load)
         @JavascriptInterface public void picked() {
+            if (!active()) return;
             pendingPick = null;
             runOnUiThread(() -> {
+                if (!active()) return;
                 int[] ep = episodeAfterLoad;
-                if (ep == null) { hideOpening(); return; }   // the title's page: the rest is yours
-                episodeAfterLoad = null;
+                if (ep == null) { hideOpening(); return; }
                 step(App.t(R.string.web_opening_episode, ep[0], ep[1]), App.t(R.string.web_pick_episode, ep[0], ep[1]));
-                App.main.postDelayed(() -> pressEpisode(ep[0], ep[1]), 4000);
+                final WebView expectedWeb = web;
+                final int nav = navigationGeneration, episode = episodeRequestGeneration;
+                final String url = expectedWeb == null ? null : expectedWeb.getUrl();
+                postPageAction(expectedWeb, nav, episode, url, 4000, () -> {
+                    if (episodeAfterLoad == ep) {
+                        episodeAfterLoad = null;
+                        pressEpisode(ep[0], ep[1]);
+                    }
+                }, null);
             });
         }
 
@@ -1214,7 +1664,7 @@ public class WebActivity extends Activity {
         // and the user-visible WebView download flow.
 
         @JavascriptInterface public void poster(String src) {
-            if (!safeBridgeUrl(src)) return;
+            if (!active() || !safeBridgeUrl(src)) return;
             lastPoster = src;
             lastPosterAt = SystemClock.uptimeMillis();
         }
@@ -1222,7 +1672,7 @@ public class WebActivity extends Activity {
         // Clean video mode: hide page layers over a playing video (a big stutter fix for 4K on weak TV chips)
         /** Called every second while a big video plays on the page (any frame). */
         @JavascriptInterface public void videoPlaying() {
-            Pointer.videoAt = SystemClock.uptimeMillis();
+            if (active()) Pointer.videoAt = SystemClock.uptimeMillis();
         }
 
         @JavascriptInterface public boolean cleanVideo() {
@@ -1236,7 +1686,7 @@ public class WebActivity extends Activity {
 
         // Remote-control clicks aren't touches, so the page tells us which link was clicked
         @JavascriptInterface public void clicked(String href) {
-            if (!safeBridgeUrl(href)) return;
+            if (!active() || !safeBridgeUrl(href)) return;
             lastClicked = href;
             lastClickedAt = SystemClock.uptimeMillis();
         }
@@ -1253,40 +1703,64 @@ public class WebActivity extends Activity {
     }
 
     void openChooser() {
-        try { startActivityForResult(Intent.createChooser(fileParams.createIntent(), null), REQ_FILE); } catch (ActivityNotFoundException e) { finishFile(null); }
+        if (fileCb == null || !fileContextActive()) { cancelFileChooser(); return; }
+        try {
+            Intent intent = fileParams.createIntent();
+            startActivityForResult(Intent.createChooser(intent, null), REQ_FILE);
+        } catch (Exception e) {
+            finishFile(null);
+        }
+    }
+
+    boolean fileContextActive() {
+        return fileCb != null && fileWeb != null && webCallbackActive(fileWeb)
+            && fileNavigationGeneration == navigationGeneration
+            && fileEpisodeGeneration == pageEpisodeGeneration
+            && java.util.Objects.equals(fileUrl, fileWeb.getUrl());
+    }
+
+    void cancelFileChooser() {
+        ValueCallback<Uri[]> callback = fileCb;
+        fileCb = null;
+        fileParams = null;
+        fileWeb = null;
+        fileUrl = null;
+        pendingFileUris = null;
+        pendingFileResultReady = false;
+        if (callback != null) {
+            try { callback.onReceiveValue(null); } catch (Exception ignored) { }
+        }
     }
 
     void finishFile(Uri[] out) {
-        fileCb.onReceiveValue(out);
+        if (fileCb == null) return;
+        if (!resumed && !destroying) {
+            pendingFileUris = out;
+            pendingFileResultReady = true;
+            return;
+        }
+        ValueCallback<Uri[]> callback = fileCb;
+        boolean valid = fileContextActive();
         fileCb = null;
+        fileParams = null;
+        fileWeb = null;
+        fileUrl = null;
+        if (callback != null) {
+            try { callback.onReceiveValue(valid ? out : null); } catch (Exception ignored) { }
+        }
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
         if (req == REQ_PLAY) {
-            // Back from the player: restore the native Android action as well as the in-page chip.
-            // playNative() hides this overlay before launching; without restoring it, a failed
-            // CDN request (e.g. HTTP 403) leaves the embedded site's working player with no
-            // visible way to retry StreamHub Player.
-            if (sniffer.has() && nativePlayButton != null) nativePlayButton.setVisibility(View.VISIBLE);
-            // The episode the catalog opened may not be the one picked on the site from here on
-            if (pendingEpisode == null) {
-                getIntent().removeExtra("season");
-                getIntent().removeExtra("episode");
-            }
-            web.evaluateJavascript(CHIP, null);
-            boolean resumeSitePlayer = data != null && data.getBooleanExtra("streamhub_browser_resume", false);
-            if (pendingServer == null) {
-                if (resumeSitePlayer) {
-                    // frame.js releases its hold and runs the site's normal Play-button discovery.
-                    web.evaluateJavascript("postMessage({fp:'play'},'*')", null);
-                    toast("Mencoba melanjutkan video melalui player situs.");
-                } else {
-                    web.evaluateJavascript("postMessage({fp:'pause'},'*')", null);
-                }
-            }
+            if (!webCallbackActive(web) || !awaitingPlayerResult) return;
+            pendingPlayerResult = true;
+            pendingPlayerResume = data != null && data.getBooleanExtra("streamhub_browser_resume", false);
+            if (resumed) resumePageCallbacks();
             return;
         }
         if (req != REQ_FILE || fileCb == null) return;
+        if (!fileContextActive()) { finishFile(null); return; }
         Uri[] out = null;
         if (res == RESULT_OK) {
             ClipData clip = data == null ? null : data.getClipData();
@@ -1347,8 +1821,13 @@ public class WebActivity extends Activity {
         acts.add(() -> { App.prefs.edit().putBoolean("cleanvideo", !clean).apply(); toast(App.t(clean ? R.string.web_smooth_off_toast : R.string.web_smooth_on_toast)); });
         items.add(App.t(R.string.web_back_home));
         acts.add(() -> Home.goHome(this));
-        new AlertDialog.Builder(this).setTitle(site)
-            .setItems(items.toArray(new String[0]), (d, i) -> acts.get(i).run()).show();
+        final PendingPageDialog[] pendingRef = new PendingPageDialog[1];
+        AlertDialog menu = new AlertDialog.Builder(this).setTitle(site)
+            .setItems(items.toArray(new String[0]), (d, i) -> {
+                if (pendingRef[0] != null && pendingRef[0].resolve()) acts.get(i).run();
+            }).create();
+        pendingRef[0] = newPageDialog(web, web.getUrl(), () -> { }, menu);
+        if (pendingRef[0] != null) pendingRef[0].show();
         return true;
     }
 
@@ -1379,6 +1858,21 @@ public class WebActivity extends Activity {
      * The backdrop goes up (or says the next thing the app is doing) and the 40 s wait starts over; if nothing moves on it comes down
      * by itself, with `giveUp` as a note. Not after you looked at the page, until the app starts something new.
      */
+    private void cancelOpeningGiveUp() {
+        App.main.removeCallbacks(openingGiveUp);
+        openingGiveUp = () -> { };
+    }
+
+    private void scheduleOpeningGiveUp(long delayMillis) {
+        App.main.removeCallbacks(openingGiveUp);
+        openingGiveUp = () -> {
+            if (destroying || opening == null || dismissed) return;
+            if (openingFailurePending) hideOpening();
+            else fail(openingGiveUpNote);
+        };
+        App.main.postDelayed(openingGiveUp, Math.max(0L, delayMillis));
+    }
+
     void step(String text, String giveUp) {
         step("load", text, giveUp);
     }
@@ -1389,20 +1883,19 @@ public class WebActivity extends Activity {
         if (openingGif != null && !gif.equals(openingGif.want)) openingGif.play(gif);
         openingText.setText(text);
         opening.setVisibility(View.VISIBLE);
-        App.main.removeCallbacks(openingGiveUp);
-        openingGiveUp = () -> fail(giveUp);
-        App.main.postDelayed(openingGiveUp, 40000);
+        openingGiveUpNote = giveUp;
+        openingFailurePending = false;
+        scheduleOpeningGiveUp(40000);
     }
 
     /** Stuck: the backdrop says so for a few seconds, then the page is yours (the note is also a toast when no backdrop is up). */
     void fail(String note) {
-        if (isFinishing()) return;
+        if (isFinishing() || opening == null) return;
         if (opening.getVisibility() != View.VISIBLE) { if (note != null) toast(note); return; }
         if (openingGif != null) openingGif.play("fail");
         openingText.setText(note != null ? note : App.t(R.string.web_step_failed));
-        App.main.removeCallbacks(openingGiveUp);
-        openingGiveUp = this::hideOpening;
-        App.main.postDelayed(openingGiveUp, 4000);
+        openingFailurePending = true;
+        scheduleOpeningGiveUp(4000);
     }
 
     /** What to tell when playing never started: the episode to pick by hand, if one was asked for. */
@@ -1413,8 +1906,9 @@ public class WebActivity extends Activity {
 
     void hideOpening() {
         dismissed = true;
+        openingFailurePending = false;
         if (opening != null) opening.setVisibility(View.GONE);
-        App.main.removeCallbacks(openingGiveUp);
+        cancelOpeningGiveUp();
     }
 
     /** A round Home button over the page (phones), top right where the player has it too. */
@@ -1475,16 +1969,24 @@ public class WebActivity extends Activity {
             input.setSingleLine(true);
             input.setSelectAllOnFocus(true);
             input.requestFocus();
-            new AlertDialog.Builder(this)
+            String expectedUrl = web.getUrl();
+            int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+            AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Tambah halaman ke website")
                 .setMessage("Simpan halaman film yang sedang dibuka sebagai sumber katalog website? StreamHub akan mencoba mengambil judul, poster, dan tautan video.")
-                .setView(box(this, input))
-                .setPositiveButton("Tambah", (d, w) -> {
-                    String address = input.getText().toString().trim();
-                    CustomSites.add(this, address, message -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
-                })
-                .setNegativeButton("Batal", null)
-                .show();
+                .setView(box(this, input)).create();
+            PendingPageDialog pending = newPageDialog(web, expectedUrl, () -> { }, dialog);
+            if (pending == null) return;
+            dialog.setButton(DialogInterface.BUTTON_POSITIVE, "Tambah", (d, w) -> {
+                if (!pending.resolve()) return;
+                String address = input.getText().toString().trim();
+                CustomSites.add(this, address, message -> App.main.post(() -> {
+                    if (pageContextActive(web, expectedNavigation, expectedEpisode, expectedUrl))
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                }));
+            });
+            dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), (d, w) -> pending.cancel());
+            pending.show();
         });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
         lp.setMargins(0, Home.dp(this, 10) + (urlBar == null ? 0 : urlBar.getLayoutParams().height), Home.dp(this, 108), 0);
@@ -1527,6 +2029,7 @@ public class WebActivity extends Activity {
             if (web == null) return;
             hideOpening();
             sniffer.fresh();
+            rotateBridgeToken(web, web.getUrl());
             web.stopLoading();
             web.reload();
         });
@@ -1539,18 +2042,27 @@ public class WebActivity extends Activity {
     // An open pop-up on the page gets closed first (the page script knows); otherwise Back leaves as usual.
     // The answer comes back asynchronously, so a stuck page can't make Back dead: after 400 ms we go back anyway.
     void closePopupOrGoBack() {
+        if (!webCallbackActive(web) || !resumed) return;
         if (spatnav == null) { goBackOrFinish(); return; }
         final boolean[] answered = {false};
-        web.evaluateJavascript("window.__fpBack ? __fpBack() : false", v -> {
+        final WebView expectedWeb = web;
+        final int expectedNavigation = navigationGeneration, expectedEpisode = episodeRequestGeneration;
+        final String expectedUrl = expectedWeb.getUrl();
+        Runnable finishBack = () -> {
             if (answered[0]) return;
+            answered[0] = true;
+            if (pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)) goBackOrFinish();
+        };
+        expectedWeb.evaluateJavascript("window.__fpBack ? __fpBack() : false", v -> {
+            if (answered[0]) return;
+            if (!pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)) {
+                answered[0] = true;
+                return;
+            }
             answered[0] = true;
             if (!"true".equals(v)) goBackOrFinish();
         });
-        App.main.postDelayed(() -> {
-            if (answered[0]) return;
-            answered[0] = true;
-            goBackOrFinish();
-        }, 400);
+        postPageAction(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl, 400, finishBack, () -> answered[0] = true);
     }
 
     void goBackOrFinish() {
@@ -1562,8 +2074,260 @@ public class WebActivity extends Activity {
         super.onStop();
     }
 
+    private static String encodeChoices(Map<String, String[]> choices) {
+        JSONObject encoded = new JSONObject();
+        try {
+            for (Map.Entry<String, String[]> entry : choices.entrySet()) {
+                String[] value = entry.getValue();
+                if (entry.getKey() == null || value == null || value.length < 2) continue;
+                JSONArray pair = new JSONArray();
+                pair.put(value[0] == null ? "" : value[0]);
+                pair.put(value[1] == null ? "" : value[1]);
+                encoded.put(entry.getKey(), pair);
+            }
+        } catch (Exception ignored) { }
+        return encoded.toString();
+    }
+
+    private static void restoreChoices(Map<String, String[]> target, String raw) {
+        target.clear();
+        if (raw == null || raw.length() > 65536) return;
+        try {
+            JSONObject encoded = new JSONObject(raw);
+            JSONArray names = encoded.names();
+            if (names == null) return;
+            for (int i = 0; i < Math.min(names.length(), 100); i++) {
+                String key = names.optString(i, "");
+                JSONArray pair = encoded.optJSONArray(key);
+                if (key.isEmpty() || key.length() > 256 || pair == null || pair.length() < 2) continue;
+                String label = pair.optString(0, ""), selected = pair.optString(1, "");
+                if (label.length() > 256 || selected.length() > 1) continue;
+                target.put(key, new String[]{label, selected});
+            }
+        } catch (Exception ignored) { }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        if (web != null && !destroying && web.getParent() != null) {
+            Bundle webState = new Bundle();
+            try {
+                android.webkit.WebBackForwardList history = web.saveState(webState);
+                if (history != null && history.getSize() > 0) outState.putBundle(STATE_WEBVIEW, webState);
+            } catch (Exception ignored) { }
+        }
+        outState.putString("streamhub_pending_query", pendingQuery);
+        outState.putString("streamhub_pending_pick", pendingPick);
+        outState.putInt("streamhub_search_tries", searchTries);
+        outState.putBoolean("streamhub_page_error", pageError);
+        outState.putBoolean("streamhub_dismissed", dismissed);
+        outState.putInt("streamhub_scan_generation", scanGen);
+        outState.putInt("streamhub_lists_generation", listsGen);
+        outState.putString("streamhub_audios_at", audiosAt);
+        outState.putString("streamhub_servers", encodeChoices(servers));
+        outState.putString("streamhub_qualities", encodeChoices(qualities));
+        outState.putString("streamhub_audios", encodeChoices(audios));
+        outState.putBoolean("streamhub_episode_resolution_pending", episodeResolutionPending);
+        outState.putInt("streamhub_episode_resolution_season", episodeResolutionSeason);
+        outState.putInt("streamhub_episode_resolution_number", episodeResolutionNumber);
+        outState.putString("streamhub_episode_resolution_fallback", episodeResolutionFallback);
+        if (episodeAfterLoad != null) outState.putIntArray("streamhub_episode_after_load", episodeAfterLoad);
+        outState.putBoolean("streamhub_hold_for_episode", holdForEpisode);
+        outState.putBoolean("streamhub_awaiting_player_result", awaitingPlayerResult);
+        outState.putBoolean("streamhub_pending_player_result", pendingPlayerResult);
+        outState.putBoolean("streamhub_pending_player_resume", pendingPlayerResume);
+        outState.putString("streamhub_player_return_url", playerReturnUrl);
+        outState.putInt("streamhub_player_return_season", playerReturnSeason);
+        outState.putInt("streamhub_player_return_episode", playerReturnEpisode);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void startInitialPage(WebView expected) {
+        if (!initialRouteReady || initialPageStarted || !resumed || !webCallbackActive(expected)) return;
+        initialPageStarted = true;
+        boolean restored = false;
+        if (pendingWebRestoreState != null) {
+            try {
+                android.webkit.WebBackForwardList history = expected.restoreState(pendingWebRestoreState);
+                restored = history != null && history.getSize() > 0 && history.getCurrentItem() != null;
+            } catch (Exception ignored) { }
+            pendingWebRestoreState = null;
+        }
+        if (!restored) {
+            pageReady = false;
+            int season = getIntent().getIntExtra("season", 0);
+            int episode = getIntent().getIntExtra("episode", 0);
+            if (show != null && show.series() && episode > 0 && pendingEpisode == null)
+                openEpisode(Math.max(1, season), episode, initialPageUrl);
+            else expected.loadUrl(initialPageUrl);
+        } else {
+            pageReady = expected.getProgress() >= 100;
+            rotateBridgeToken(expected, expected.getUrl());
+            if (pageReady && !deferredPageFinished) {
+                deferredPageFinished = true;
+                deferredPageFinishedUrl = expected.getUrl();
+                deferredPageFinishedNavigation = navigationGeneration;
+            }
+        }
+        expected.requestFocus();
+    }
+
+    private void processPageFinished(WebView expectedWeb, String url, int expectedNavigation, int expectedEpisodeRequest) {
+        if (!resumed || !webCallbackActive(expectedWeb) || !isCurrentPage(expectedWeb, url, expectedNavigation)
+                || episodeRequestGeneration != expectedEpisodeRequest) return;
+        pageReady = true;
+        if (urlBar != null) urlBar.setText(url);
+        if (pageError) { resumePendingEpisode(); return; }
+        cloudflareCheck(expectedWeb);
+        expectedWeb.evaluateJavascript(DL_HOOK, null);
+        if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            expectedWeb.evaluateJavascript(spatnav, null);
+        if (pointer != null && pointer.on) expectedWeb.evaluateJavascript("window.__fpClear&&__fpClear()", null);
+        String q = pendingQuery;
+        if (q != null && searchTries++ < 4) { step(App.t(R.string.web_step_search), null); autosearch(expectedWeb, q, false); }
+        else if (pendingPick != null && searchTries++ < 8) {
+            step(App.t(R.string.web_step_search), null);
+            autosearch(expectedWeb, pendingPick, true);
+        }
+        if (playAfterLoad) {
+            step(App.t(R.string.web_step_play), sorry());
+            for (long at : new long[]{2500, 6000}) postPageAction(expectedWeb, expectedNavigation,
+                    expectedEpisodeRequest, url, at, () -> {
+                if (!sniffer.has() && playAfterLoad) {
+                    expectedWeb.evaluateJavascript("postMessage({fp:'play'},'*')", null);
+                    if (at == 6000) {
+                        playAfterLoad = false;
+                        getIntent().removeExtra("play");
+                    }
+                }
+            }, null);
+        }
+        if (episodeAfterLoad != null && pendingPick == null) {
+            int[] ep = episodeAfterLoad;
+            postPageAction(expectedWeb, expectedNavigation, expectedEpisodeRequest, url, 2500, () -> {
+                if (episodeAfterLoad == ep) {
+                    episodeAfterLoad = null;
+                    pressEpisode(ep[0], ep[1]);
+                }
+            }, null);
+        }
+        scheduleCapture(expectedWeb);
+        resumePendingEpisode();
+    }
+
+    private void resumePageCallbacks() {
+        if (!resumed || !pageReady || !webCallbackActive(web)) return;
+        if (deferredPageFinished) {
+            String url = deferredPageFinishedUrl;
+            int navigation = deferredPageFinishedNavigation;
+            deferredPageFinished = false;
+            deferredPageFinishedUrl = null;
+            if (navigation == navigationGeneration && samePage(web, url)) {
+                processPageFinished(web, url, navigation, episodeRequestGeneration);
+                return;
+            }
+        }
+        resumePendingEpisode();
+    }
+
+    private void resumePendingEpisode() {
+        if (!resumed || !pageReady || !webCallbackActive(web)) return;
+        if (pendingEpisode != null || pendingServer != null)
+            web.evaluateJavascript("postMessage({fp:'release'},'*')", null);
+        if (pendingEpisode != null) {
+            int[] episode = pendingEpisode;
+            pendingEpisode = null;
+            awaitingPlayerResult = pendingPlayerResult = false;
+            pendingPlayerResume = false;
+            playerReturnUrl = null;
+            pendingServer = null;
+            getIntent().removeExtra("streamhub_pending_server");
+            getIntent().removeExtra("streamhub_pending_season");
+            getIntent().removeExtra("streamhub_pending_episode");
+            openEpisode(episode[0], episode[1], null);
+            return;
+        }
+        if (episodeResolutionResume && episodeResolutionSeason > 0 && episodeResolutionNumber > 0) {
+            int season = episodeResolutionSeason, episode = episodeResolutionNumber;
+            String fallback = episodeResolutionFallback;
+            episodeResolutionResume = false;
+            awaitingPlayerResult = pendingPlayerResult = false;
+            pendingPlayerResume = false;
+            playerReturnUrl = null;
+            pendingServer = null;
+            getIntent().removeExtra("streamhub_pending_server");
+            openEpisode(season, episode, fallback);
+            return;
+        }
+        if (pendingServer != null) {
+            String key = pendingServer;
+            pendingServer = null;
+            getIntent().removeExtra("streamhub_pending_server");
+            awaitingPlayerResult = pendingPlayerResult = pendingPlayerResume = false;
+            playerReturnUrl = null;
+            playerReturnSeason = playerReturnEpisode = 0;
+            dismissed = false;
+            step(App.t(R.string.web_step_play), null);
+            sniffer.fresh();
+            rotateBridgeToken(web, web.getUrl());
+            web.evaluateJavascript(clickJs(key), null);
+            return;
+        }
+        handlePlayerReturn();
+    }
+
+    private void handlePlayerReturn() {
+        if (!pendingPlayerResult || !resumed || !pageReady || !webCallbackActive(web)) return;
+        boolean valid = awaitingPlayerResult && playerReturnUrl != null
+            && java.util.Objects.equals(playerReturnUrl, web.getUrl())
+            && playerReturnSeason == getIntent().getIntExtra("season", 0)
+            && playerReturnEpisode == getIntent().getIntExtra("episode", 0)
+            && !pageError;
+        boolean resumeSitePlayer = pendingPlayerResume;
+        awaitingPlayerResult = pendingPlayerResult = pendingPlayerResume = false;
+        playerReturnUrl = null;
+        playerReturnSeason = playerReturnEpisode = 0;
+        if (!valid) return;
+        if (sniffer.has() && nativePlayButton != null) nativePlayButton.setVisibility(View.VISIBLE);
+        getIntent().removeExtra("season");
+        getIntent().removeExtra("episode");
+        web.evaluateJavascript(CHIP, null);
+        if (resumeSitePlayer) {
+            web.evaluateJavascript("postMessage({fp:'play'},'*')", null);
+            toast("Mencoba melanjutkan video melalui player situs.");
+        } else {
+            web.evaluateJavascript("postMessage({fp:'pause'},'*')", null);
+        }
+    }
+
     @Override protected void onPause() {
         resumed = false;
+        cancelCaptureCallbacks();
+        cancelPageActionCallbacks();
+        cancelOpeningGiveUp();
+        App.main.removeCallbacks(waitedHandoff);
+        handoffWaiting = false;
+        if (pageReady && (playAfterLoad || episodeAfterLoad != null) && web != null
+                && web.getUrl() != null) {
+            deferredPageFinished = true;
+            deferredPageFinishedUrl = web.getUrl();
+            deferredPageFinishedNavigation = navigationGeneration;
+        }
+        if (episodeResolutionPending) episodeResolutionResume = true;
+        PendingDownload permissionDownload = storagePermissionRequestActive ? pendingDownload : null;
+        episodeRequestGeneration++;
+        if (permissionDownload != null && permissionDownload.expectedWeb == web
+                && java.util.Objects.equals(permissionDownload.pageUrl, web.getUrl())) {
+            pendingDownload = new PendingDownload(web, navigationGeneration, episodeRequestGeneration,
+                permissionDownload.pageUrl, permissionDownload.url, permissionDownload.ua,
+                permissionDownload.disposition, permissionDownload.mime, permissionDownload.length);
+        } else if (!storagePermissionRequestActive) {
+            pendingDownload = null;
+        }
+        cancelPageDialogs();
+        disposePopupProbes();
+        if (fullscreen != null) chrome.onHideCustomView();
+        bridgeToken = "";
+        sniffer.invalidateCallbacks();
         App.main.removeCallbacks(capture);
         capture.run();
         super.onPause();
@@ -1575,33 +2339,190 @@ public class WebActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        // the player asked for another server or episode: the page's own player may play again (it was held while the app's played)
-        if (pendingEpisode != null || pendingServer != null) web.evaluateJavascript("postMessage({fp:'release'},'*')", null);
-        if (pendingEpisode != null) {
-            int[] ep = pendingEpisode;
-            pendingEpisode = null;
-            openEpisode(ep[0], ep[1], null);
-        }
-        if (pendingServer != null) {
-            String k = pendingServer;
-            pendingServer = null;
-            dismissed = false;
-            step(App.t(R.string.web_step_play), null);
-            sniffer.fresh();
-            web.evaluateJavascript(clickJs(k), null);
-        }
         web.onResume();
         web.resumeTimers();
+        rotateBridgeToken(web, web.getUrl());
+        if (initialRouteReady) {
+            if (status != null) status.setVisibility(View.GONE);
+            startInitialPage(web);
+        }
+        if (pageReady && urlBar != null) urlBar.setText(web.getUrl());
+        if (pageReady) scheduleCapture(web);
+        if (pageReady && progress != null) {
+            progress.setProgress(web.getProgress());
+            progress.setVisibility(web.getProgress() < 100 ? View.VISIBLE : View.GONE);
+        }
+        if (opening != null && opening.getVisibility() == View.VISIBLE && !dismissed) {
+            scheduleOpeningGiveUp(openingFailurePending ? 4000 : 40000);
+        }
+        resumePageCallbacks();
+        finishStoragePermissionResult();
+        if (pendingFileResultReady) {
+            Uri[] result = pendingFileUris;
+            pendingFileUris = null;
+            pendingFileResultReady = false;
+            if (pendingEpisode == null && pendingServer == null && fileContextActive()) finishFile(result);
+            else cancelFileChooser();
+        }
+    }
+
+    private void rotateBridgeToken(WebView expected, String url) {
+        bridgeTokenSnifferGeneration = sniffer.generation();
+        bridgeToken = navigationGeneration + ":" + episodeRequestGeneration + ":" + bridgeTokenSnifferGeneration
+            + ":" + SystemClock.elapsedRealtime();
+        if (expected != null && expected == web && !destroying && !isFinishing() && !isDestroyed())
+            expected.evaluateJavascript("window.__streamhubNativeToken=" + JSONObject.quote(bridgeToken) + ";", null);
+        bridgeUrl = url;
+    }
+
+    final class PendingPageDialog {
+        final AlertDialog dialog;
+        final WebView expectedWeb;
+        final String expectedUrl;
+        final int expectedNavigation, expectedEpisode;
+        final Runnable cancelAction;
+        boolean completed;
+
+        PendingPageDialog(AlertDialog dialog, WebView view, String url, int nav, int episode, Runnable cancel) {
+            this.dialog = dialog;
+            expectedWeb = view;
+            expectedUrl = url;
+            expectedNavigation = nav;
+            expectedEpisode = episode;
+            cancelAction = cancel;
+        }
+
+        boolean resolve() {
+            if (completed) return false;
+            if (!pageContextActive(expectedWeb, expectedNavigation, expectedEpisode, expectedUrl)) {
+                cancel();
+                return false;
+            }
+            completed = true;
+            pageDialogs.remove(this);
+            return true;
+        }
+
+        void cancel() {
+            if (completed) return;
+            completed = true;
+            pageDialogs.remove(this);
+            try { cancelAction.run(); } catch (Exception ignored) { }
+            try { if (dialog.isShowing()) dialog.dismiss(); } catch (Exception ignored) { }
+        }
+
+        void show() {
+            dialog.setOnCancelListener(d -> cancel());
+            dialog.setOnDismissListener(d -> {
+                if (!completed) cancel();
+                pageDialogs.remove(this);
+            });
+            try { dialog.show(); }
+            catch (android.view.WindowManager.BadTokenException | IllegalStateException e) { cancel(); }
+        }
+    }
+
+    private PendingPageDialog newPageDialog(WebView view, String url, Runnable cancel, AlertDialog dialog) {
+        if (!webCallbackActive(view) || !resumed || !samePage(view, url)) {
+            try { cancel.run(); } catch (Exception ignored) { }
+            return null;
+        }
+        PendingPageDialog pending = new PendingPageDialog(dialog, view, url,
+            navigationGeneration, episodeRequestGeneration, cancel);
+        pageDialogs.add(pending);
+        return pending;
+    }
+
+    private void cancelPageDialogs() {
+        for (PendingPageDialog pending : new ArrayList<>(pageDialogs)) pending.cancel();
+        pageDialogs.clear();
+    }
+
+    private void postPopupCallback(Runnable action, long delay) {
+        final WebView expectedWeb = web;
+        final int nav = navigationGeneration, episode = episodeRequestGeneration;
+        final String url = expectedWeb == null ? null : expectedWeb.getUrl();
+        final Runnable[] self = new Runnable[1];
+        self[0] = () -> {
+            popupCallbacks.remove(self[0]);
+            if (pageContextActive(expectedWeb, nav, episode, url)) action.run();
+        };
+        popupCallbacks.add(self[0]);
+        App.main.postDelayed(self[0], Math.max(0L, delay));
+    }
+
+    private void disposePopupProbes() {
+        for (Runnable callback : new ArrayList<>(popupCallbacks)) App.main.removeCallbacks(callback);
+        popupCallbacks.clear();
+        for (WebView probe : new ArrayList<>(popupProbes)) {
+            try { probe.stopLoading(); probe.setWebViewClient(null); probe.destroy(); } catch (Exception ignored) { }
+        }
+        popupProbes.clear();
+    }
+
+    private boolean pageContextActive(WebView expected, int nav, int episode, String url) {
+        return resumed && webCallbackActive(expected) && navigationGeneration == nav
+            && episodeRequestGeneration == episode && samePage(expected, url);
+    }
+
+    private boolean samePage(WebView expected, String url) {
+        return expected != null && url != null && java.util.Objects.equals(url, expected.getUrl());
+    }
+
+    private boolean sameOrigin(String first, String second) {
+        try {
+            Uri a = Uri.parse(first), b = Uri.parse(second);
+            return a.getScheme() != null && b.getScheme() != null
+                && a.getScheme().equalsIgnoreCase(b.getScheme())
+                && a.getHost() != null && b.getHost() != null
+                && a.getHost().equalsIgnoreCase(b.getHost()) && a.getPort() == b.getPort();
+        } catch (Exception ignored) { return false; }
+    }
+
+    private boolean bridgeContextActive(WebView expected, int expectedNavigation, int expectedEpisode,
+            String expectedUrl, String expectedToken) {
+        return resumed && webCallbackActive(expected) && navigationGeneration == expectedNavigation
+            && episodeRequestGeneration == expectedEpisode && java.util.Objects.equals(expectedUrl, expected.getUrl())
+            && bridgeTokenSnifferGeneration == sniffer.generation()
+            && expectedToken != null && !expectedToken.isEmpty() && expectedToken.equals(bridgeToken);
+    }
+
+    private boolean webCallbackActive(WebView expected) {
+        return !destroying && !isFinishing() && !isDestroyed() && active == this && expected != null
+            && expected == web && expected.isAttachedToWindow();
+    }
+
+    private boolean isCurrentPage(WebView expected, String url, int generation) {
+        return navigationGeneration == generation && url != null
+            && java.util.Objects.equals(url, expected.getUrl());
     }
 
     // A WebView still attached to the window can't be destroyed: Chromium keeps it, and with it this activity.
     // Detach first, drop every callback that points back here, then destroy.
     @Override protected void onDestroy() {
+        destroying = true;
+        resumed = false;
+        cancelCaptureCallbacks();
+        cancelPageActionCallbacks();
+        episodeRequestGeneration++;
+        navigationGeneration++;
+        sniffer.invalidateCallbacks();
+        bridgeToken = "";
+        bridgeTokenSnifferGeneration = -1;
+        bridgeUrl = "";
         if (active == this) active = null;
         Warp.route(true);
         App.main.removeCallbacks(capture);
-        App.main.removeCallbacks(openingGiveUp);
-        if (fileCb != null) { fileCb.onReceiveValue(null); fileCb = null; }
+        cancelOpeningGiveUp();
+        App.main.removeCallbacks(waitedHandoff);
+        handoffWaiting = false;
+        pendingDownload = null;
+        storagePermissionRequestActive = false;
+        storagePermissionResultReady = false;
+        storagePermissionGranted = false;
+        cancelFileChooser();
+        cancelPageDialogs();
+        disposePopupProbes();
         if (fullscreen != null) chrome.onHideCustomView();
         if (pointer != null) pointer.release();
         web.stopLoading();
@@ -1631,14 +2552,19 @@ public class WebActivity extends Activity {
         EditText in = field(this, App.t(R.string.web_address), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         in.setText(web.getUrl());
         in.selectAll();
-        new AlertDialog.Builder(this).setTitle(App.t(R.string.web_go_to)).setView(box(this, in))
-            .setPositiveButton(App.t(R.string.web_go), (d, w) -> {
-                String s = in.getText().toString().trim();
-                if (s.isEmpty()) return;
-                if (!s.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) s = s.contains(".") && !s.contains(" ") ? "https://" + s : "https://duckduckgo.com/?q=" + Uri.encode(s);
-                web.loadUrl(s);
-            })
-            .setNegativeButton(android.R.string.cancel, null).show();
+        String expectedUrl = web.getUrl();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(App.t(R.string.web_go_to)).setView(box(this, in)).create();
+        PendingPageDialog pending = newPageDialog(web, expectedUrl, () -> { }, dialog);
+        if (pending == null) return;
+        dialog.setButton(DialogInterface.BUTTON_POSITIVE, App.t(R.string.web_go), (d, w) -> {
+            if (!pending.resolve()) return;
+            String s = in.getText().toString().trim();
+            if (s.isEmpty()) return;
+            if (!s.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) s = s.contains(".") && !s.contains(" ") ? "https://" + s : "https://duckduckgo.com/?q=" + Uri.encode(s);
+            if (webCallbackActive(web)) web.loadUrl(s);
+        });
+        dialog.setButton(DialogInterface.BUTTON_NEGATIVE, getString(android.R.string.cancel), (d, w) -> pending.cancel());
+        pending.show();
         in.requestFocus();
     }
 
@@ -1660,6 +2586,7 @@ public class WebActivity extends Activity {
     }
 
     void toast(String s) {
+        if (!resumed || destroying || isFinishing() || isDestroyed()) return;
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }

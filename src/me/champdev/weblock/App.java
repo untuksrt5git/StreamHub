@@ -47,7 +47,12 @@ public class App extends Application {
     /** The system is nearly out of memory, or we left the screen: decoded pictures go, they are on disk. */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) Home.images.evictAll();
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) {
+            // A low-memory warning may be the last callback before Android reclaims this process.
+            PlayerActivity activePlayer = PlayerActivity.current;
+            if (activePlayer != null) activePlayer.savePosition(true);
+            Home.images.evictAll();
+        }
     }
 
     @Override public void onCreate() {

@@ -70,11 +70,51 @@ jobs:
       - name: Test website control classification
         run: node test/roles.test.mjs
 
+      - name: Test streaming-site adapters
+        run: |
+          mkdir -p build/site-adapter-test
+          javac -d build/site-adapter-test test/stubs/android/net/Uri.java src/me/champdev/weblock/SiteAdapters.java test/SiteAdaptersTest.java
+          java -cp build/site-adapter-test me.champdev.weblock.SiteAdaptersTest
+
       - name: Test Nuvio network guard
         run: |
           mkdir -p build/network-guard-test
           javac -d build/network-guard-test src/me/champdev/weblock/NuvioNetworkGuard.java test/NuvioNetworkGuardTest.java
           java -cp build/network-guard-test me.champdev.weblock.NuvioNetworkGuardTest
+
+      - name: Test source index compatibility and diagnostics
+        run: |
+          set -e
+          mkdir -p build/index-test
+          JSON_JAR=build/index-test/json-20240303.jar
+          JSON_PATH=org/json/json/20240303/json-20240303.jar
+          download_maven_file() {
+            local path="$1" output="$2" base
+            for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+              if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL \
+                --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 45 \
+                "$base/$path" -o "$output"; then
+                return 0
+              fi
+              echo "Maven mirror failed for $path: $base" >&2
+            done
+            echo "::error::Unable to download Maven dependency from either Central mirror: $path"
+            return 1
+          }
+          download_maven_file "$JSON_PATH" "$JSON_JAR"
+          download_maven_file "$JSON_PATH.sha1" "$JSON_JAR.sha1"
+          EXPECTED_SHA1="$(tr -d '[:space:]' < "$JSON_JAR.sha1")"
+          printf '%s  %s\n' "$EXPECTED_SHA1" "$JSON_JAR" | sha1sum -c -
+          javac -cp "$JSON_JAR" -d build/index-test \
+            src/me/champdev/weblock/IndexManifest.java \
+            src/me/champdev/weblock/IndexFetchError.java \
+            src/me/champdev/weblock/SourcePayloadValidator.java \
+            test/IndexManifestTest.java \
+            test/IndexFetchErrorTest.java \
+            test/SourcePayloadValidatorTest.java
+          java -cp "build/index-test:$JSON_JAR" me.champdev.weblock.IndexManifestTest
+          java -cp "build/index-test:$JSON_JAR" me.champdev.weblock.IndexFetchErrorTest
+          java -cp "build/index-test:$JSON_JAR" me.champdev.weblock.SourcePayloadValidatorTest
 
       - name: Test download header policy
         run: |
@@ -113,8 +153,22 @@ jobs:
             "$ANDROID_HOME"/build-tools/35.0.0/apksigner verify --print-certs "$f" | grep -E "Signer #1 certificate (DN|SHA-256)"
           done
 
+      - name: Prepare versioned artifact name
+        shell: bash
+        run: |
+          set -euo pipefail
+          TV_APK="$(find . -maxdepth 1 -type f -name 'StreamHub-TV-v*.apk' -print -quit)"
+          if [[ -z "$TV_APK" ]]; then
+            echo "::error::Versioned StreamHub TV APK was not produced"
+            exit 1
+          fi
+          VERSIONED_NAME="$(basename "$TV_APK" .apk)"
+          ARTIFACT_NAME="${VERSIONED_NAME#StreamHub-TV-}-build${GITHUB_RUN_NUMBER}"
+          echo "APK artifact: $ARTIFACT_NAME"
+          echo "APK_ARTIFACT_NAME=$ARTIFACT_NAME" >> "$GITHUB_ENV"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: apks
+          name: ${{ env.APK_ARTIFACT_NAME }}
           path: StreamHub-*.apk
           if-no-files-found: error
