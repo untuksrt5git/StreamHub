@@ -88,6 +88,10 @@ public final class GeminiSubtitleActivity extends Activity {
         getWindow().setStatusBarColor(Color.BLACK);
         getWindow().setNavigationBarColor(Color.BLACK);
         inputFile = new File(getIntent().getStringExtra(EXTRA_INPUT) == null ? "" : getIntent().getStringExtra(EXTRA_INPUT));
+        try {
+            android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
+            Log.i("StreamHubGeminiFlow", "stage=webview_provider package=" + (provider == null ? "unknown" : safeLogToken(provider.packageName)) + " version=" + (provider == null ? "unknown" : safeLogToken(provider.versionName)));
+        } catch (Exception ignored) { logGeminiFlow("webview_provider", -1); }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(12), dp(8), dp(12), dp(8));
@@ -198,6 +202,7 @@ public final class GeminiSubtitleActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 pageCommitted = false;
+                logGeminiFlow("page_started", -1);
                 if (isGoogleAccountsUrl(url)) {
                     if (started && !finished) setStatus("Google Sign in terbuka. Selesaikan prosesnya di WebView ini…");
                 } else if (started && !finished) setStatus("Membuka halaman Chat Gemini…");
@@ -207,6 +212,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 pageCommitted = true;
                 if (url != null && url.startsWith("https://gemini.google.com/") && started && !finished) {
                     view.evaluateJavascript(AUTOMATION_JS, null);
+                    logGeminiFlow("page_loaded", -1);
                     setStatus("Chat Gemini siap dimuat. Mencari kolom pesan…");
                 }
             }
@@ -223,6 +229,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 }
                 if (isGeminiUrl(url)) {
                     view.evaluateJavascript(AUTOMATION_JS, null);
+                    logGeminiFlow("page_loaded", -1);
                     setStatus("Gemini terbuka. Menunggu kolom chat siap…");
                 }
             }
@@ -269,6 +276,11 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private int dp(float n) { return (int)(n * getResources().getDisplayMetrics().density + .5f); }
+
+    private static void logGeminiFlow(String stage, int value) {
+        if (!("webview_provider".equals(stage) || "page_started".equals(stage) || "page_loaded".equals(stage) || "page_ready".equals(stage) || "batch_prepared".equals(stage) || "editor_found".equals(stage) || "text_inserted".equals(stage) || "send_button_found".equals(stage) || "send_clicked".equals(stage) || "send_confirmed".equals(stage) || "answer_received".equals(stage) || "auth_blocked".equals(stage) || "automation_error".equals(stage))) return;
+        Log.i("StreamHubGeminiFlow", "stage=" + stage + (value >= 0 ? " value=" + value : ""));
+    }
 
     // Network diagnostics deliberately omit query strings, fragments, cookie values,
     // authorization values, and long opaque path segments.
@@ -544,6 +556,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 + payload.toString();
             waiting = true;
             invalidAttempts = 0;
+            logGeminiFlow("batch_prepared", end - batchAt);
             setStatus("Mengirim bagian " + (batchAt + 1) + "–" + end + " dari " + cues.size() + "…");
             web.evaluateJavascript("window.__shGeminiSend(" + JSONObject.quote(instruction) + "," + ANSWER_TIMEOUT_MS + ")", null);
         } catch (Exception e) { fail("Gagal menyiapkan batch: " + e.getMessage()); }
@@ -649,15 +662,20 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private final class GeminiBridge {
         @JavascriptInterface public void onReady() {
+            logGeminiFlow("page_ready", -1);
             runOnUiThread(() -> { if (started && !waiting && !finished) sendBatch(); });
         }
+        @JavascriptInterface public void onStage(String stage, int value) { logGeminiFlow(stage, value); }
         @JavascriptInterface public void onAnswer(String value) {
+            logGeminiFlow("answer_received", value == null ? 0 : value.length());
             runOnUiThread(() -> acceptAnswer(value));
         }
         @JavascriptInterface public void onBlocked(String reason) {
+            logGeminiFlow("auth_blocked", -1);
             runOnUiThread(() -> fail("Gemini menampilkan permintaan autentikasi: " + reason + " StreamHub menghentikan batch dan tidak akan melakukan login otomatis."));
         }
         @JavascriptInterface public void onError(String reason) {
+            logGeminiFlow("automation_error", -1);
             runOnUiThread(() -> fail("Gemini: " + reason));
         }
         @JavascriptInterface public void onProgress(String message) { setStatus(message); }
@@ -681,20 +699,20 @@ public final class GeminiSubtitleActivity extends Activity {
       + "const requiredAuthText=/(sign in to continue|sign in to keep chatting|sign in to use gemini|please sign in to continue|masuk untuk melanjutkan chat)/i;"
       + "const authGate=()=>{for(const d of deepAll('dialog,[role=dialog],[aria-modal=true]')){const t=norm(d.innerText||'');if(visible(d)&&!isFeaturePromo(d)&&requiredAuthText.test(t))return true;}return false;};"
       + "window.__shGeminiSend=async function(text,timeout){const ed=editor();if(!ed){StreamHubGemini.onError('Kolom pesan Gemini hilang sebelum batch dikirim.');return;}"
-      + "const before=answer();ed.focus();"
+      + "StreamHubGemini.onStage('editor_found',-1);const before=answer();ed.focus();"
       + "try{if(ed.isContentEditable){const sel=window.getSelection(),range=document.createRange();range.selectNodeContents(ed);sel.removeAllRanges();sel.addRange(range);document.execCommand('insertText',false,text);}"
       + "else{const p=Object.getPrototypeOf(ed),d=Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(ed,text);else ed.value=text;ed.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));}}catch(x){}"
       + "ed.dispatchEvent(new Event('change',{bubbles:true}));"
       + "let inserted=false;for(let n=0;n<24;n++){await sleep(250);if(norm(ed.innerText||ed.value)===norm(text)){inserted=true;break;}}"
       + "if(!inserted){StreamHubGemini.onError('Gemini tidak menerima input melalui editor. Teks tidak dipaksakan lewat perubahan DOM agar status internal chat tidak rusak.');return;}"
-      + "let btn=null;for(let n=0;n<32;n++){btn=sendButton();if(btn)break;await sleep(250);}"
+      + "StreamHubGemini.onStage('text_inserted',text.length);let btn=null;for(let n=0;n<32;n++){btn=sendButton();if(btn)break;await sleep(250);}"
       + "if(!btn){StreamHubGemini.onError('Teks sudah masuk, tetapi tombol Kirim Gemini tidak ditemukan. Tidak menjalankan Enter otomatis.');return;}"
-      + "StreamHubGemini.onProgress('Teks sudah masuk. Menekan tombol Kirim Gemini; memeriksa apakah editor dikosongkan atau jawaban mulai muncul…');"
+      + "StreamHubGemini.onStage('send_button_found',-1);StreamHubGemini.onProgress('Teks sudah masuk. Menekan tombol Kirim Gemini; memeriksa apakah editor dikosongkan atau jawaban mulai muncul…');StreamHubGemini.onStage('send_clicked',-1);"
       + "btn.click();const sentAt=Date.now();let accepted=false;while(Date.now()-sentAt<12000){await sleep(250);"
       + "if(authGate()){StreamHubGemini.onBlocked('Gemini menampilkan permintaan Sign in setelah pengiriman pesan.');return;}"
       + "const current=editor(),now=answer();if((!current||norm(current.innerText||current.value)==='')||(now&&now!==before)){accepted=true;break;}}"
       + "if(!accepted){StreamHubGemini.onError('Gemini belum mengonfirmasi pengiriman. Isi kolom dipertahankan dan batch tidak dilanjutkan.');return;}"
-      + "StreamHubGemini.onProgress('Batch terkirim. Menunggu jawaban Gemini…');"
+      + "StreamHubGemini.onStage('send_confirmed',-1);StreamHubGemini.onProgress('Batch terkirim. Menunggu jawaban Gemini…');"
       + "const start=Date.now();let last='',stable=0;while(Date.now()-start<timeout){await sleep(900);"
       + "if(authGate()){StreamHubGemini.onBlocked('Gemini meminta Sign in saat memproses chat.');return;}"
       + "const now=answer(),busy=generating();if(now&&now!==before){if(now===last)stable++;else{last=now;stable=0;}"
