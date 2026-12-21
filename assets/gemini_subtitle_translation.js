@@ -48,12 +48,24 @@
       if (!descriptor || !descriptor.set) throw new Error("Setter kolom pesan tidak tersedia.");
       descriptor.set.call(element, value);
     } else {
-      element.textContent = value;
+      // Use the editing command so Gemini's contenteditable framework receives
+      // a real editing transaction instead of only a DOM textContent mutation.
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      let inserted = false;
+      try { inserted = document.execCommand("insertText", false, value); } catch (_) {}
+      if (!inserted || editorText(element).trim() !== value.trim()) {
+        element.textContent = value;
+      }
     }
+    element.dispatchEvent(new InputEvent("beforeinput", {
+      bubbles: true, cancelable: true, inputType: "insertText", data: value
+    }));
     element.dispatchEvent(new InputEvent("input", {
-      bubbles: true,
-      inputType: "insertText",
-      data: value
+      bubbles: true, inputType: "insertText", data: value
     }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
   }
@@ -168,7 +180,7 @@
         }
       }
     }
-    return fallback;
+    return null;
   }
 
   function editorText(element) {
@@ -294,33 +306,70 @@
     return watch;
   }
 
-  function findSendButton() {
-    const candidates = [...document.querySelectorAll("button,[role='button'],[data-testid*='send'],[data-test-id*='send']")];
-    return candidates.find(button => {
-      if (!visible(button) || button.disabled || button.getAttribute("aria-disabled") === "true") return false;
-      const label = [
-        button.innerText || "",
-        button.textContent || "",
-        button.getAttribute("aria-label") || "",
-        button.getAttribute("data-tooltip") || "",
-        button.getAttribute("title") || "",
-        button.getAttribute("data-testid") || "",
-        button.getAttribute("data-test-id") || ""
-      ].join(" ");
-      return /send|kirim/i.test(label);
-    }) || null;
+  function findSendButton(editor) {
+    const form = editor && editor.closest ? editor.closest("form") : null;
+    const roots = form ? [form, document] : [document];
+    for (const root of roots) {
+      const candidates = [...root.querySelectorAll("button,[role='button'],[data-testid*='send'],[data-test-id*='send']")];
+      const found = candidates.find(button => {
+        if (!visible(button) || button.disabled || button.getAttribute("aria-disabled") === "true") return false;
+        const label = [
+          button.innerText || "", button.textContent || "",
+          button.getAttribute("aria-label") || "", button.getAttribute("data-tooltip") || "",
+          button.getAttribute("title") || "", button.getAttribute("data-testid") || "",
+          button.getAttribute("data-test-id") || "",
+          button.querySelector("mat-icon")?.textContent || "",
+          button.querySelector("svg")?.getAttribute("aria-label") || ""
+        ].join(" ").toLowerCase();
+        return /send|kirim|submit/.test(label) ||
+          button.matches("[data-testid*='send'],[data-test-id*='send']");
+      });
+      if (found) return found;
+      if (form) break;
+    }
+    return null;
   }
 
   async function clickSendWhenReady(editor, maxWaitMs = 30000) {
     const deadline = Date.now() + maxWaitMs;
+    let attemptedFallback = false;
     while (Date.now() < deadline) {
       if (isGenerating()) return true;
       const currentEditor = findEditor();
-      if (currentEditor && editorReady(currentEditor)) {
-        const button = findSendButton();
-        if (button && !button.disabled && button.getAttribute("aria-disabled") !== "true") {
+      if (currentEditor && editorReady(currentEditor) && editorText(currentEditor).trim()) {
+        const button = findSendButton(currentEditor);
+        if (button) {
           button.click();
-          return true;
+          // Do not report success solely because a click was dispatched.
+          const sentDeadline = Date.now() + 10000;
+          while (Date.now() < sentDeadline) {
+            if (isGenerating()) return true;
+            if (!editorReady(findEditor()) || !editorText(findEditor()).trim()) return true;
+            await new Promise(resolve => setTimeout(resolve, 250));
+          }
+        }
+        if (!attemptedFallback) {
+          attemptedFallback = true;
+          const form = currentEditor.closest ? currentEditor.closest("form") : null;
+          if (form && typeof form.requestSubmit === "function") {
+            try { form.requestSubmit(); } catch (_) {}
+          } else {
+            currentEditor.dispatchEvent(new KeyboardEvent("keydown", {
+              key: "Enter", code: "Enter", keyCode: 13, which: 13,
+              bubbles: true, cancelable: true
+            }));
+            currentEditor.dispatchEvent(new KeyboardEvent("keyup", {
+              key: "Enter", code: "Enter", keyCode: 13, which: 13,
+              bubbles: true, cancelable: true
+            }));
+          }
+          const sentDeadline = Date.now() + 10000;
+          while (Date.now() < sentDeadline) {
+            if (isGenerating()) return true;
+            const fresh = findEditor();
+            if (!editorReady(fresh) || !editorText(fresh).trim()) return true;
+            await new Promise(resolve => setTimeout(resolve, 250));
+          }
         }
       }
       await new Promise(resolve => setTimeout(resolve, 350));
