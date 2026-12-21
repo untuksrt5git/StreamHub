@@ -26,7 +26,6 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -48,7 +47,6 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Cue> cues = new ArrayList<>();
-    private final List<String> translated = new ArrayList<>();
     private WebView web;
     private TextView status;
     private ProgressBar progress;
@@ -106,7 +104,6 @@ public final class GeminiSubtitleActivity extends Activity {
                 if (isFinishing() || isDestroyed() || finished) return;
                 inputFile = parsedFile;
                 cues.addAll(parsedCues);
-                for (Cue cue : cues) translated.add(null);
                 status.setText("Menyiapkan Gemini… · " + cues.size() + " dialog");
                 initializeGeminiWebView();
             });
@@ -282,76 +279,13 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private void onBridgeMessage(String raw) {
-        Log.i("StreamHubGeminiFlow", "stage=bridge_message bytes=" + (raw == null ? 0 : raw.length()));
+        Log.i("StreamHubGeminiFlow", "stage=bridge_status bytes=" + (raw == null ? 0 : raw.length()));
         try {
             JSONObject message = new JSONObject(raw);
-            String type = message.optString("type", "");
-            if ("status".equals(type)) {
-                String value = message.optString("message", "Gemini sedang bekerja…");
-                runOnUiThread(() -> { if (!finished && status != null) status.setText(value); });
-                return;
-            }
-            if (!"finished".equals(type)) return;
-            String result = message.optString("result", "");
-            String state = message.optString("status", "");
-            String error = message.optString("error", "");
-            runOnUiThread(() -> {
-                if (finished) return;
-                taskSent = false;
-                if (!"completed".equals(state)) {
-                    fail(error.isEmpty() ? "Gemini gagal menyelesaikan terjemahan (" + state + ")." : error);
-                    return;
-                }
-                if (!acceptBatch(result)) { fail("Jawaban Gemini tidak valid: ID dialog atau jumlah hasil tidak cocok. File asli tetap aman."); return; }
-                batchStart = Math.min(cues.size(), batchStart + BATCH_SIZE);
-                if (batchStart < cues.size()) dispatchBatch(); else saveTranslated();
-            });
+            if (!"status".equals(message.optString("type", ""))) return;
+            String value = message.optString("message", "Menyiapkan Gemini…");
+            runOnUiThread(() -> { if (!finished && status != null) status.setText(value); });
         } catch (Exception ignored) { }
-    }
-
-    private boolean acceptBatch(String raw) {
-        try {
-            JSONArray array = new JSONArray(raw);
-            int expected = Math.min(BATCH_SIZE, cues.size() - batchStart);
-            if (array.length() != expected) return false;
-            boolean[] seen = new boolean[expected];
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject item = array.getJSONObject(i);
-                int id = item.optInt("i", -1);
-                String text = item.optString("t", "").trim();
-                if (id <= batchStart || id > batchStart + expected || text.isEmpty()) return false;
-                int local = id - batchStart - 1;
-                if (seen[local]) return false;
-                seen[local] = true;
-                translated.set(id - 1, text);
-            }
-            for (boolean value : seen) if (!value) return false;
-            return true;
-        } catch (Exception e) { return false; }
-    }
-
-    private void saveTranslated() {
-        try {
-            StringBuilder output = new StringBuilder();
-            for (int i = 0; i < cues.size(); i++) {
-                Cue cue = cues.get(i);
-                if (i > 0) output.append("\n\n");
-                output.append(cue.number).append('\n').append(cue.timing).append('\n').append(translated.get(i));
-            }
-            File dir = new File(getCacheDir(), "gemini-translated");
-            if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
-            String base = inputFile.getName().replaceFirst("(?i)\\.srt$", "");
-            File out = new File(dir, base + ".id.srt");
-            try (FileOutputStream stream = new FileOutputStream(out)) {
-                stream.write(output.toString().getBytes(StandardCharsets.UTF_8));
-                stream.flush();
-                stream.getFD().sync();
-            }
-            finished = true;
-            status.setText("Terjemahan selesai · " + cues.size() + " dialog. Memasang subtitle…");
-            setResult(RESULT_OK, getIntent().putExtra(RESULT_FILE, out.getCanonicalPath()));
-            main.postDelayed(this::finish, 700);
-        } catch (Exception e) { fail(e.getMessage() == null ? "Gagal menyimpan subtitle terjemahan." : e.getMessage()); }
     }
 
     private void fail(String message) {
