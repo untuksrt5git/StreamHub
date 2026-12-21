@@ -72,15 +72,13 @@
 
   let responseWatch = null;
 
-  function readLastAnswer() {
-    // Prefer the complete latest model-response over nested fragments.
-    const modelResponses = [...document.querySelectorAll("model-response")].filter(visible);
-    if (modelResponses.length) {
-      const latest = modelResponses[modelResponses.length - 1];
-      const value = (latest.innerText || latest.textContent || "").trim();
-      if (value) return value;
-    }
+  function readLastAnswer(previousAnswer) {
+    // During a correction, Gemini may leave an older <model-response> mounted
+    // while rendering the new answer in a different response container. Prefer
+    // the newest visible candidate that actually changed since the prompt send.
+    const previous = typeof previousAnswer === "string" ? previousAnswer : null;
     const selectors = [
+      "model-response",
       "message-content",
       "[data-test-id*='model-response']",
       ".model-response-text",
@@ -88,15 +86,17 @@
       ".markdown-main-panel",
       "structured-content"
     ];
+    let unchanged = "";
     for (const selector of selectors) {
       const nodes = [...document.querySelectorAll(selector)].filter(visible);
-      if (nodes.length) {
-        const latest = nodes[nodes.length - 1];
-        const value = (latest.innerText || latest.textContent || "").trim();
-        if (value) return value;
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const value = (nodes[i].innerText || nodes[i].textContent || "").trim();
+        if (!value) continue;
+        if (unchanged === "") unchanged = value;
+        if (previous === null || value !== previous) return value;
       }
     }
-    return "";
+    return unchanged;
   }
 
   function isGenerating() {
@@ -294,7 +294,7 @@
 
       if (!watch.submitted) return;
       const generating = isGenerating();
-      const answer = readLastAnswer();
+      const answer = readLastAnswer(watch.previousAnswer);
       if (answer && answer !== watch.previousAnswer) {
         if (answer === watch.lastAnswer) watch.stableCount++;
         else {
