@@ -137,11 +137,11 @@
       const ch = value[i];
       if (inString) {
         if (escaped) { output += ch; escaped = false; continue; }
-        if (ch === "\\\\") { output += ch; escaped = true; continue; }
+        if (ch === "\\") { output += ch; escaped = true; continue; }
         if (ch === '"') { output += ch; inString = false; continue; }
-        if (ch === "\n") { output += "\\\\n"; continue; }
-        if (ch === "\r") { output += "\\\\r"; continue; }
-        if (ch === "\t") { output += "\\\\t"; continue; }
+        if (ch === "\n") { output += "\\n"; continue; }
+        if (ch === "\r") { output += "\\r"; continue; }
+        if (ch === "\t") { output += "\\t"; continue; }
       } else if (ch === '"') {
         inString = true;
       }
