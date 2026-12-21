@@ -12,6 +12,8 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebChromeClient;
+import android.webkit.ConsoleMessage;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -178,6 +180,12 @@ public final class GeminiSubtitleActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 Log.i("StreamHubGeminiFlow", "stage=page_started url=" + url);
+                logWebViewState("page_started");
+            }
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                Log.e("StreamHubGeminiFlow", "stage=render_process_gone didCrash=" + detail.didCrash()
+                    + " priority=" + detail.rendererPriorityAtExit());
+                return false;
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
@@ -200,14 +208,36 @@ public final class GeminiSubtitleActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) {
                 Log.i("StreamHubGeminiFlow", "stage=page_finished url=" + url);
+                logWebViewState("page_finished");
+                diagnoseGeminiEditor("page_finished");
                 if (finished || !bridgeInstalled || !isGeminiUrl(url)) return;
                 Log.i("StreamHubGeminiFlow", "stage=guest_bridge_poll_begin");
                 status.setText("Gemini terbuka. Memeriksa akses tamu…");
                 main.postDelayed(() -> waitForBridge(0), 700);
             }
         });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView view, int newProgress) {
+                Log.i("StreamHubGeminiFlow", "stage=web_progress value=" + newProgress);
+            }
+            @Override public boolean onConsoleMessage(ConsoleMessage message) {
+                if (message != null) {
+                    Log.i("StreamHubGeminiFlow", "stage=web_console level=" + message.messageLevel()
+                        + " line=" + message.lineNumber() + " source=" + message.sourceId()
+                        + " message=" + message.message());
+                }
+                return false;
+            }
+            @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture,
+                    android.os.Message resultMsg) {
+                Log.w("StreamHubGeminiFlow", "stage=popup_requested dialog=" + dialog
+                    + " userGesture=" + userGesture + " action=not_opened");
+                return false;
+            }
+        });
         web.loadUrl(GEMINI_URL);
         Log.i("StreamHubGeminiFlow", "stage=webview_load_requested url=" + GEMINI_URL);
+        logWebViewState("load_requested");
     }
 
     private boolean isGeminiUrl(String value) {
@@ -272,7 +302,11 @@ public final class GeminiSubtitleActivity extends Activity {
         if (attempt == 0 || attempt % 10 == 0) Log.i("StreamHubGeminiFlow", "stage=bridge_wait attempt=" + attempt);
         web.evaluateJavascript("!!(window.__STREAMHUB_GEMINI_TRANSLATION_READY__&&window.StreamHubGeminiTranslation)", value -> {
             if (finished || taskSent) return;
-            if ("true".equals(value)) { Log.i("StreamHubGeminiFlow", "stage=bridge_ready"); dispatchBatch(); }
+            if ("true".equals(value)) {
+                Log.i("StreamHubGeminiFlow", "stage=bridge_ready");
+                diagnoseGeminiEditor("bridge_ready");
+                dispatchBatch();
+            }
             else main.postDelayed(() -> waitForBridge(attempt + 1), 500);
         });
     }
@@ -296,7 +330,41 @@ public final class GeminiSubtitleActivity extends Activity {
         Log.i("StreamHubGeminiFlow", "stage=manual_prompt_prepare start=" + batchStart + " end=" + end);
         status.setText("Menyiapkan prompt pertama · dialog " + (batchStart + 1) + "–" + end
             + " dari " + cues.size() + ". Setelah terisi, tekan Kirim secara manual di Gemini.");
-        web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", null);
+        Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_call start=" + batchStart + " end=" + end);
+        web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", value -> {
+            Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result="
+                + (value == null ? "null" : value));
+            diagnoseGeminiEditor("after_prompt_prepare");
+        });
+    }
+
+    private void logWebViewState(String stage) {
+        if (web == null) return;
+        web.post(() -> {
+            if (web == null) return;
+            android.graphics.drawable.Drawable bg = web.getBackground();
+            Log.i("StreamHubGeminiFlow", "stage=webview_state point=" + stage
+                + " width=" + web.getWidth() + " height=" + web.getHeight()
+                + " visibility=" + web.getVisibility() + " attached=" + web.isAttachedToWindow()
+                + " alpha=" + web.getAlpha() + " progress=" + web.getProgress()
+                + " background=" + (bg == null ? "null" : bg.getClass().getSimpleName())
+                + " x=" + web.getX() + " y=" + web.getY());
+        });
+    }
+
+    private void diagnoseGeminiEditor(String point) {
+        if (web == null || finished) return;
+        final String js = "(()=>{const all=[...document.querySelectorAll('[contenteditable=true],textarea,input,[role=textbox]')];"
+            + "const visible=all.filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);"
+            + "return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'});"
+            + "const enabled=visible.filter(e=>!e.disabled&&e.getAttribute('aria-disabled')!=='true');"
+            + "return JSON.stringify({readyState:document.readyState,body:!!document.body,"
+            + "candidates:all.length,visible:visible.length,enabled:enabled.length,"
+            + "contenteditable:document.querySelectorAll('[contenteditable=true]').length,"
+            + "textareas:document.querySelectorAll('textarea').length,"
+            + "roleTextboxes:document.querySelectorAll('[role=textbox]').length})})()";
+        web.evaluateJavascript(js, value -> Log.i("StreamHubGeminiFlow",
+            "stage=editor_diagnostic point=" + point + " result=" + value));
     }
 
     private void onBridgeMessage(String raw) {
