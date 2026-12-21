@@ -3819,10 +3819,18 @@ public class PlayerActivity extends Activity {
             say("Uji Gemini saat ini menerima SRT; file asli tetap tersedia");
             return;
         }
+        android.util.Log.i("StreamHubGeminiFlow", "stage=player_launch file=" + source.getName()
+            + " bytes=" + source.length() + " generation=" + expectedGeneration);
         Intent intent = new Intent(this, GeminiSubtitleActivity.class)
             .putExtra(GeminiSubtitleActivity.EXTRA_FILE, source.getAbsolutePath())
             .putExtra(GeminiSubtitleActivity.EXTRA_LABEL, activeSubtitleLabel);
-        try { startActivityForResult(intent, REQ_GEMINI_TRANSLATE); }
+        try {
+            startActivityForResult(intent, REQ_GEMINI_TRANSLATE);
+            android.util.Log.i("StreamHubGeminiFlow", "stage=player_launch_ok");
+        } catch (Exception e) {
+            android.util.Log.e("StreamHubGeminiFlow", "stage=player_launch_failed", e);
+            say("Tidak dapat membuka penerjemah Gemini");
+        }
         catch (Exception e) { say("Tidak dapat membuka penerjemah Gemini"); }
     }
 
