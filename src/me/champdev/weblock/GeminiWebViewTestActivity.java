@@ -269,8 +269,14 @@ public final class GeminiWebViewTestActivity extends Activity {
                     return true;
                 }
                 if (v == mainWeb) {
-                    webContainer.removeView(mainWeb);
-                    try { mainWeb.destroy(); } catch (Exception ignored) {}
+                    WebView dead = mainWeb;
+                    webContainer.removeView(dead);
+                    webContainer.post(() -> {
+                        try { dead.destroy(); }
+                        catch (Exception e) {
+                            log("stage=main_deferred_destroy_error type=" + e.getClass().getSimpleName());
+                        }
+                    });
                     mainWeb = createWebView(false);
                     webContainer.addView(mainWeb, 0, new FrameLayout.LayoutParams(-1, -1));
                     loadSiteUrl(mainWeb, HOME);
