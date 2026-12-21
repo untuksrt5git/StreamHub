@@ -61,8 +61,14 @@
   let responseWatch = null;
 
   function readLastAnswer() {
+    // Prefer the complete latest model-response over nested fragments.
+    const modelResponses = [...document.querySelectorAll("model-response")].filter(visible);
+    if (modelResponses.length) {
+      const latest = modelResponses[modelResponses.length - 1];
+      const value = (latest.innerText || latest.textContent || "").trim();
+      if (value) return value;
+    }
     const selectors = [
-      "model-response",
       "message-content",
       "[data-test-id*='model-response']",
       ".model-response-text",
@@ -70,23 +76,15 @@
       ".markdown-main-panel",
       "structured-content"
     ];
-    const candidates = new Set();
     for (const selector of selectors) {
-      for (const node of document.querySelectorAll(selector)) {
-        if (!visible(node)) continue;
-        const text = (node.innerText || node.textContent || "").trim();
-        if (text) candidates.add(node);
+      const nodes = [...document.querySelectorAll(selector)].filter(visible);
+      if (nodes.length) {
+        const latest = nodes[nodes.length - 1];
+        const value = (latest.innerText || latest.textContent || "").trim();
+        if (value) return value;
       }
     }
-    const ordered = [...candidates].sort((a, b) => {
-      if (a === b) return 0;
-      const relation = a.compareDocumentPosition(b);
-      if (relation & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
-      if (relation & Node.DOCUMENT_POSITION_PRECEDING) return 1;
-      return 0;
-    });
-    const last = ordered[ordered.length - 1];
-    return last ? (last.innerText || last.textContent || "").trim() : "";
+    return "";
   }
 
   function isGenerating() {
