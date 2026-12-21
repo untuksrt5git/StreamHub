@@ -309,14 +309,15 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private static String safeLogToken(String value) {
         if (value == null) return "unknown";
-        return value.replaceAll("[^A-Za-z0-9 _.-]", "_").substring(0, Math.min(80, value.length()));
+        String clean = value.replaceAll("[^A-Za-z0-9 _.-]", "_");
+        return clean.substring(0, Math.min(80, clean.length()));
     }
 
     private static String redactDiagnosticText(String value) {
         if (value == null) return "unknown";
-        return value.replaceAll("https?://[^\\s\\\"']+", "[url]")
-            .replaceAll("(?i)(cookie|authorization|token|session)=?[^\\s,;]*", "$1=[redacted]")
-            .substring(0, Math.min(240, value.length()));
+        String clean = value.replaceAll("https?://[^\\s\\\"']+", "[url]")
+            .replaceAll("(?i)(cookie|authorization|token|session)=?[^\\s,;]*", "$1=[redacted]");
+        return clean.substring(0, Math.min(240, clean.length()));
     }
 
 
