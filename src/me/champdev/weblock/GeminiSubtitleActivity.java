@@ -47,7 +47,7 @@ public final class GeminiSubtitleActivity extends Activity {
     static final String EXTRA_LABEL = "gemini_subtitle_label";
     static final String RESULT_FILE = "gemini_translated_file";
     static final int BATCH_SIZE = 50;
-    static final int MIN_BATCH_SIZE = 5;
+    static final int MIN_BATCH_SIZE = 1;
     static final int MAX_AUTOMATIC_CORRECTIONS = 1;
     static final int MAX_MINIMUM_BATCH_CORRECTIONS = 3;
     static final String GEMINI_URL = "https://gemini.google.com/app";
@@ -645,7 +645,8 @@ public final class GeminiSubtitleActivity extends Activity {
                 int previousSize = currentBatchSize;
                 currentBatchSize = currentBatchSize > 30 ? 30
                     : currentBatchSize > 20 ? 20
-                    : currentBatchSize > 10 ? 10 : MIN_BATCH_SIZE;
+                    : currentBatchSize > 10 ? 10
+                    : currentBatchSize > 5 ? 5 : MIN_BATCH_SIZE;
                 correctionAttempts = 0;
                 taskSent = false;
                 activeTaskId = null;
