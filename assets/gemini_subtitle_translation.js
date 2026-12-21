@@ -320,20 +320,8 @@
     try {
       fillEditor(editor, prompt);
       const watch = armResponseWatch(task, editor, prompt, previousAnswer);
-      const sendDeadline = Date.now() + 5000;
-      let send = null;
-      while (Date.now() < sendDeadline) {
-        send = findSendButton();
-        if (send) break;
-        await new Promise(resolve => setTimeout(resolve, 200));
-      }
-      if (!send) {
-        stopResponseWatch(watch);
-        sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
-          message: "Tombol/area Kirim Gemini belum siap. Prompt tetap di editor dan tidak dikirim." });
-        return false;
-      }
       // Semi-manual flow: StreamHub prepares the prompt, but the user submits it.
+      // Do not require a particular Gemini button label or selector to be present.
       // The watcher observes the user's action and then handles the completed answer.
       status("Prompt batch sudah terisi. Periksa isinya, lalu tekan Kirim di Gemini. StreamHub tidak menekan tombol Kirim.");
       sendBridgeMessage({ type: "status", taskId: String(task.taskId),
@@ -393,18 +381,6 @@
 
       try {
         fillEditor(editor, prompt);
-        const sendDeadline = Date.now() + 30000;
-        let send = null;
-        while (Date.now() < sendDeadline) {
-          send = findSendButton();
-          if (send && !send.disabled && send.getAttribute("aria-disabled") !== "true") break;
-          await new Promise(resolve => setTimeout(resolve, 300));
-        }
-        if (!send || send.disabled || send.getAttribute("aria-disabled") === "true") {
-          sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
-            message: "Tombol Kirim Gemini belum aktif setelah instruksi perbaikan diisi." });
-          return;
-        }
         const watch = armResponseWatch({ taskId, phase: "correction" }, editor, prompt, previousAnswer);
         status("Instruksi koreksi sudah terisi. Tekan Kirim secara manual di Gemini setelah memeriksa prompt.");
         sendBridgeMessage({ type: "status", taskId, message: "Instruksi koreksi siap. Tekan Kirim manual; StreamHub akan menunggu dan memvalidasi jawabannya." });
