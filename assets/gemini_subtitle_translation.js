@@ -172,9 +172,9 @@
       if (watch.submitted || responseWatch !== watch) return;
       watch.submitted = true;
       watch.submittedAt = Date.now();
-      status("Kirim manual terdeteksi. Menunggu jawaban Gemini…");
-      sendBridgeMessage({ type: "status", taskId: watch.taskId, message: "Gemini sedang menyusun jawaban. StreamHub menunggu hasil tanpa menekan tombol apa pun." });
-      console.info("[StreamHubGemini] manual_submit_detected", reason);
+      status("Prompt terkirim. Menunggu jawaban Gemini…");
+      sendBridgeMessage({ type: "status", taskId: watch.taskId, message: "Gemini sedang menyusun jawaban. StreamHub menunggu hasil." });
+      console.info("[StreamHubGemini] prompt_submitted", reason);
     };
 
     watch.onClick = event => {
@@ -236,15 +236,32 @@
         sendBridgeMessage({ type: "status", taskId: watch.taskId, message: "Waktu tunggu jawaban Gemini habis. Tidak ada pengiriman ulang otomatis." });
       }
     }, 900);
+    watch.markSubmitted = markSubmitted;
+    return watch;
+  }
+
+  function findSendButton() {
+    const candidates = [...document.querySelectorAll("button,[role='button']")];
+    return candidates.find(button => {
+      if (!visible(button) || button.disabled || button.getAttribute("aria-disabled") === "true") return false;
+      const label = [
+        button.innerText || "",
+        button.textContent || "",
+        button.getAttribute("aria-label") || "",
+        button.getAttribute("data-tooltip") || "",
+        button.getAttribute("title") || ""
+      ].join(" ");
+      return /send|kirim/i.test(label);
+    }) || null;
   }
 
   async function prepare(task) {
-    if (!task || !Array.isArray(task.items) || !task.items.length) {
-      status("Data prompt pertama kosong atau tidak valid.");
-      return;
+    if (!task || !task.taskId || !Array.isArray(task.items) || !task.items.length) {
+      status("Data batch kosong atau tidak valid.");
+      return false;
     }
 
-    status("Menunggu kolom pesan Gemini siap. Tidak ada prompt yang dikirim otomatis.");
+    status("Menunggu kolom pesan Gemini siap untuk pengiriman otomatis…");
     const deadline = Date.now() + 30000;
     let editor = null;
     while (Date.now() < deadline) {
@@ -254,8 +271,9 @@
     }
 
     if (!editorReady(editor)) {
-      status("Kolom pesan Gemini belum siap. Tidak ada prompt yang dikirim.");
-      return;
+      status("Kolom pesan Gemini belum siap. Batch tidak dikirim.");
+      sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Editor Gemini belum siap; batch belum dikirim." });
+      return false;
     }
 
     const prompt = String(task.prompt || "") +
@@ -265,15 +283,80 @@
 
     try {
       fillEditor(editor, prompt);
-      armResponseWatch(task, editor, prompt, previousAnswer);
-      status("Prompt batch siap. Tekan Kirim secara manual. Setelah Gemini menjawab, StreamHub akan membaca dan memvalidasi JSON; tidak ada klik Kirim otomatis.");
-      sendBridgeMessage({ type: "status", taskId: String(task.taskId || ""), message: "Prompt siap. Silakan tekan Kirim secara manual; StreamHub menunggu jawaban." });
+      const watch = armResponseWatch(task, editor, prompt, previousAnswer);
+      const sendDeadline = Date.now() + 5000;
+      let send = null;
+      while (Date.now() < sendDeadline) {
+        send = findSendButton();
+        if (send) break;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      if (send) {
+        send.click();
+        watch.markSubmitted("streamhub_automatic_batch_send");
+        console.info("[StreamHubGemini] automatic_batch_sent", task.taskId);
+        status("Batch dikirim otomatis. Menunggu jawaban Gemini…");
+        sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Batch dikirim otomatis. Menunggu jawaban Gemini." });
+        return true;
+      }
+
+      status("Prompt sudah disiapkan, tetapi tombol Kirim otomatis tidak ditemukan. Anda dapat menekan Kirim secara manual; StreamHub tetap akan membaca jawabannya.");
+      sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Tombol Kirim tidak ditemukan. Tekan Kirim manual; pemantauan jawaban tetap aktif." });
+      return false;
     } catch (error) {
-      status("Gagal mengisi kolom pesan: " + (error && error.message || String(error)));
+      status("Gagal menyiapkan batch: " + (error && error.message || String(error)));
+      sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Gagal menyiapkan batch: " + (error && error.message || String(error)) });
+      return false;
     }
   }
 
-  window.StreamHubGeminiTranslation = { prepare };
+  function prepareCorrection(correction) {
+    if (!correction || !correction.taskId || !Array.isArray(correction.items) || !correction.items.length)
+      return false;
+    const editor = findEditor();
+    if (!editorReady(editor)) {
+      status("Kolom Gemini belum siap untuk perbaikan otomatis.");
+      return false;
+    }
+
+    const source = JSON.stringify(correction.items, null, 2);
+    const previousAnswer = readLastAnswer();
+    const prompt =
+      "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Jawaban sebelumnya gagal validasi di StreamHub. " +
+      "Kembalikan hanya JSON array yang benar.\n\n" +
+      "KESALAHAN VALIDASI: " + String(correction.validationError || "Format jawaban tidak sesuai.") + "\n\n" +
+      "ATURAN WAJIB: keluarkan HANYA satu JSON array valid, tanpa Markdown, tanpa code fence, tanpa pembuka atau penjelasan. " +
+      "Array harus berisi tepat " + correction.items.length + " objek. Setiap objek mempunyai dua kunci: i dan t. " +
+      "Nilai i harus sama persis dengan setiap ID sumber, tidak boleh hilang, ganda, ditambah, atau diubah. " +
+      "Nilai t harus berisi terjemahan Bahasa Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh.\n\n" +
+      "JAWABAN SEBELUMNYA YANG GAGAL (jangan salin format yang salah):\n" +
+      String(correction.previousAnswer || "").slice(0, 60000) + "\n\n" +
+      "DATA SUMBER YANG BENAR (" + correction.items.length + " dialog):\n" + source + "\n\n" +
+      "Keluarkan JSON array lengkap yang benar sekarang.";
+    try {
+      fillEditor(editor, prompt);
+      const watch = armResponseWatch(
+        { taskId: String(correction.taskId) }, editor, prompt, previousAnswer
+      );
+      const send = findSendButton();
+      if (send) {
+        send.click();
+        watch.markSubmitted("streamhub_automatic_correction_send");
+        console.info("[StreamHubGemini] automatic_correction_sent", correction.taskId);
+        status("Permintaan perbaikan dikirim otomatis. Menunggu jawaban Gemini…");
+        return true;
+      }
+      status("Instruksi perbaikan sudah diisi. Tombol Kirim tidak ditemukan; tekan Kirim manual agar StreamHub dapat memvalidasi ulang.");
+      sendBridgeMessage({ type: "status", taskId: String(correction.taskId), message: "Instruksi perbaikan siap; tombol Kirim tidak ditemukan. Tekan Kirim manual." });
+      return false;
+    } catch (error) {
+      status("Gagal menyiapkan perbaikan otomatis: " + (error && error.message || String(error)));
+      console.error("[StreamHubGemini] correction_send_failed", error);
+      return false;
+    }
+  }
+
+  window.StreamHubGeminiTranslation = { prepare, prepareCorrection };
   window.__STREAMHUB_GEMINI_TRANSLATION_READY__ = true;
-  status("Mode manual aktif: hanya persiapan prompt pertama.");
+  status("Mode otomatis aktif: batch dan perbaikan JSON akan dikirim otomatis.");
 })();
