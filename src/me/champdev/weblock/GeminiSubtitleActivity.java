@@ -610,7 +610,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 char ch = text.charAt(i);
                 if (inString) {
                     if (escaped) escaped = false;
-                    else if (ch == '\\\\') escaped = true;
+                    else if (ch == '\\') escaped = true;
                     else if (ch == '"') inString = false;
                     continue;
                 }
@@ -638,11 +638,11 @@ public final class GeminiSubtitleActivity extends Activity {
             String translated = translatedTexts[i];
             if (translated == null || translated.trim().isEmpty())
                 throw new IllegalStateException("Dialog " + (i + 1) + " belum diterjemahkan.");
-            if (i > 0) srt.append("\\n\\n");
+            if (i > 0) srt.append("\n\n");
             Cue cue = cues.get(i);
-            srt.append(cue.number).append('\\n')
-                .append(cue.timing).append('\\n')
-                .append(translated.replace("\\r\\n", "\\n").replace('\\r', '\\n').trim());
+            srt.append(cue.number).append('\n')
+                .append(cue.timing).append('\n')
+                .append(translated.replace("\r\n", "\n").replace('\r', '\n').trim());
         }
 
         File directory = new File(getCacheDir(), "gemini-translated");
