@@ -703,9 +703,9 @@ public final class GeminiSubtitleActivity extends Activity {
                 int slot = id - batchStart - 1;
                 if (seen[slot]) throw new IllegalArgumentException("ID dialog duplikat: " + id + ".");
                 String value = item.optString("t", "")
-                    .replace("\\\\r\\\\n", "\\n")
-                    .replace("\\\\n", "\\n")
-                    .replace("\\\\r", "\\n")
+                    .replace("\\r\\n", "\n")
+                    .replace("\\n", "\n")
+                    .replace("\\r", "\n")
                     .trim();
                 if (value.isEmpty()) throw new IllegalArgumentException("Terjemahan dialog " + id + " kosong.");
                 seen[slot] = true;
