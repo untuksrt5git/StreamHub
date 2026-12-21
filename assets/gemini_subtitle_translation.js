@@ -237,7 +237,6 @@
       submittedAt: 0,
       lastAnswer: "",
       stableCount: 0,
-      idleCount: 0,
       timer: null,
       onClick: null,
       onKeyDown: null,
@@ -295,9 +294,6 @@
 
       if (!watch.submitted) return;
       const generating = isGenerating();
-      if (generating) watch.idleCount = 0;
-      else watch.idleCount++;
-
       const answer = readLastAnswer();
       if (answer && answer !== watch.previousAnswer) {
         if (answer === watch.lastAnswer) watch.stableCount++;
@@ -306,28 +302,20 @@
           watch.stableCount = 0;
         }
         const json = extractCompleteJsonArray(answer, watch.items);
-        // A structurally complete response can be forwarded after a short quiet
-        // window. An invalid/incomplete snapshot is not a final answer yet:
-        // Gemini can pause briefly while continuing to stream. Keep observing it
-        // for at least ~27 seconds of unchanged content and ~11 seconds of idle
-        // UI before allowing Java validation/correction to run.
-        const validReady = !!json && watch.stableCount >= 8 && watch.idleCount >= 8;
-        const invalidReady = !json && watch.stableCount >= 30 && watch.idleCount >= 12;
-        if (validReady || invalidReady) {
+        // Keep the previously working response-detection threshold. Both valid
+        // and invalid answers must reach native validation; otherwise a stale or
+        // overly strict idle counter can leave the task waiting indefinitely.
+        if (watch.stableCount >= 8 && !generating) {
           console.info("[StreamHubGemini] response_candidate_ready", JSON.stringify({
             phase: watch.phase,
             answerLength: answer.length,
             jsonValid: !!json,
             stableMs: watch.stableCount * 900,
-            idleMs: watch.idleCount * 900,
             generating
           }));
           stopResponseWatch(watch);
-          const resultText = json || answer;
-          status(json
-            ? "Jawaban Gemini selesai. Mengirim hasil ke StreamHub untuk validasi…"
-            : "Jawaban Gemini berhenti berubah. Memeriksa hasil sebelum meminta perbaikan…");
-          sendBridgeMessage({ type: "answer", phase: watch.phase, taskId: watch.taskId, text: resultText });
+          status("Jawaban Gemini selesai. Mengirim hasil ke StreamHub untuk validasi…");
+          sendBridgeMessage({ type: "answer", phase: watch.phase, taskId: watch.taskId, text: json || answer });
           return;
         }
       }
