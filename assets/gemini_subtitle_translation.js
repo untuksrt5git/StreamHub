@@ -57,34 +57,24 @@
     element.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function readiness() {
-    const all = [...document.querySelectorAll(
-      'rich-textarea [contenteditable="true"],[contenteditable="true"][role="textbox"],textarea'
-    )];
-    const candidates = all.filter(editorReady);
-    return {
-      readyState: document.readyState,
-      body: !!document.body,
-      candidates: all.length,
-      visibleEnabled: candidates.length,
-      ready: document.readyState !== "loading" && !!document.body && candidates.length > 0
-    };
-  }
-
-  function isEditorReady() {
-    return readiness().ready;
-  }
-
-  function prepare(task) {
+  async function prepare(task) {
     if (!task || !Array.isArray(task.items) || !task.items.length) {
       status("Data prompt pertama kosong atau tidak valid.");
-      return false;
+      return;
     }
 
-    const editor = findEditor();
-    if (!editorReady(editor) || document.readyState === "loading" || !document.body) {
+    status("Menunggu kolom pesan Gemini siap. Tidak ada prompt yang dikirim otomatis.");
+    const deadline = Date.now() + 30000;
+    let editor = null;
+    while (Date.now() < deadline) {
+      editor = findEditor();
+      if (editorReady(editor)) break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+
+    if (!editorReady(editor)) {
       status("Kolom pesan Gemini belum siap. Tidak ada prompt yang dikirim.");
-      return false;
+      return;
     }
 
     const prompt = String(task.prompt || "") +
@@ -94,10 +84,8 @@
     try {
       fillEditor(editor, prompt);
       status("Prompt batch pertama sudah diisi. Silakan periksa, lalu tekan tombol Kirim Gemini secara manual. StreamHub tidak akan menekan tombol atau memproses jawaban.");
-      return true;
     } catch (error) {
       status("Gagal mengisi kolom pesan: " + (error && error.message || String(error)));
-      return false;
     }
   }
 
