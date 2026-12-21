@@ -112,7 +112,8 @@ public final class GeminiSubtitleActivity extends Activity {
             });
         });
         return;
-        
+    }
+
     private void initializeGeminiWebView() {
         Log.i("StreamHubGeminiFlow", "stage=webview_init_begin");
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
