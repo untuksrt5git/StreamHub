@@ -114,6 +114,12 @@ public final class GeminiSubtitleActivity extends Activity {
         heading.setTextSize(18);
         root.addView(heading, new LinearLayout.LayoutParams(-1, -2));
 
+        Button manualWebViewButton = new Button(this);
+        manualWebViewButton.setText("Uji WebView Gemini manual (Webmini)");
+        manualWebViewButton.setOnClickListener(v ->
+            startActivity(new android.content.Intent(this, GeminiWebViewTestActivity.class)));
+        root.addView(manualWebViewButton, new LinearLayout.LayoutParams(-1, -2));
+
         promptEditor = new EditText(this);
         promptEditor.setText(DEFAULT_PROMPT);
         promptEditor.setTextColor(Color.WHITE);
