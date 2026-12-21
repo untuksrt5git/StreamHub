@@ -12,12 +12,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 final class Sniffer {
     static final class Hit {
         final String url;
-        final boolean dash, master;
+        final boolean dash, master, mp4;
         final Map<String, String> headers;
 
-        Hit(String url, boolean dash, Map<String, String> headers) {
+        Hit(String url, boolean dash, Map<String, String> headers, boolean confirmedMp4) {
             this.url = url;
             this.dash = dash;
+            this.mp4 = confirmedMp4 || isMp4(url);
             // by the file's name, not the whole address: a show called "MasterChef" in the folder made every quality a "master"
             String p = path(url);
             this.master = !dash && p.substring(p.lastIndexOf('/') + 1).contains("master");
@@ -65,13 +66,23 @@ final class Sniffer {
         if (handed.isEmpty()) fresh(); else switching();
     }
 
-    /** A main-frame navigation invalidates the previous scan even when it reloads the same path. */
+    /** A deliberate reload starts a clean scan; the same signed media URL must be eligible again. */
+    synchronized void reload(String url) {
+        key = path(url);
+        stale.clear();
+        fresh();
+    }
+
+    /** A same-path main-frame load is a reload: allow the same media URL to be captured again. */
     synchronized void navigate(String url) {
         String k = path(url);
         boolean same = k.equals(key);
         key = k;
         if (same) {
-            if (handed.isEmpty()) fresh(); else switching();
+            // switching() deliberately marks the previous stream stale for SPA episode changes.
+            // A main-frame reload of this same page must not reject that exact stream URL.
+            stale.clear();
+            fresh();
         } else if (handed.isEmpty()) fresh();
         else switching();
     }
@@ -79,6 +90,9 @@ final class Sniffer {
     /** Forget what was seen and watch for the next stream (new page, or another server picked). */
     synchronized void fresh() {
         generation++;
+        // A queued callback from the previous generation may return early without
+        // clearing pending. Always reopen callback scheduling for the new scan.
+        pending = false;
         manifests.clear();
         since = 0;
         last = null;
@@ -94,8 +108,10 @@ final class Sniffer {
     /** Another episode is coming: forget the current stream but ignore it (its playlists, its folder) until a different one shows up. */
     synchronized void switching() {
         stale.clear();
-        for (Hit h : manifests) stale.add(path(h.url));
-        if (!handed.isEmpty()) stale.add(handed);
+        // Remember exact requests, including their query strings. A server switch may reuse
+        // the same CDN path with a fresh signed token; path-only matching rejects that new stream.
+        for (Hit h : manifests) stale.add(h.url);
+        if (last != null) stale.add(last.url);
         staleAt = System.currentTimeMillis();
         fresh();
     }
@@ -103,12 +119,9 @@ final class Sniffer {
     private boolean isStale(String url) {
         if (stale.isEmpty()) return false;
         if (System.currentTimeMillis() - staleAt > 90000) { stale.clear(); return false; }
-        String p = path(url);
-        for (String s : stale) {
-            if (!s.endsWith("/")) { if (s.equals(p)) return true; }
-            // a folder counts only when it is a directory or more below the host (a host root would block every stream there)
-            else if (p.startsWith(s) && s.indexOf('/', s.indexOf("//") + 2) < s.length() - 1) return true;
-        }
+        // Block only the exact old signed URL. Do not treat a new token on the same
+        // host/path as the old stream, and do not block an entirely different server.
+        for (String old : stale) if (old.equals(url)) return true;
         return false;
     }
 
@@ -133,6 +146,11 @@ final class Sniffer {
         return a.startsWith(b) || b.startsWith(a);
     }
 
+    private static String safeHost(String address) {
+        try { return new java.net.URL(address).getHost(); }
+        catch (Exception ignored) { return "invalid"; }
+    }
+
     static String folder(String url) {
         String p = path(url);
         return p.substring(0, p.lastIndexOf('/') + 1);
@@ -150,8 +168,9 @@ final class Sniffer {
     }
 
     private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
-    // HTML5 bridge confirmation is keyed by the complete URL, including its signed query.
+    // HTML5 bridge confirmation and player-referer request confirmation are keyed by the complete signed URL.
     private final java.util.Set<String> html5Confirmed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private final java.util.Set<String> confirmedMp4 = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private final Map<String, Object> probeLocks = new java.util.concurrent.ConcurrentHashMap<>();
 
     void request(String url, Map<String, String> headers) {
@@ -161,10 +180,33 @@ final class Sniffer {
     void request(String url, Map<String, String> headers, int expectedGeneration) {
         String p = path(url);
         if (generation != expectedGeneration) return;
-        if (p.endsWith(".mp4") && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
-        boolean hls = p.endsWith(".m3u8"), dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");   // FLV: live sports pages (mpegts.js)
+        boolean mp4 = isMp4(url);
+        if (mp4 && headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
+
+        // LuluStream can publish a JWPlayer playlist as /master.txt instead of .m3u8.
+        boolean hls = p.endsWith(".m3u8") || p.endsWith("/master.txt") || p.endsWith("master.txt");
+        boolean dash = p.endsWith(".mpd"), flv = p.endsWith(".flv");
         if (hls || dash || flv) manifest(url, dash, headers, expectedGeneration);
-        else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
+        // NetShort identifies its opaque progressive URL explicitly in the query. It is already a real media request,
+        // so do not issue a separate Range probe (which can race the signed URL/cache request).
+        else if (hasMp4Mime(url)) {
+            confirmedMp4.add(url);
+            manifest(url, false, headers, expectedGeneration);
+        } else if (isOpaquePlayerVideoRequest(url, headers)) {
+            // Dood/Lulu may use an extensionless CDN URL after their player resolves a token.
+            // Only a video/range request carrying a token and a trusted provider-page Referer is eligible.
+            confirmedMp4.add(url);
+            html5Confirmed.add(url);
+            if (headers != null && !headers.isEmpty()) mediaHeaders.put(url, new HashMap<>(headers));
+            String referer = header(headers, "Referer");
+            String refHost = "";
+            try { refHost = new java.net.URL(referer).getHost().toLowerCase(java.util.Locale.ROOT); }
+            catch (Exception ignored) { }
+            android.util.Log.i("StreamHubMedia", "opaque source accepted provider="
+                + (isLuluPlayerHost(refHost) ? "LuluStream" : "DoodStream")
+                + " mediaHost=" + safeHost(url));
+            manifest(url, false, headers, expectedGeneration);
+        } else if (p.endsWith(".mp4") && probed.add(url)) App.io.execute(() -> {
             if (wholeMovie(url, headers) && generation == expectedGeneration)
                 manifest(url, false, headers, expectedGeneration);
         });
@@ -173,10 +215,16 @@ final class Sniffer {
 
     /** A real HTML5 video source is sufficient evidence; never probe that same signed URL. */
     void html5(String url, Map<String, String> headers) {
+        html5(url, headers, isMp4(url));
+    }
+
+    /** Preserve the explicit MP4 type reported by HTMLMediaElement even when the CDN URL has no file suffix. */
+    void html5(String url, Map<String, String> headers, boolean progressiveMp4) {
         if (url == null) return;
         Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
         synchronized (lock) {
             html5Confirmed.add(url);
+            if (progressiveMp4) confirmedMp4.add(url);
             manifest(url, false, headers, generation);
         }
     }
@@ -255,8 +303,24 @@ final class Sniffer {
         if (generation != expectedGeneration || PROMO.matcher(path(url)).find()) return;
         int callbackGeneration = expectedGeneration;
         String host = Uri.parse(url).getHost();
-        if (host == null || AdBlock.blocked(host) || manifests.size() >= 20) return;
-        if (isStale(url)) return;
+        boolean diagnosticCandidate = confirmedMp4.contains(url) || html5Confirmed.contains(url)
+            || path(url).endsWith("/master.txt") || hasMp4Mime(url);
+        if (host == null) {
+            if (diagnosticCandidate) android.util.Log.w("StreamHubMedia", "candidate rejected: missing host");
+            return;
+        }
+        if (AdBlock.enabled() && AdBlock.blocked(host)) {
+            if (diagnosticCandidate) android.util.Log.w("StreamHubMedia", "candidate rejected by adblock host=" + host);
+            return;
+        }
+        if (manifests.size() >= 20) {
+            if (diagnosticCandidate) android.util.Log.w("StreamHubMedia", "candidate rejected: source limit reached");
+            return;
+        }
+        if (isStale(url)) {
+            if (diagnosticCandidate) android.util.Log.w("StreamHubMedia", "candidate rejected as stale host=" + host);
+            return;
+        }
         // After Back, a stream from somewhere else (the user picked another server on the page) goes native again.
         // Reset first, then record this request as the first stream of the new hand-off window.
         if (!armed && !handed.isEmpty() && !related(handed, folder(url))) {
@@ -264,7 +328,9 @@ final class Sniffer {
             callbackGeneration = generation;
         }
         final int notifyGeneration = callbackGeneration;
-        Hit hit = new Hit(url, dash, headers);
+        Hit hit = new Hit(url, dash, headers, confirmedMp4.contains(url));
+        if (diagnosticCandidate) android.util.Log.i("StreamHubMedia", "candidate accepted type="
+            + (hit.mp4 ? "MP4" : dash ? "DASH" : "HLS") + " host=" + host);
         last = hit;
         requestSerial++;
         // A repeated URL may be requested again for a new Shorts clip; refresh last/serial even
@@ -309,13 +375,17 @@ final class Sniffer {
 
     /** HLS before DASH; among HLS the newest master playlist, else the first one asked for. */
     Hit best() {
-        Hit firstHls = null, masterHls = null, firstDash = null;
+        Hit latestMp4 = null, firstHls = null, masterHls = null, firstDash = null;
         Hit[] all = manifests.toArray(new Hit[0]);
         // An empty window means there is no new stream yet. Never fall back to the
         // previous window: that is how a Shorts page can replay the first clip forever.
         int start = Math.max(0, Math.min(since, all.length));
         for (int i = start; i < all.length; i++) {
             Hit h = all[i];
+            if (h.mp4) {
+                latestMp4 = h;
+                continue;
+            }
             if (h.dash) {
                 if (firstDash == null) firstDash = h;
                 continue;
@@ -323,8 +393,10 @@ final class Sniffer {
             if (firstHls == null) firstHls = h;
             if (h.master) masterHls = h;
         }
-        // Match AnantPlay: the latest master HLS, otherwise the first HLS, otherwise DASH.
-        return masterHls != null ? masterHls : firstHls != null ? firstHls : firstDash;
+        // A MIME-confirmed progressive MP4 (including NetShort's opaque CDN URL) is an exact file stream.
+        // Prefer it over secondary manifests requested by the same page; retain the established HLS/DASH order otherwise.
+        return latestMp4 != null ? latestMp4
+            : masterHls != null ? masterHls : firstHls != null ? firstHls : firstDash;
     }
 
     List<String> subtitles() {
@@ -334,7 +406,84 @@ final class Sniffer {
     // A proxy carries the real address in its query (/proxy/hls?url=https%3A%2F%2Fcdn/.../master.m3u8): that address is the stream
     static final java.util.regex.Pattern CARRIED = java.util.regex.Pattern.compile("[?&][^=&]+=(https?(?::|%3A)[^&]+)", java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("(?i)\\.(m3u8|mpd|flv|vtt|srt)$");
+    static final java.util.regex.Pattern MEDIA = java.util.regex.Pattern.compile("(?i)\\.(m3u8|mpd|flv|mp4|vtt|srt)$|/master\\.txt$");
+
+    /** Detect Streamtape's direct media endpoint only when it is used on the Streamtape host. */
+    static boolean isStreamtapeGetVideo(String url) {
+        if (url == null) return false;
+        try {
+            String host = Uri.parse(url).getHost();
+            return host != null
+                && (host.equalsIgnoreCase("streamtape.com") || host.toLowerCase(java.util.Locale.ROOT).endsWith(".streamtape.com"))
+                && path(url).endsWith("/get_video");
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /** Detect progressive MP4 by its path, explicit MIME query, or Streamtape's direct get_video endpoint. */
+    static boolean isMp4(String url) {
+        return url != null && (path(url).endsWith(".mp4") || hasMp4Mime(url) || isStreamtapeGetVideo(url));
+    }
+
+    private static String header(Map<String, String> headers, String name) {
+        if (headers == null || name == null) return null;
+        for (Map.Entry<String, String> entry : headers.entrySet())
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) return entry.getValue();
+        return null;
+    }
+
+    static boolean isLuluPlayerHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        for (String domain : new String[]{"lulustream.com", "luluvdo.com", "luluvdoo.com", "luluvid.com", "lulu.st", "kinoger.pw"})
+            if (h.equals(domain) || h.endsWith("." + domain)) return true;
+        return false;
+    }
+
+    static boolean isDoodPlayerHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        for (String domain : new String[]{"dood.la", "doods.pro", "dsvplay.com", "d0000d.com", "d000d.com",
+                "doodstream.com", "dooood.com", "dood.wf", "dood.cx", "dood.sh", "dood.watch", "dood.pm",
+                "dood.to", "dood.so", "dood.ws", "dood.yt", "dood.li", "ds2play.com", "ds2video.com",
+                "vide0.net", "myvidplay.com", "playmogo.com"})
+            if (h.equals(domain) || h.endsWith("." + domain)) return true;
+        return false;
+    }
+
+    /** True only for tokenized video/range requests referred by a known LuluStream or DoodStream player page. */
+    static boolean isOpaquePlayerVideoRequest(String url, Map<String, String> headers) {
+        if (url == null || headers == null) return false;
+        String referer = header(headers, "Referer");
+        if (referer == null || referer.isEmpty()) return false;
+        try {
+            String refHost = new java.net.URL(referer).getHost();
+            if (!isLuluPlayerHost(refHost) && !isDoodPlayerHost(refHost)) return false;
+            String token = Uri.parse(url).getQueryParameter("token");
+            if (token == null || token.trim().isEmpty()) return false;
+            String destination = header(headers, "Sec-Fetch-Dest");
+            String range = header(headers, "Range");
+            String accept = header(headers, "Accept");
+            boolean videoDestination = destination != null && destination.equalsIgnoreCase("video");
+            boolean ranged = range != null && range.toLowerCase(java.util.Locale.ROOT).startsWith("bytes=");
+            boolean videoAccept = accept != null && accept.toLowerCase(java.util.Locale.ROOT).contains("video/");
+            return videoDestination || ranged || videoAccept;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static boolean hasMp4Mime(String url) {
+        if (url == null) return false;
+        try {
+            String mime = Uri.parse(url).getQueryParameter("mime_type");
+            return mime != null && ("video_mp4".equalsIgnoreCase(mime.trim())
+                || "video/mp4".equalsIgnoreCase(mime.trim()));
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
 
     static String path(String url) {
         java.util.regex.Matcher m = CARRIED.matcher(url);

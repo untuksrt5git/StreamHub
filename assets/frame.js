@@ -847,27 +847,41 @@
   const absolute = value => {
     try { return new URL(value, location.href).href; } catch (e) { return ''; }
   };
+  const doodHost = host => /(?:^|\.)(?:dood|doodstream|doods|dooood|do0od|d00d|d000d|d0000d|ds2play|ds2video|dsvplay|vide0|myvidplay|playmogo)(?:\.|$)/i.test(String(host || '').toLowerCase());
+  const doodDirect = value => {
+    try {
+      if (!doodHost(location.hostname) || !value) return false;
+      const media = new URL(value, location.href);
+      if (media.protocol !== 'https:' && media.protocol !== 'http:') return false;
+      if (/\.(m3u8|mpd|mp4|vtt|srt)$/i.test(media.pathname)) return false;
+      return !!media.searchParams.get('token');
+    } catch (e) { return false; }
+  };
   const harvest = () => {
     for (const video of document.querySelectorAll('video')) {
       const sources = [...video.querySelectorAll('source[src]')];
       let raw = video.currentSrc || video.src || '';
       let sourceType = '';
-
-      // currentSrc is normally already populated when loadedmetadata fires.
-      // Retain the MIME type from the matching <source>, not only from <video>.
-      if (raw) {
-        const selectedUrl = absolute(raw);
-        const selected = sources.find(source => absolute(source.src) === selectedUrl);
-        if (selected) sourceType = selected.type || '';
-      } else {
+      // currentSrc can be blob: for MediaSource players even when the actual source URL
+      // remains available in a <source> child. Prefer that real URL instead of the opaque blob.
+      if (!raw || /^blob:/i.test(raw)) {
         const source = sources.find(item =>
+          doodDirect(absolute(item.src)) ||
           /(?:video\/mp4|application\/x-mpegURL|application\/vnd\.apple\.mpegurl)/i.test(item.type || '') ||
-          /\.mp4(?:[?#]|$)|stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=/i.test(item.src || '')
+          /\.mp4(?:[?#]|$)|\.m3u8(?:[?#]|$)|master\.txt(?:[?#]|$)|stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=/i.test(item.src || '')
         );
         if (source) {
           raw = source.src;
-          sourceType = source.type || '';
+          sourceType = source.type || (/\.mp4(?:[?#]|$)/i.test(source.src || '') || doodDirect(absolute(source.src)) ? 'video/mp4' : '');
         }
+      }
+
+      // currentSrc is normally already populated when loadedmetadata fires.
+      // Retain the MIME type from the matching <source>, not only from <video>.
+      if (raw && !sourceType) {
+        const selectedUrl = absolute(raw);
+        const selected = sources.find(source => absolute(source.src) === selectedUrl);
+        if (selected) sourceType = selected.type || '';
       }
 
       if (!raw) continue;
@@ -879,12 +893,44 @@
       const hlsType = /(?:application\/x-mpegURL|application\/vnd\.apple\.mpegurl|application\/mpegurl)/i.test(type);
       const hlsEndpoint = /(?:stream-loader\.php\?.*(?:[?&]pl=2)|stream_optim=)/i.test(url);
       const mp4Type = /video\/mp4/i.test(type);
-      if (!/\.mp4$/i.test(path) && !mp4Type && !hlsType && !hlsEndpoint) continue;
+      let streamtapeDirect = false;
+      try {
+        const mediaUrl = new URL(url);
+        const mediaHost = mediaUrl.hostname.toLowerCase();
+        streamtapeDirect = (mediaHost === 'streamtape.com' || mediaHost.endsWith('.streamtape.com'))
+          && mediaUrl.pathname.toLowerCase() === '/get_video' && !!mediaUrl.search;
+      } catch (e) { }
+      const doodVideo = doodDirect(url);
+      if (!/\.mp4$/i.test(path) && !mp4Type && !hlsType && !hlsEndpoint && !streamtapeDirect && !doodVideo) continue;
 
       seen.add(url);
-      AnantPlay.html5(url, hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
+      AnantPlay.html5(url, streamtapeDirect || doodVideo ? 'video/mp4'
+        : hlsType || hlsEndpoint ? 'application/x-mpegURL' : (type || 'video/mp4'), location.href);
       if (seen.size >= 8) break;
     }
+
+    // Some Streamtape player versions keep the ready-to-play get_video URL in a hidden link node
+    // instead of assigning it directly to video.src. Read it only on the Streamtape host.
+    try {
+      const pageHost = location.hostname.toLowerCase();
+      if (pageHost === 'streamtape.com' || pageHost.endsWith('.streamtape.com')) {
+        const nodes = document.querySelectorAll('#norobotlink, #robotlink, #videolink, #ideoolink, #ideoooolink');
+        for (const node of nodes) {
+          const text = String(node.textContent || node.innerText || '').replace(/\\\//g, '/');
+          const match = /(?:https?:)?\/\/[a-z0-9.-]+\/get_video\?[^\s"'<>]+/i.exec(text);
+          if (!match) continue;
+          const url = absolute(match[0].replace(/[),.;\]}]+$/, ''));
+          if (!/^https?:/i.test(url) || seen.has(url)) continue;
+          const mediaUrl = new URL(url);
+          const mediaHost = mediaUrl.hostname.toLowerCase();
+          if ((mediaHost !== 'streamtape.com' && !mediaHost.endsWith('.streamtape.com')) ||
+              mediaUrl.pathname.toLowerCase() !== '/get_video' || !mediaUrl.search) continue;
+          seen.add(url);
+          AnantPlay.html5(url, 'video/mp4', location.href);
+          if (seen.size >= 8) break;
+        }
+      }
+    } catch (e) { }
   };
 
   document.addEventListener('loadedmetadata', () => { try { harvest(); } catch (e) { } }, true);
@@ -898,3 +944,339 @@
     if (++ticks >= 90) clearInterval(timer);
   }, 1000);
 })();
+// BEGIN NetShort API response discovery
+
+(() => {
+  if (window.__shNetShortApiHook) return;
+  const pageHost = String(location.hostname || '').toLowerCase();
+  // This hook is inert everywhere except ReelFren pages; do not wrap APIs on unrelated streaming sites.
+  if (pageHost !== 'reelfren.net' && !pageHost.endsWith('.reelfren.net')) return;
+  window.__shNetShortApiHook = true;
+
+  const MAX_RESPONSE_CHARS = 1024 * 1024;
+  const MAX_URL_LENGTH = 8192;
+  const offered = new Set();
+
+  // Watch only the known NetShort API endpoint. Other providers and site requests are untouched.
+  const isNetShortApi = value => {
+    try {
+      const raw = typeof value === 'string' ? value : value && value.url;
+      if (!raw) return false;
+      const url = new URL(String(raw), location.href);
+      return url.protocol === 'https:' &&
+        url.hostname.toLowerCase() === 'api.reelfren.net' &&
+        url.pathname === '/api/video' &&
+        String(url.searchParams.get('provider') || '').toLowerCase() === 'netshort';
+    } catch (e) {
+      return false;
+    }
+  };
+
+  // Validate with URL, but pass the original string onward: never rebuild or normalize a signed CDN URL.
+  const offerUrl = value => {
+    if (typeof value !== 'string' || value.length > MAX_URL_LENGTH) return;
+    const raw = value.trim();
+    if (!/^https?:\/\//i.test(raw) || offered.has(raw)) return;
+    try {
+      const url = new URL(raw);
+      const mime = String(url.searchParams.get('mime_type') || '').trim().toLowerCase();
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') ||
+          url.hostname.toLowerCase() !== 'ns-aws-cdn.netshort.com' ||
+          (mime !== 'video_mp4' && mime !== 'video/mp4')) return;
+      offered.add(raw);
+      if (offered.size > 12) {
+        const first = offered.values().next().value;
+        if (first) offered.delete(first);
+      }
+      const bridge = window.AnantPlay;
+      if (bridge && typeof bridge.html5 === 'function')
+        bridge.html5(raw, 'video/mp4', location.href);
+    } catch (e) { }
+  };
+
+  const scanValue = (value, depth, seen, budget) => {
+    if (depth > 12 || budget.count++ > 5000 || value == null) return;
+    if (typeof value === 'string') {
+      if (value.length > MAX_RESPONSE_CHARS) return;
+      const raw = value.trim();
+      if (/^https?:\/\//i.test(raw)) offerUrl(raw);
+      else if (/^[\[{]/.test(raw)) {
+        try { scanValue(JSON.parse(raw), depth + 1, seen, budget); } catch (e) { }
+      }
+      // Also handle an URL embedded in a response string, including JSON-escaped slashes.
+      const normalized = value.replace(/\\\//g, '/');
+      const pattern = /https?:\/\/[^\s"'<>\\]+/gi;
+      let match, found = 0;
+      while ((match = pattern.exec(normalized)) && found++ < 24)
+        offerUrl(match[0].replace(/[),.;\]}]+$/, ''));
+      return;
+    }
+    if (typeof value !== 'object') return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    let keys;
+    try { keys = Object.keys(value).slice(0, 5000); } catch (e) { return; }
+    for (const key of keys) {
+      try { scanValue(value[key], depth + 1, seen, budget); } catch (e) { }
+    }
+  };
+
+  const scanText = text => {
+    if (typeof text !== 'string' || text.length === 0 || text.length > MAX_RESPONSE_CHARS) return;
+    try {
+      scanValue(JSON.parse(text), 0, new WeakSet(), { count: 0 });
+    } catch (e) {
+      scanValue(text, 0, new WeakSet(), { count: 0 });
+    }
+  };
+
+  // Fetch: inspect a clone only. Return the page's original Promise unchanged.
+  try {
+    const originalFetch = window.fetch;
+    if (typeof originalFetch === 'function') {
+      window.fetch = function () {
+        const args = arguments;
+        const target = isNetShortApi(args[0]);
+        const result = Reflect.apply(originalFetch, this, args);
+        if (target && result && typeof result.then === 'function') {
+          result.then(response => {
+            try {
+              const status = Number(response && response.status || 0);
+              if (!response || (status && (status < 200 || status >= 300)) ||
+                  typeof response.clone !== 'function') return;
+              const length = Number(response.headers && response.headers.get('content-length') || 0);
+              if (length > MAX_RESPONSE_CHARS) return;
+              response.clone().text().then(scanText).catch(() => { });
+            } catch (e) { }
+          }, () => { });
+        }
+        return result;
+      };
+    }
+  } catch (e) { }
+
+  // XHR: add a passive load listener for the same API only; do not change open/send arguments or results.
+  try {
+    const XHR = window.XMLHttpRequest;
+    const proto = XHR && XHR.prototype;
+    if (proto && typeof proto.open === 'function' && typeof proto.send === 'function') {
+      const originalOpen = proto.open;
+      const originalSend = proto.send;
+      proto.open = function () {
+        this.__shNetShortApiUrl = isNetShortApi(arguments[1]) ? String(arguments[1]) : '';
+        return Reflect.apply(originalOpen, this, arguments);
+      };
+      proto.send = function () {
+        if (this.__shNetShortApiUrl && typeof this.addEventListener === 'function') {
+          const xhr = this;
+          try {
+            xhr.addEventListener('load', function () {
+              try {
+                const status = Number(xhr.status || 0);
+                if (status && (status < 200 || status >= 300)) return;
+                if (xhr.responseType === 'json') scanValue(xhr.response, 0, new WeakSet(), { count: 0 });
+                else if (xhr.responseType === '' || xhr.responseType === 'text') {
+                  const body = xhr.responseText;
+                  if (typeof body === 'string' && body.length <= MAX_RESPONSE_CHARS) scanText(body);
+                }
+              } catch (e) { }
+            }, { once: true });
+          } catch (e) { }
+        }
+        return Reflect.apply(originalSend, this, arguments);
+      };
+    }
+  } catch (e) { }
+})();
+// END NetShort API response discovery
+
+// BEGIN LuluStream HLS response discovery
+(() => {
+  if (window.__shLuluHlsHook) return;
+  const luluHost = host => {
+    host = String(host || '').toLowerCase();
+    return host === 'lulustream.com' || host.endsWith('.lulustream.com')
+      || host === 'luluvdo.com' || host.endsWith('.luluvdo.com')
+      || host === 'luluvdoo.com' || host.endsWith('.luluvdoo.com')
+      || host === 'luluvid.com' || host.endsWith('.luluvid.com')
+      || host === 'lulu.st' || host.endsWith('.lulu.st')
+      || host === 'kinoger.pw' || host.endsWith('.kinoger.pw');
+  };
+  if (!luluHost(location.hostname)) return;
+  window.__shLuluHlsHook = true;
+
+  const MAX_RESPONSE_CHARS = 1024 * 1024;
+  const offered = new Set();
+
+  const offer = (value, responseUrl) => {
+    if (typeof value !== 'string' || value.length > 8192) return;
+    const raw = value.trim().replace(/\\\//g, '/').replace(/&amp;/gi, '&');
+    if (!raw || offered.has(raw)) return;
+    try {
+      const base = responseUrl || location.href;
+      const url = new URL(raw, base);
+      const path = url.pathname.toLowerCase();
+      // JWPlayer sources can be HLS (.m3u8/master.txt) or progressive MP4.
+      const hls = path.endsWith('.m3u8') || /(?:^|\/)master\.txt$/.test(path);
+      const mp4 = path.endsWith('.mp4');
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || (!hls && !mp4)) return;
+      offered.add(raw);
+      if (offered.size > 16) {
+        const first = offered.values().next().value;
+        if (first) offered.delete(first);
+      }
+      const bridge = window.AnantPlay;
+      if (mp4) {
+        if (bridge && typeof bridge.html5 === 'function') bridge.html5(url.href, 'video/mp4', location.href);
+      } else if (bridge && typeof bridge.stream === 'function') {
+        bridge.stream(url.href, false, location.href,
+          url.origin !== location.origin ? location.origin : '');
+      }
+    } catch (e) { }
+  };
+
+  const scanString = (value, responseUrl) => {
+    if (typeof value !== 'string' || value.length > MAX_RESPONSE_CHARS) return;
+    const text = value.replace(/\\\//g, '/').replace(/&amp;/gi, '&');
+    // Absolute, protocol-relative and root-relative media URLs.
+    const absoluteOrRoot = /(?:(?:https?:)?\/\/|\/)[^\s"'<>\\]+?(?:\.m3u8|master\.txt|\.mp4)(?:\?[^\s"'<>\\]*)?/gi;
+    let match, found = 0;
+    while ((match = absoluteOrRoot.exec(text)) && found++ < 48)
+      offer(match[0].replace(/[),.;\]}]+$/, ''), responseUrl);
+    // JWPlayer can use a path without the leading slash in its "file" property.
+    const quoted = /["']([^"'<>\\\s]{1,8192}?(?:\.m3u8|master\.txt|\.mp4)(?:\?[^"'<>\\\s]*)?)["']/gi;
+    while ((match = quoted.exec(text)) && found++ < 64)
+      offer(match[1].replace(/[),.;\]}]+$/, ''), responseUrl);
+  };
+
+  const scan = (value, responseUrl, depth, seen, budget) => {
+    if (depth > 12 || budget.count++ > 5000 || value == null) return;
+    if (typeof value === 'string') {
+      if (value.length > MAX_RESPONSE_CHARS) return;
+      scanString(value, responseUrl);
+      const trimmed = value.trim();
+      if (/^[\[{]/.test(trimmed)) {
+        try { scan(JSON.parse(trimmed), responseUrl, depth + 1, seen, budget); } catch (e) { }
+      }
+      return;
+    }
+    if (typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    let keys;
+    try { keys = Object.keys(value).slice(0, 5000); } catch (e) { return; }
+    for (const key of keys) {
+      try { scan(value[key], responseUrl, depth + 1, seen, budget); } catch (e) { }
+    }
+  };
+
+  const scanText = (text, responseUrl) => {
+    if (typeof text !== 'string' || !text.length || text.length > MAX_RESPONSE_CHARS) return;
+    try { scan(JSON.parse(text), responseUrl, 0, new WeakSet(), { count: 0 }); }
+    catch (e) { scan(text, responseUrl, 0, new WeakSet(), { count: 0 }); }
+  };
+
+  // Current LuluStream embeds submit a form to /dl (op=embed, file_code, auto=1, referer).
+  // The response contains a vplayer/JWPlayer script; observe only that POST response.
+  const isLuluPost = (input, init) => {
+    try {
+      const raw = typeof input === 'string' ? input : input && input.url;
+      if (!raw) return false;
+      const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method !== 'POST') return false;
+      const url = new URL(String(raw), location.href);
+      return luluHost(url.hostname) && url.pathname.replace(/\/+$/, '').toLowerCase() === '/dl';
+    } catch (e) {
+      return false;
+    }
+  };
+
+  try {
+    const originalFetch = window.fetch;
+    if (typeof originalFetch === 'function') {
+      window.fetch = function () {
+        const target = isLuluPost(arguments[0], arguments[1]);
+        const result = Reflect.apply(originalFetch, this, arguments);
+        if (target && result && typeof result.then === 'function') {
+          result.then(response => {
+            try {
+              const status = Number(response && response.status || 0);
+              if (!response || (status && (status < 200 || status >= 300)) ||
+                  typeof response.clone !== 'function') return;
+              const length = Number(response.headers && response.headers.get('content-length') || 0);
+              if (length > MAX_RESPONSE_CHARS) return;
+              const responseUrl = response.url || location.href;
+              response.clone().text().then(text => scanText(text, responseUrl)).catch(() => { });
+            } catch (e) { }
+          }, () => { });
+        }
+        return result;
+      };
+    }
+  } catch (e) { }
+
+  try {
+    const proto = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+    if (proto && typeof proto.open === 'function' && typeof proto.send === 'function') {
+      const originalOpen = proto.open;
+      const originalSend = proto.send;
+      proto.open = function () {
+        const method = String(arguments[0] || 'GET').toUpperCase();
+        const raw = arguments[1];
+        let target = false;
+        try {
+          const url = new URL(String(raw), location.href);
+          target = method === 'POST' && luluHost(url.hostname)
+            && url.pathname.replace(/\/+$/, '').toLowerCase() === '/dl';
+        } catch (e) { }
+        this.__shLuluPostTarget = target;
+        return Reflect.apply(originalOpen, this, arguments);
+      };
+      proto.send = function () {
+        if (this.__shLuluPostTarget && typeof this.addEventListener === 'function') {
+          const xhr = this;
+          try {
+            xhr.addEventListener('load', function () {
+              try {
+                const status = Number(xhr.status || 0);
+                if (status && (status < 200 || status >= 300)) return;
+                const responseUrl = xhr.responseURL || location.href;
+                if (xhr.responseType === 'json')
+                  scan(xhr.response, responseUrl, 0, new WeakSet(), { count: 0 });
+                else if (xhr.responseType === '' || xhr.responseType === 'text')
+                  scanText(xhr.responseText, responseUrl);
+                else if (xhr.responseType === 'document' && xhr.responseXML)
+                  scanText(xhr.responseXML.documentElement && xhr.responseXML.documentElement.outerHTML, responseUrl);
+              } catch (e) { }
+            }, { once: true });
+          } catch (e) { }
+        }
+        return Reflect.apply(originalSend, this, arguments);
+      };
+    }
+  } catch (e) { }
+
+  // A normal form navigation to /dl replaces the document instead of returning an XHR/Fetch response.
+  // Scan only inline Lulu vplayer/JWPlayer scripts as a fallback for that navigation path.
+  try {
+    const scanInlinePlayerScripts = () => {
+      try {
+        const scripts = document.querySelectorAll('script');
+        for (const script of scripts) {
+          const text = String(script.textContent || script.innerText || '');
+          if (!text || text.length > MAX_RESPONSE_CHARS || !/(vplayer|jwplayer|m3u8|master\\.txt|\\.mp4)/i.test(text)) continue;
+          scanString(text, location.href);
+        }
+      } catch (e) { }
+    };
+    if (document.readyState === 'loading')
+      document.addEventListener('DOMContentLoaded', scanInlinePlayerScripts, { once: true });
+    else scanInlinePlayerScripts();
+    let scans = 0;
+    const timer = setInterval(() => {
+      scanInlinePlayerScripts();
+      if (++scans >= 15) clearInterval(timer);
+    }, 1000);
+  } catch (e) { }
+})();
+// END LuluStream HLS response discovery
+

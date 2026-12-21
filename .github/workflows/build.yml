@@ -76,6 +76,19 @@ jobs:
           javac -d build/site-adapter-test test/stubs/android/net/Uri.java src/me/champdev/weblock/SiteAdapters.java test/SiteAdaptersTest.java
           java -cp build/site-adapter-test me.champdev.weblock.SiteAdaptersTest
 
+      - name: Test stream sniffer progressive MP4 handoff
+        run: |
+          mkdir -p build/sniffer-test
+          javac -d build/sniffer-test $(find test/stubs -name '*.java') \
+            src/me/champdev/weblock/Sniffer.java test/SnifferNetShortTest.java
+          java -cp build/sniffer-test me.champdev.weblock.SnifferNetShortTest
+
+      - name: Test NetShort API response discovery
+        run: node test/netshort-api.test.mjs
+
+      - name: Test LuluStream, DoodStream and Streamtape discovery
+        run: node test/lulu-streamtape.test.mjs
+
       - name: Test Nuvio network guard
         run: |
           mkdir -p build/network-guard-test
