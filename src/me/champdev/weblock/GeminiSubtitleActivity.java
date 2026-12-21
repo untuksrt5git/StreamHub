@@ -18,6 +18,8 @@ import android.webkit.ConsoleMessage;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Button;
+import android.widget.EditText;
+import android.text.InputType;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -46,7 +48,8 @@ public final class GeminiSubtitleActivity extends Activity {
     static final String EXTRA_FILE = "gemini_subtitle_file";
     static final String EXTRA_LABEL = "gemini_subtitle_label";
     static final String RESULT_FILE = "gemini_translated_file";
-    static final int BATCH_SIZE = 50;
+    static final int BATCH_SIZE = 100;
+    static final int MAX_BATCH_SIZE = 100;
     static final int MIN_BATCH_SIZE = 1;
     static final int MAX_AUTOMATIC_CORRECTIONS = 1;
     static final int MAX_MINIMUM_BATCH_CORRECTIONS = 3;
@@ -58,6 +61,9 @@ public final class GeminiSubtitleActivity extends Activity {
     private TextView status;
     private ProgressBar progress;
     private Button correctionButton;
+    private EditText batchSizeInput;
+    private Button applyBatchSizeButton;
+    private boolean batchStarted;
     private File inputFile;
     private int batchStart, batchEnd;
     private int currentBatchSize = BATCH_SIZE;
@@ -97,6 +103,25 @@ public final class GeminiSubtitleActivity extends Activity {
         progress.setIndeterminate(true);
         statusPanel.addView(status, new LinearLayout.LayoutParams(-1, -2));
         statusPanel.addView(progress, new LinearLayout.LayoutParams(-1, 5));
+
+        LinearLayout batchSizeRow = new LinearLayout(this);
+        batchSizeRow.setOrientation(LinearLayout.HORIZONTAL);
+        batchSizeInput = new EditText(this);
+        batchSizeInput.setSingleLine(true);
+        batchSizeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        batchSizeInput.setText(String.valueOf(BATCH_SIZE));
+        batchSizeInput.setHint("Jumlah dialog per batch (1–100)");
+        batchSizeInput.setTextColor(android.graphics.Color.WHITE);
+        batchSizeInput.setHintTextColor(0xFFB0BEC5);
+        batchSizeInput.setSelectAllOnFocus(true);
+        batchSizeRow.addView(batchSizeInput, new LinearLayout.LayoutParams(0, -2, 1f));
+        applyBatchSizeButton = new Button(this);
+        applyBatchSizeButton.setText("Gunakan");
+        applyBatchSizeButton.setAllCaps(false);
+        applyBatchSizeButton.setOnClickListener(v -> applyBatchSizeSelection());
+        batchSizeRow.addView(applyBatchSizeButton, new LinearLayout.LayoutParams(-2, -2));
+        statusPanel.addView(batchSizeRow, new LinearLayout.LayoutParams(-1, -2));
+
         correctionButton = new Button(this);
         correctionButton.setText("Coba ulangi/perbaiki batch ini");
         correctionButton.setAllCaps(false);
@@ -151,6 +176,40 @@ public final class GeminiSubtitleActivity extends Activity {
             });
         });
         return;
+    }
+
+    private void applyBatchSizeSelection() {
+        if (batchStarted) return;
+        String raw = batchSizeInput == null ? "" : batchSizeInput.getText().toString().trim();
+        int selected;
+        try { selected = Integer.parseInt(raw); }
+        catch (Exception e) {
+            Toast.makeText(this, "Masukkan jumlah dialog antara 1 sampai 100.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (selected < 1 || selected > MAX_BATCH_SIZE) {
+            Toast.makeText(this, "Ukuran batch harus antara 1 sampai 100 dialog.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        currentBatchSize = selected;
+        if (status != null) status.setText("Ukuran batch awal: " + currentBatchSize
+            + " dialog. Bisa diubah sampai batch pertama dimulai.");
+        Log.i("StreamHubGeminiFlow", "stage=batch_size_selected size=" + currentBatchSize);
+        Toast.makeText(this, "Ukuran batch diatur: " + currentBatchSize + " dialog.", Toast.LENGTH_SHORT).show();
+    }
+
+    private int nextSmallerBatchSize(int current) {
+        int[] steps = new int[] {50, 30, 20, 10, 5, 1};
+        for (int step : steps) if (step < current) return step;
+        return 1;
+    }
+
+    private void lockBatchSizeSelection() {
+        if (batchStarted) return;
+        batchStarted = true;
+        if (batchSizeInput != null) batchSizeInput.setEnabled(false);
+        if (applyBatchSizeButton != null) applyBatchSizeButton.setEnabled(false);
+        Log.i("StreamHubGeminiFlow", "stage=batch_size_locked size=" + currentBatchSize);
     }
 
     private void initializeGeminiWebView() {
@@ -404,6 +463,7 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private void dispatchBatch() {
         if (finished || taskSent) return;
+        lockBatchSizeSelection();
         int end = Math.min(cues.size(), batchStart + currentBatchSize);
         JSONArray items = new JSONArray();
         for (int i = batchStart; i < end; i++) {
@@ -643,10 +703,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 main.postDelayed(this::prepareCorrectionPrompt, 700);
             } else if (currentBatchSize > MIN_BATCH_SIZE) {
                 int previousSize = currentBatchSize;
-                currentBatchSize = currentBatchSize > 30 ? 30
-                    : currentBatchSize > 20 ? 20
-                    : currentBatchSize > 10 ? 10
-                    : currentBatchSize > 5 ? 5 : MIN_BATCH_SIZE;
+                currentBatchSize = nextSmallerBatchSize(currentBatchSize);
                 correctionAttempts = 0;
                 taskSent = false;
                 activeTaskId = null;
