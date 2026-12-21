@@ -89,8 +89,10 @@ public final class GeminiSubtitleActivity extends Activity {
         getWindow().setNavigationBarColor(Color.BLACK);
         inputFile = new File(getIntent().getStringExtra(EXTRA_INPUT) == null ? "" : getIntent().getStringExtra(EXTRA_INPUT));
         try {
-            android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
-            Log.i("StreamHubGeminiFlow", "stage=webview_provider package=" + (provider == null ? "unknown" : safeLogToken(provider.packageName)) + " version=" + (provider == null ? "unknown" : safeLogToken(provider.versionName)));
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
+                Log.i("StreamHubGeminiFlow", "stage=webview_provider package=" + (provider == null ? "unknown" : safeLogToken(provider.packageName)) + " version=" + (provider == null ? "unknown" : safeLogToken(provider.versionName)));
+            } else logGeminiFlow("webview_provider", -1);
         } catch (Exception ignored) { logGeminiFlow("webview_provider", -1); }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
