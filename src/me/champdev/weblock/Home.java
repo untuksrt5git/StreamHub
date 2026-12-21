@@ -504,6 +504,18 @@ public class Home extends Activity {
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-2, -2);
         searchLp.topMargin = dp(8);
         panel.addView(search, searchLp);
+        // The experimental Gemini probe is visible only in TEST_EXPORT/debug builds.
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            TextView geminiProbe = text("UJI GEMINI GUEST MODE (EKSPERIMENTAL)", sp(12, 11), Color.WHITE, true);
+            geminiProbe.setGravity(Gravity.CENTER);
+            geminiProbe.setPadding(dp(14), dp(9), dp(14), dp(9));
+            geminiProbe.setBackground(rounded(0xFF46536A, dp(20)));
+            geminiProbe.setOnClickListener(v -> startActivity(new Intent(this, GeminiGuestProbeActivity.class)));
+            focusable(geminiProbe, dp(20));
+            LinearLayout.LayoutParams probeLp = new LinearLayout.LayoutParams(-2, -2);
+            probeLp.topMargin = dp(8);
+            panel.addView(geminiProbe, probeLp);
+        }
         return panel;
     }
 
