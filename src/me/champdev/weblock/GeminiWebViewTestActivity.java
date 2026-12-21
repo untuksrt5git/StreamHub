@@ -48,6 +48,11 @@ public final class GeminiWebViewTestActivity extends Activity {
         "gemini.google.com", "accounts.google.com",
         "contribution.usercontent.google.com", "lh3.googleusercontent.com"
     ));
+    // Google's confirmed session-sync redirect during some sign-in flows.
+    // Kept separate from the general allowlist; allowed only as a login hop.
+    private static final Set<String> LOGIN_HOP_HOSTS = new HashSet<>(Arrays.asList(
+        "accounts.youtube.com"
+    ));
     private static final Set<String> GOOGLE_COUNTRY_SUFFIXES = new HashSet<>(Arrays.asList(
         ("ad ae al am as at az ba be bf bg bi bj bs bt by ca cat cd cf cg ch ci cl cm cn " +
          "co.ao co.bw co.ck co.cr co.id co.il co.in co.jp co.ke co.kr co.ls co.ma co.mz " +
@@ -157,7 +162,10 @@ public final class GeminiWebViewTestActivity extends Activity {
             }
         }
         if (Build.VERSION.SDK_INT >= 21) {
-            CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
+            // WebGPT's tested privacy/login split: main page blocks third-party
+            // cookies; Google sign-in popup keeps them. Both WebViews share the
+            // same first-party CookieManager jar.
+            CookieManager.getInstance().setAcceptThirdPartyCookies(view, popup);
         }
         view.setBackgroundColor(Color.rgb(18, 20, 25));
         if (!popup) view.requestFocusFromTouch();
@@ -413,7 +421,7 @@ public final class GeminiWebViewTestActivity extends Activity {
     private boolean isLoginHop(Uri uri) {
         if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) return false;
         String host = lower(uri.getHost());
-        if (hostIs(host, "accounts.youtube.com")) return true;
+        if (LOGIN_HOP_HOSTS.contains(host)) return true;
         String prefix = "accounts.google.";
         if (!host.startsWith(prefix)) return false;
         return GOOGLE_COUNTRY_SUFFIXES.contains(host.substring(prefix.length()));
