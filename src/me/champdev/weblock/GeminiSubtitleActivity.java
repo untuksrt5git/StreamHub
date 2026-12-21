@@ -95,7 +95,7 @@ public final class GeminiSubtitleActivity extends Activity {
         statusPanel.addView(status, new LinearLayout.LayoutParams(-1, -2));
         statusPanel.addView(progress, new LinearLayout.LayoutParams(-1, 5));
         correctionButton = new Button(this);
-        correctionButton.setText("Coba perbaiki batch ini lagi");
+        correctionButton.setText("Coba ulangi/perbaiki batch ini");
         correctionButton.setAllCaps(false);
         correctionButton.setTextSize(12);
         correctionButton.setVisibility(View.GONE);
@@ -551,6 +551,10 @@ public final class GeminiSubtitleActivity extends Activity {
                 String taskId = message.optString("taskId", "");
                 String answer = message.optString("text", "");
                 runOnUiThread(() -> acceptGeminiAnswer(taskId, answer));
+            } else if ("timeout".equals(type)) {
+                String taskId = message.optString("taskId", "");
+                String reason = message.optString("message", "Gemini tidak mengembalikan jawaban.");
+                runOnUiThread(() -> handleGeminiTimeout(taskId, reason));
             }
         } catch (Exception e) {
             Log.e("StreamHubGeminiFlow", "stage=bridge_message_invalid", e);
@@ -639,7 +643,7 @@ public final class GeminiSubtitleActivity extends Activity {
                     + "tidak ada dialog yang dilewati.");
                 if (correctionButton != null) {
                     correctionButton.setEnabled(true);
-                    correctionButton.setText("Coba perbaiki batch ini lagi");
+                    correctionButton.setText("Coba ulangi/perbaiki batch ini");
                     correctionButton.setVisibility(View.VISIBLE);
                 }
                 Toast.makeText(this, "Perbaikan otomatis belum berhasil. Batch dipertahankan untuk dicoba lagi.",
@@ -648,9 +652,26 @@ public final class GeminiSubtitleActivity extends Activity {
         }
     }
 
+    private void handleGeminiTimeout(String taskId, String reason) {
+        if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) return;
+        lastInvalidAnswer = "";
+        lastValidationError = reason == null || reason.trim().isEmpty()
+            ? "Gemini belum mengembalikan jawaban." : reason;
+        correctionAttempts = MAX_AUTOMATIC_CORRECTIONS;
+        Log.w("StreamHubGeminiFlow", "stage=answer_timeout taskId=" + taskId);
+        if (status != null) status.setText(lastValidationError
+            + "\\nBatch " + (batchStart + 1) + "–" + batchEnd
+            + " tetap tersimpan. Pastikan Gemini sudah berhenti, lalu gunakan tombol coba ulang.");
+        if (correctionButton != null) {
+            correctionButton.setText("Coba ulangi batch ini");
+            correctionButton.setEnabled(true);
+            correctionButton.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void prepareCorrectionPrompt() {
         if (finished || web == null || !taskSent || activeTaskId == null
-                || batchEnd <= batchStart || lastInvalidAnswer.isEmpty()) {
+                || batchEnd <= batchStart || (lastInvalidAnswer.isEmpty() && lastValidationError.isEmpty())) {
             if (status != null) status.setText("Tidak ada jawaban gagal yang bisa diperbaiki. Periksa batch aktif.");
             return;
         }
