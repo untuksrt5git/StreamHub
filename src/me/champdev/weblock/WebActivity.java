@@ -1461,7 +1461,7 @@ public class WebActivity extends Activity {
         while (it.hasNext()) if (now - it.next().getValue().touchedAt > 30000L) it.remove();
         BlobChunkTransfer transfer = blobChunkTransfers.get(url);
         if (transfer == null) {
-            if (index != 0 || blobChunkTransfers.size() >= 2) return;
+            if (index != 0 || blobChunkTransfers.size() >= 1) return;
             transfer = new BlobChunkTransfer(total);
             blobChunkTransfers.put(url, transfer);
         }
@@ -1484,7 +1484,7 @@ public class WebActivity extends Activity {
                 writeSubtitleBytes(request, name, bytes);
             } else {
                 capturedSubtitleBlobs.put(url, bytes);
-                while (capturedSubtitleBlobs.size() > 2)
+                while (capturedSubtitleBlobs.size() > 1)
                     capturedSubtitleBlobs.remove(capturedSubtitleBlobs.keySet().iterator().next());
             }
         } catch (IllegalArgumentException ignored) { }
@@ -1502,8 +1502,11 @@ public class WebActivity extends Activity {
             }
             pendingBlobDownloads.put(request.url, request);
             request.expectedWeb.postDelayed(() -> {
-                if (pendingBlobDownloads.remove(request.url, request) && request.active())
-                    readSubtitleBlobFallback(request, name);
+                PendingDownload waiting = pendingBlobDownloads.get(request.url);
+                if (waiting == request) {
+                    pendingBlobDownloads.remove(request.url);
+                    if (request.active()) readSubtitleBlobFallback(request, name);
+                }
             }, 9000L);
             return;
         }
