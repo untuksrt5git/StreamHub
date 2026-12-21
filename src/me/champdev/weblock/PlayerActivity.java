@@ -3815,10 +3815,6 @@ public class PlayerActivity extends Activity {
         if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
         java.io.File source = activeSubtitleFile;
         if (source == null || !source.isFile()) { say("Pilih atau unduh subtitle terlebih dahulu"); return; }
-        if (!source.getName().toLowerCase(Locale.ROOT).endsWith(".srt")) {
-            say("Uji Gemini saat ini menerima SRT; file asli tetap tersedia");
-            return;
-        }
         android.util.Log.i("StreamHubGeminiFlow", "stage=player_launch file=" + source.getName()
             + " bytes=" + source.length() + " generation=" + expectedGeneration);
         Intent intent = new Intent(this, GeminiSubtitleActivity.class)
