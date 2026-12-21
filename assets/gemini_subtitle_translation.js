@@ -27,8 +27,9 @@
       'textarea'
     ];
     for (const selector of selectors) {
-      const element = document.querySelector(selector);
-      if (visible(element)) return element;
+      for (const element of document.querySelectorAll(selector)) {
+        if (editorReady(element)) return element;
+      }
     }
     return null;
   }
@@ -173,6 +174,7 @@
     if (responseWatch) stopResponseWatch(responseWatch);
     const watch = {
       taskId: String(task.taskId || ""),
+      phase: task.phase || "initial",
       promptText,
       previousAnswer,
       submitted: false,
@@ -242,15 +244,18 @@
           stopResponseWatch(watch);
           const resultText = json || answer;
           status("Jawaban Gemini selesai. Mengirim hasil ke StreamHub untuk validasi…");
-          sendBridgeMessage({ type: "answer", taskId: watch.taskId, text: resultText });
+          sendBridgeMessage({ type: "answer", phase: watch.phase, taskId: watch.taskId, text: resultText });
           return;
         }
       }
 
-      if (Date.now() - watch.submittedAt > 300000) {
+      // Do not time out or resend while Gemini is visibly generating. The timer
+      // is an inactivity limit, not a hard wall-clock limit for long responses.
+      if (Date.now() - watch.submittedAt > 300000 && !isGenerating()) {
         stopResponseWatch(watch);
-        status("Waktu tunggu jawaban Gemini habis. Batch ditahan; gunakan tombol coba ulang jika Gemini sudah berhenti.");
-        sendBridgeMessage({ type: "timeout", taskId: watch.taskId, message: "Gemini tidak mengembalikan jawaban dalam 5 menit. Batch tidak dilewati dan tidak dikirim ulang diam-diam." });
+        status("Gemini belum memberikan jawaban setelah 5 menit tanpa proses generasi aktif.");
+        sendBridgeMessage({ type: "timeout", phase: watch.phase || "initial", taskId: watch.taskId,
+          message: "Tidak ada jawaban Gemini selama 5 menit dan indikator generasi tidak aktif. Batch tetap dipertahankan." });
       }
     }, 900);
     watch.markSubmitted = markSubmitted;
@@ -274,7 +279,8 @@
 
   async function prepare(task) {
     if (!task || !task.taskId || !Array.isArray(task.items) || !task.items.length) {
-      status("Data batch kosong atau tidak valid.");
+      sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task && task.taskId || ""),
+        message: "Data batch kosong atau tidak valid." });
       return false;
     }
 
@@ -294,8 +300,8 @@
     }
 
     if (!editorReady(editor)) {
-      status("Kolom pesan Gemini belum siap. Batch tidak dikirim.");
-      sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Editor Gemini belum siap; batch belum dikirim." });
+      sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
+        message: "Editor Gemini belum siap setelah menunggu 30 detik." });
       return false;
     }
 
@@ -323,12 +329,14 @@
         return true;
       }
 
-      status("Prompt sudah disiapkan, tetapi tombol Kirim otomatis tidak ditemukan. Anda dapat menekan Kirim secara manual; StreamHub tetap akan membaca jawabannya.");
-      sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Tombol Kirim tidak ditemukan. Tekan Kirim manual; pemantauan jawaban tetap aktif." });
+      stopResponseWatch(watch);
+      sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
+        message: "Tombol Kirim otomatis tidak ditemukan; prompt tidak dikirim." });
       return false;
     } catch (error) {
-      status("Gagal menyiapkan batch: " + (error && error.message || String(error)));
-      sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Gagal menyiapkan batch: " + (error && error.message || String(error)) });
+      if (responseWatch) stopResponseWatch(responseWatch);
+      sendBridgeMessage({ type: "send_failed", phase: "initial", taskId: String(task.taskId),
+        message: "Gagal menyiapkan batch: " + (error && error.message || String(error)) });
       return false;
     }
   }
@@ -344,7 +352,7 @@
       status("Menunggu Gemini berhenti sebelum mengirim koreksi…");
       const idle = await waitForGeminiIdle(120000, 5000);
       if (!idle) {
-        sendBridgeMessage({ type: "send_failed", taskId,
+        sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
           message: "Gemini belum berhenti setelah menunggu. Instruksi koreksi tidak dikirim agar tidak bertumpuk." });
         return;
       }
@@ -356,7 +364,7 @@
         await new Promise(resolve => setTimeout(resolve, 400));
       }
       if (!editorReady(editor)) {
-        sendBridgeMessage({ type: "send_failed", taskId,
+        sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
           message: "Kolom pesan Gemini belum siap setelah jawaban sebelumnya." });
         return;
       }
@@ -386,17 +394,17 @@
           await new Promise(resolve => setTimeout(resolve, 300));
         }
         if (!send || send.disabled || send.getAttribute("aria-disabled") === "true") {
-          sendBridgeMessage({ type: "send_failed", taskId,
+          sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
             message: "Tombol Kirim Gemini belum aktif setelah instruksi perbaikan diisi." });
           return;
         }
-        const watch = armResponseWatch({ taskId }, editor, prompt, previousAnswer);
+        const watch = armResponseWatch({ taskId, phase: "correction" }, editor, prompt, previousAnswer);
         send.click();
         watch.markSubmitted("streamhub_automatic_correction_send");
         console.info("[StreamHubGemini] automatic_correction_sent", taskId);
         status("Permintaan perbaikan dikirim otomatis. Menunggu jawaban Gemini…");
       } catch (error) {
-        sendBridgeMessage({ type: "send_failed", taskId,
+        sendBridgeMessage({ type: "send_failed", phase: "correction", taskId,
           message: "Gagal mengirim perbaikan otomatis: " + (error && error.message || String(error)) });
       }
     })();
