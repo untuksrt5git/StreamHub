@@ -958,11 +958,11 @@ public final class GeminiSubtitleActivity extends Activity {
             char ch = value.charAt(i);
             if (inString) {
                 if (escaped) { out.append(ch); escaped = false; continue; }
-                if (ch == '\\\\') { out.append(ch); escaped = true; continue; }
+                if (ch == '\\') { out.append(ch); escaped = true; continue; }
                 if (ch == '"') { out.append(ch); inString = false; continue; }
-                if (ch == '\\n') { out.append("\\\\n"); continue; }
-                if (ch == '\\r') { out.append("\\\\r"); continue; }
-                if (ch == '\\t') { out.append("\\\\t"); continue; }
+                if (ch == '\n') { out.append("\\n"); continue; }
+                if (ch == '\r') { out.append("\\r"); continue; }
+                if (ch == '\t') { out.append("\\t"); continue; }
             } else if (ch == '"') {
                 inString = true;
             }
