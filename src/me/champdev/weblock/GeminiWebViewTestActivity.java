@@ -137,15 +137,30 @@ public final class GeminiWebViewTestActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setSupportMultipleWindows(true);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
-        s.setMediaPlaybackRequiresUserGesture(true);
         s.setUserAgentString(WEBMINI_UA);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
+        if (!popup) {
+            s.setBlockNetworkImage(false);
+            s.setMediaPlaybackRequiresUserGesture(false);
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+            s.setBuiltInZoomControls(true);
+            s.setSupportZoom(true);
+            s.setDisplayZoomControls(false);
+            if (Build.VERSION.SDK_INT >= 21) {
+                s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                s.setSafeBrowsingEnabled(true);
+            }
+        }
         if (Build.VERSION.SDK_INT >= 21) {
             CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
         }
         view.setBackgroundColor(Color.rgb(18, 20, 25));
+        if (!popup) view.requestFocusFromTouch();
 
         view.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onCreateWindow(WebView source, boolean isDialog,
