@@ -74,7 +74,7 @@ public class PlayerActivity extends Activity {
     static long carryMs, carryAt;
     static String carryIdentity = "";
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
-    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9;
+    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9, REQ_GEMINI_TRANSLATE = 10;
     String casting;                  // the TV this video was sent to, while the phone is its remote
     static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f};
     static final int GESTURE_BAR_DP = 140;
@@ -142,6 +142,8 @@ public class PlayerActivity extends Activity {
     boolean subsTried;   // the remembered or automatic subtitles were looked at for this video
     MediaItem.Builder mediaItem;   // kept so an OpenSubtitles pick can be added to the playing stream
     List<MediaItem.SubtitleConfiguration> subList;
+    java.io.File activeSubtitleFile;   // last local subtitle downloaded or selected; original is retained when Gemini adds a translated track
+    String activeSubtitleLabel = "";
 
     private float shownFps;
 
@@ -2385,6 +2387,8 @@ public class PlayerActivity extends Activity {
         boolean upload = type == C.TRACK_TYPE_TEXT;
         int uploadAt = upload ? labels.size() : -1;
         if (upload) labels.add("Pilih file subtitle dari perangkat");
+        int translateAt = type == C.TRACK_TYPE_TEXT && activeSubtitleFile != null && activeSubtitleFile.isFile() ? labels.size() : -1;
+        if (translateAt >= 0) labels.add("Terjemahkan otomatis ke Bahasa Indonesia (Gemini tamu)");
         boolean search = type == C.TRACK_TYPE_TEXT && canSearchSubs();
         if (labels.isEmpty() || (canOff && labels.size() == 1 && !upload)) { say(App.t(type == C.TRACK_TYPE_TEXT ? R.string.player_no_subs : R.string.player_no_audio)); return; }
         int searchAt = search ? labels.size() : -1;
@@ -2394,6 +2398,7 @@ public class PlayerActivity extends Activity {
         sheet(name, labels.toArray(new String[0]), (d, i) -> {
             if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
             if (i == uploadAt) { subtitleRequest++; subtitleRequestGeneration = playbackGeneration; chooseSubtitleFile(); return; }
+            if (i == translateAt) { startGeminiSubtitleTranslation(expectedPlayer, expectedGeneration); return; }
             if (i == searchAt) { searchSubs(); return; }
             if (i == positionAt) { subtitleStyle(); return; }
             if (i < 0 || i >= picks.size()) return;
@@ -3320,6 +3325,8 @@ public class PlayerActivity extends Activity {
     }
 
     void showSubtitle(Subs.Sub sub, SubFetch.Fetched f) {
+        activeSubtitleFile = f.file;
+        activeSubtitleLabel = sub.release == null ? "Subtitle" : sub.release;
         String mime = f.ext.equals("vtt") ? MimeTypes.TEXT_VTT : f.ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
         subList.removeIf(c -> "opensubtitles".equals(c.id));
         subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f.file)).setId("opensubtitles").setMimeType(mime)
@@ -3715,6 +3722,8 @@ public class PlayerActivity extends Activity {
                     String mime = ext.equals("vtt") ? MimeTypes.TEXT_VTT
                         : ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
                     subList.removeIf(sc -> "local-upload".equals(sc.id) || "opensubtitles".equals(sc.id));
+                    activeSubtitleFile = ready;
+                    activeSubtitleLabel = label;
                     subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(ready))
                         .setId("local-upload").setMimeType(mime).setLanguage(Locale.getDefault().getISO3Language())
                         .setLabel(label).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build());
@@ -3741,6 +3750,51 @@ public class PlayerActivity extends Activity {
         });
     }
 
+    private void startGeminiSubtitleTranslation(ExoPlayer expectedPlayer, int expectedGeneration) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+        java.io.File source = activeSubtitleFile;
+        if (source == null || !source.isFile()) { say("Pilih atau unduh subtitle terlebih dahulu"); return; }
+        if (!source.getName().toLowerCase(Locale.ROOT).endsWith(".srt")) {
+            say("Uji Gemini saat ini menerima SRT; file asli tetap tersedia");
+            return;
+        }
+        Intent intent = new Intent(this, GeminiSubtitleActivity.class)
+            .putExtra(GeminiSubtitleActivity.EXTRA_FILE, source.getAbsolutePath())
+            .putExtra(GeminiSubtitleActivity.EXTRA_LABEL, activeSubtitleLabel);
+        try { startActivityForResult(intent, REQ_GEMINI_TRANSLATE); }
+        catch (Exception e) { say("Tidak dapat membuka penerjemah Gemini"); }
+    }
+
+    private void installGeminiTranslatedSubtitle(java.io.File translatedFile) {
+        if (translatedFile == null || !translatedFile.isFile() || !playerUiActive()) return;
+        try {
+            String allowed = new java.io.File(getCacheDir(), "gemini-translated").getCanonicalPath()
+                + java.io.File.separator;
+            if (!translatedFile.getCanonicalPath().startsWith(allowed)
+                    || !translatedFile.getName().toLowerCase(Locale.ROOT).endsWith(".srt")) {
+                say("Hasil terjemahan Gemini tidak valid");
+                return;
+            }
+            subList.removeIf(sc -> "gemini-translated".equals(sc.id));
+            subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(translatedFile))
+                .setId("gemini-translated").setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                .setLanguage("ind").setLabel("Bahasa Indonesia · Gemini")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build());
+            mediaItem.setSubtitleConfigurations(subList);
+            long position = player.getCurrentPosition();
+            boolean playing = player.getPlayWhenReady();
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+            playbackGeneration++;
+            player.setMediaItem(mediaItem.build(), position);
+            player.prepare();
+            player.setPlayWhenReady(playing);
+            syncCues = null;
+            App.main.removeCallbacks(syncCheck);
+            say("Subtitle Bahasa Indonesia siap · subtitle asli tetap tersedia");
+        } catch (Exception e) { say("Gagal memasang hasil terjemahan: " + e.getMessage()); }
+    }
+
     @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_ZIMUBABA) {
@@ -3764,6 +3818,14 @@ public class PlayerActivity extends Activity {
         }
         if (req == REQ_SUBTITLE) {
             if (res == RESULT_OK && data != null && data.getData() != null) installLocalSubtitle(data.getData());
+            return;
+        }
+        if (req == REQ_GEMINI_TRANSLATE) {
+            if (res == RESULT_OK && data != null) {
+                String path = data.getStringExtra(GeminiSubtitleActivity.RESULT_FILE);
+                if (path != null) installGeminiTranslatedSubtitle(new java.io.File(path));
+                else say("File hasil terjemahan tidak ditemukan");
+            }
             return;
         }
         if (req != REQ_CAST || !playerUiActive() || castRequest != remoteCastRequest
