@@ -53,7 +53,9 @@ public final class GeminiSubtitleActivity extends Activity {
     private TextView status;
     private ProgressBar progress;
     private File inputFile;
-    private int batchStart;
+    private int batchStart, batchEnd;
+    private String activeTaskId;
+    private String[] translatedTexts;
     private boolean taskSent, finished, bridgeInstalled, bridgePollStarted;
 
     private static final class Cue {
@@ -117,6 +119,12 @@ public final class GeminiSubtitleActivity extends Activity {
                 if (isFinishing() || isDestroyed() || finished) return;
                 inputFile = parsedFile;
                 cues.addAll(parsedCues);
+                translatedTexts = new String[cues.size()];
+                if (progress != null) {
+                    progress.setIndeterminate(false);
+                    progress.setMax(cues.size());
+                    progress.setProgress(0);
+                }
                 status.setText("Menyiapkan Gemini… · " + cues.size() + " dialog");
                 initializeGeminiWebView();
             });
@@ -170,7 +178,7 @@ public final class GeminiSubtitleActivity extends Activity {
                             || !"https".equalsIgnoreCase(origin.getScheme())
                             || !"gemini.google.com".equalsIgnoreCase(origin.getHost())
                             || message == null || message.getData() == null
-                            || message.getData().length() > 65536) return;
+                            || message.getData().length() > 262144) return;
                     onBridgeMessage(message.getData());
                 });
             WebViewCompat.addDocumentStartJavaScript(web, script,
@@ -389,9 +397,11 @@ public final class GeminiSubtitleActivity extends Activity {
             task.put("items", items);
         } catch (Exception e) { fail("Tidak dapat membuat prompt terjemahan."); return; }
         taskSent = true;
-        Log.i("StreamHubGeminiFlow", "stage=manual_prompt_prepare start=" + batchStart + " end=" + end);
-        status.setText("Menyiapkan prompt pertama · dialog " + (batchStart + 1) + "–" + end
-            + " dari " + cues.size() + ". Setelah terisi, tekan Kirim secara manual di Gemini.");
+        batchEnd = end;
+        activeTaskId = "streamhub-subtitle-" + batchStart;
+        Log.i("StreamHubGeminiFlow", "stage=manual_prompt_prepare start=" + batchStart + " end=" + end
+            + " taskId=" + activeTaskId);
+        status.setText("Prompt dialog " + (batchStart + 1) + "–" + end + " siap. Tekan Kirim secara manual di Gemini.");
         Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_call start=" + batchStart + " end=" + end);
         web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", value -> {
             Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result="
@@ -509,13 +519,159 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private void onBridgeMessage(String raw) {
-        Log.i("StreamHubGeminiFlow", "stage=bridge_status bytes=" + (raw == null ? 0 : raw.length()));
+        Log.i("StreamHubGeminiFlow", "stage=bridge_message bytes=" + (raw == null ? 0 : raw.length()));
         try {
             JSONObject message = new JSONObject(raw);
-            if (!"status".equals(message.optString("type", ""))) return;
-            String value = message.optString("message", "Menyiapkan Gemini…");
-            runOnUiThread(() -> { if (!finished && status != null) status.setText(value); });
-        } catch (Exception ignored) { }
+            String type = message.optString("type", "");
+            if ("status".equals(type)) {
+                String value = message.optString("message", "Menyiapkan Gemini…");
+                runOnUiThread(() -> { if (!finished && status != null) status.setText(value); });
+            } else if ("answer".equals(type)) {
+                String taskId = message.optString("taskId", "");
+                String answer = message.optString("text", "");
+                runOnUiThread(() -> acceptGeminiAnswer(taskId, answer));
+            }
+        } catch (Exception e) {
+            Log.e("StreamHubGeminiFlow", "stage=bridge_message_invalid", e);
+        }
+    }
+
+    private void acceptGeminiAnswer(String taskId, String rawAnswer) {
+        if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) {
+            Log.w("StreamHubGeminiFlow", "stage=answer_ignored taskId=" + taskId
+                + " activeTaskId=" + activeTaskId + " taskSent=" + taskSent);
+            return;
+        }
+        try {
+            String json = extractCompleteJsonArray(rawAnswer);
+            if (json == null) throw new IllegalArgumentException("Gemini tidak mengembalikan JSON array lengkap.");
+            JSONArray result = new JSONArray(json);
+            int expectedCount = batchEnd - batchStart;
+            if (expectedCount <= 0 || result.length() != expectedCount)
+                throw new IllegalArgumentException("Jumlah dialog hasil tidak sesuai. Diharapkan "
+                    + expectedCount + ", diterima " + result.length() + ".");
+
+            String[] batchValues = new String[expectedCount];
+            boolean[] seen = new boolean[expectedCount];
+            for (int i = 0; i < result.length(); i++) {
+                JSONObject item = result.optJSONObject(i);
+                if (item == null) throw new IllegalArgumentException("Item hasil ke-" + (i + 1) + " bukan objek JSON.");
+                int id = item.optInt("i", -1);
+                if (id < batchStart + 1 || id > batchEnd)
+                    throw new IllegalArgumentException("ID dialog di luar batch: " + id + ".");
+                int slot = id - batchStart - 1;
+                if (seen[slot]) throw new IllegalArgumentException("ID dialog duplikat: " + id + ".");
+                String value = item.optString("t", "").trim();
+                if (value.isEmpty()) throw new IllegalArgumentException("Terjemahan dialog " + id + " kosong.");
+                seen[slot] = true;
+                batchValues[slot] = value;
+            }
+            for (int i = 0; i < expectedCount; i++) {
+                if (!seen[i]) throw new IllegalArgumentException("Terjemahan dialog "
+                    + (batchStart + i + 1) + " tidak ditemukan.");
+            }
+
+            System.arraycopy(batchValues, 0, translatedTexts, batchStart, expectedCount);
+            int completed = batchEnd;
+            if (progress != null) {
+                progress.setIndeterminate(false);
+                progress.setMax(cues.size());
+                progress.setProgress(completed);
+            }
+            Log.i("StreamHubGeminiFlow", "stage=answer_validated taskId=" + taskId
+                + " start=" + batchStart + " end=" + batchEnd + " count=" + expectedCount);
+
+            if (batchEnd < cues.size()) {
+                batchStart = batchEnd;
+                taskSent = false;
+                activeTaskId = null;
+                status.setText("Batch tersimpan sementara: " + completed + "/" + cues.size()
+                    + " dialog. Menyiapkan batch berikutnya; tekan Kirim secara manual.");
+                main.postDelayed(this::dispatchBatch, 700);
+                return;
+            }
+            writeTranslatedSrt();
+        } catch (Exception e) {
+            Log.e("StreamHubGeminiFlow", "stage=answer_rejected taskId=" + taskId
+                + " message=" + e.getMessage());
+            if (status != null) status.setText("Jawaban Gemini belum valid: " + e.getMessage()
+                + " File asli tetap aman. Periksa jawaban Gemini sebelum melanjutkan.");
+            Toast.makeText(this, "Jawaban Gemini tidak lolos validasi.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String extractCompleteJsonArray(String text) {
+        if (text == null || text.isEmpty()) return null;
+        for (int start = 0; start < text.length(); start++) {
+            if (text.charAt(start) != '[') continue;
+            int depth = 0;
+            boolean inString = false, escaped = false;
+            for (int i = start; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                if (inString) {
+                    if (escaped) escaped = false;
+                    else if (ch == '\\\\') escaped = true;
+                    else if (ch == '"') inString = false;
+                    continue;
+                }
+                if (ch == '"') inString = true;
+                else if (ch == '[') depth++;
+                else if (ch == ']') {
+                    depth--;
+                    if (depth == 0) {
+                        String candidate = text.substring(start, i + 1);
+                        try {
+                            if (new JSONArray(candidate).length() >= 0) return candidate;
+                        } catch (Exception ignored) { break; }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private void writeTranslatedSrt() throws Exception {
+        if (translatedTexts == null || translatedTexts.length != cues.size())
+            throw new IllegalStateException("Data terjemahan belum lengkap.");
+        StringBuilder srt = new StringBuilder();
+        for (int i = 0; i < cues.size(); i++) {
+            String translated = translatedTexts[i];
+            if (translated == null || translated.trim().isEmpty())
+                throw new IllegalStateException("Dialog " + (i + 1) + " belum diterjemahkan.");
+            if (i > 0) srt.append("\\n\\n");
+            Cue cue = cues.get(i);
+            srt.append(cue.number).append('\\n')
+                .append(cue.timing).append('\\n')
+                .append(translated.replace("\\r\\n", "\\n").replace('\\r', '\\n').trim());
+        }
+
+        File directory = new File(getCacheDir(), "gemini-translated");
+        if (!directory.isDirectory() && !directory.mkdirs())
+            throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
+        File output = new File(directory, "subtitle_id_" + System.currentTimeMillis() + ".srt");
+        File temporary = new File(directory, output.getName() + ".tmp");
+        try (java.io.FileOutputStream stream = new java.io.FileOutputStream(temporary)) {
+            stream.write(srt.toString().getBytes(StandardCharsets.UTF_8));
+            stream.flush();
+            stream.getFD().sync();
+        }
+        if (!temporary.renameTo(output)) {
+            temporary.delete();
+            throw new IllegalStateException("File SRT hasil tidak dapat diselesaikan.");
+        }
+        if (!output.isFile() || output.length() <= 0 || output.length() > 30L * 1024L * 1024L) {
+            output.delete();
+            throw new IllegalStateException("Ukuran file SRT hasil tidak valid.");
+        }
+
+        finished = true;
+        setResult(RESULT_OK, new android.content.Intent().putExtra(RESULT_FILE, output.getAbsolutePath()));
+        if (progress != null) progress.setProgress(cues.size());
+        if (status != null) status.setText("Terjemahan selesai: " + cues.size()
+            + " dialog. Memasang subtitle Bahasa Indonesia ke player…");
+        Log.i("StreamHubGeminiFlow", "stage=translated_srt_saved file=" + output.getName()
+            + " bytes=" + output.length() + " cues=" + cues.size());
+        main.postDelayed(this::finish, 900);
     }
 
     private void fail(String message) {
