@@ -54,7 +54,7 @@ public final class GeminiSubtitleActivity extends Activity {
     private ProgressBar progress;
     private File inputFile;
     private int batchStart;
-    private boolean taskSent, finished, bridgeInstalled, bridgePollStarted;
+    private boolean taskSent, prepareInFlight, finished, bridgeInstalled, bridgePollStarted;
 
     private static final class Cue {
         final String number, timing, text;
@@ -190,13 +190,26 @@ public final class GeminiSubtitleActivity extends Activity {
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
+                Uri failedUrl = request.getUrl();
+                Log.e("StreamHubGeminiFlow", "stage=webview_resource_error mainFrame="
+                    + request.isForMainFrame() + " code=" + error.getErrorCode()
+                    + " description=" + error.getDescription()
+                    + " resource=" + safeResourceLocation(failedUrl));
                 if (request.isForMainFrame()) {
-                    Log.e("StreamHubGeminiFlow", "stage=webview_main_frame_error code="
-                        + error.getErrorCode() + " description=" + error.getDescription()
-                        + " url=" + request.getUrl());
                     runOnUiThread(() -> {
                         if (!finished) status.setText("Gemini gagal dimuat: " + error.getDescription());
                     });
+                }
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceResponse errorResponse) {
+                if (errorResponse == null) return;
+                int code = errorResponse.getStatusCode();
+                if (code >= 400) {
+                    Log.e("StreamHubGeminiFlow", "stage=webview_http_error mainFrame="
+                        + request.isForMainFrame() + " status=" + code
+                        + " reason=" + errorResponse.getReasonPhrase()
+                        + " resource=" + safeResourceLocation(request.getUrl()));
                 }
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -243,7 +256,7 @@ public final class GeminiSubtitleActivity extends Activity {
         if (finished || !bridgeInstalled || bridgePollStarted || !isGeminiUrl(url)) return;
         bridgePollStarted = true;
         Log.i("StreamHubGeminiFlow", "stage=guest_bridge_poll_begin trigger=" + trigger);
-        if (status != null) status.setText("Gemini terbuka. Memeriksa akses tamu…");
+        if (status != null) status.setText("Memuat antarmuka Gemini dan menunggu kolom pesan…");
         main.postDelayed(() -> waitForBridge(0), 700);
     }
 
@@ -304,18 +317,38 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private void waitForBridge(int attempt) {
-        if (finished || taskSent || web == null) return;
-        if (attempt > 60) { Log.e("StreamHubGeminiFlow", "stage=bridge_timeout"); fail("Gemini belum siap menerima pesan. Periksa koneksi atau status akses tamu."); return; }
-        if (attempt == 0 || attempt % 10 == 0) Log.i("StreamHubGeminiFlow", "stage=bridge_wait attempt=" + attempt);
-        web.evaluateJavascript("!!(window.__STREAMHUB_GEMINI_TRANSLATION_READY__&&window.StreamHubGeminiTranslation)", value -> {
-            if (finished || taskSent) return;
-            if ("true".equals(value)) {
-                Log.i("StreamHubGeminiFlow", "stage=bridge_ready");
-                diagnoseGeminiEditor("bridge_ready");
-                dispatchBatch();
-            }
-            else main.postDelayed(() -> waitForBridge(attempt + 1), 500);
-        });
+        if (finished || taskSent || prepareInFlight || web == null) return;
+        if (attempt >= 120) {
+            Log.e("StreamHubGeminiFlow", "stage=gemini_ui_timeout seconds=60");
+            fail("Gemini belum menampilkan kolom pesan setelah 60 detik. Halaman belum dianggap siap; tidak ada prompt yang dikirim.");
+            return;
+        }
+        if (attempt == 0 || attempt % 10 == 0) {
+            web.evaluateJavascript(
+                "(()=>{const b=window.StreamHubGeminiTranslation;"
+                    + "return b&&b.readiness?JSON.stringify(b.readiness()):'bridge_not_ready';})()",
+                value -> {
+                    if (!finished && !taskSent && !prepareInFlight) {
+                        Log.i("StreamHubGeminiFlow", "stage=gemini_ui_wait attempt="
+                            + attempt + " readiness=" + value);
+                    }
+                });
+        }
+        web.evaluateJavascript(
+            "!!(window.__STREAMHUB_GEMINI_TRANSLATION_READY__"
+                + "&&window.StreamHubGeminiTranslation"
+                + "&&window.StreamHubGeminiTranslation.isEditorReady"
+                + "&&window.StreamHubGeminiTranslation.isEditorReady())",
+            value -> {
+                if (finished || taskSent || prepareInFlight) return;
+                if ("true".equals(value)) {
+                    Log.i("StreamHubGeminiFlow", "stage=gemini_ui_ready attempt=" + attempt);
+                    diagnoseGeminiEditor("gemini_ui_ready");
+                    dispatchBatch();
+                } else {
+                    main.postDelayed(() -> waitForBridge(attempt + 1), 500);
+                }
+            });
     }
 
     private void dispatchBatch() {
@@ -333,16 +366,34 @@ public final class GeminiSubtitleActivity extends Activity {
             task.put("prompt", "Terjemahkan semua dialog subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. Pertahankan nama tokoh, makna, konteks, dan gaya percakapan. Jangan menambah atau menghapus dialog. Balas HANYA JSON array valid dengan format [{\"i\":1,\"t\":\"hasil terjemahan\"}]. Nilai i wajib sama persis dengan ID input. Jangan sertakan Markdown atau penjelasan.");
             task.put("items", items);
         } catch (Exception e) { fail("Tidak dapat membuat prompt terjemahan."); return; }
-        taskSent = true;
+        prepareInFlight = true;
         Log.i("StreamHubGeminiFlow", "stage=manual_prompt_prepare start=" + batchStart + " end=" + end);
-        status.setText("Menyiapkan prompt pertama · dialog " + (batchStart + 1) + "–" + end
-            + " dari " + cues.size() + ". Setelah terisi, tekan Kirim secara manual di Gemini.");
+        status.setText("Kolom Gemini siap. Mengisi prompt pertama · dialog " + (batchStart + 1)
+            + "–" + end + " dari " + cues.size() + ". Pengiriman tetap manual.");
         Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_call start=" + batchStart + " end=" + end);
         web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", value -> {
+            prepareInFlight = false;
             Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result="
                 + (value == null ? "null" : value));
+            if ("true".equals(value)) {
+                taskSent = true;
+                status.setText("Prompt batch pertama sudah terisi. Periksa lalu tekan Kirim secara manual di Gemini.");
+                Log.i("StreamHubGeminiFlow", "stage=manual_prompt_ready start=" + batchStart + " end=" + end);
+            } else {
+                Log.e("StreamHubGeminiFlow", "stage=prompt_prepare_failed result=" + value);
+                status.setText("Gemini belum menerima prompt. Tidak ada pesan yang dikirim.");
+            }
             diagnoseGeminiEditor("after_prompt_prepare");
         });
+    }
+
+    private String safeResourceLocation(Uri uri) {
+        if (uri == null) return "unknown";
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme() + "://";
+        String host = uri.getHost() == null ? "" : uri.getHost();
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        String safe = scheme + host + path;
+        return safe.length() > 240 ? safe.substring(0, 240) : safe;
     }
 
     private void logWebViewState(String stage) {
