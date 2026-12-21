@@ -18,8 +18,6 @@ import android.webkit.ConsoleMessage;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Button;
-import android.widget.EditText;
-import android.text.InputType;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -49,10 +47,7 @@ public final class GeminiSubtitleActivity extends Activity {
     static final String EXTRA_LABEL = "gemini_subtitle_label";
     static final String RESULT_FILE = "gemini_translated_file";
     static final int BATCH_SIZE = 200;
-    static final int MAX_BATCH_SIZE = 500;
-    static final int MIN_BATCH_SIZE = 1;
     static final int MAX_AUTOMATIC_CORRECTIONS = 2;
-    static final int MAX_MINIMUM_BATCH_CORRECTIONS = 3;
     static final String GEMINI_URL = "https://gemini.google.com/app";
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -61,21 +56,12 @@ public final class GeminiSubtitleActivity extends Activity {
     private TextView status;
     private ProgressBar progress;
     private Button correctionButton;
-    private EditText batchSizeInput;
-    private Button applyBatchSizeButton;
-    private Button startTranslationButton;
-    private boolean bridgeReady;
-    private boolean batchStarted;
     private File inputFile;
     private int batchStart, batchEnd;
-    private int currentBatchSize = BATCH_SIZE;
     private String activeTaskId;
     private String lastInvalidAnswer = "";
     private String lastValidationError = "";
     private int correctionAttempts;
-    private int transportRetries;
-    private int preparationRetries;
-    private int correctionTransportRetries;
     private String[] translatedTexts;
     private boolean taskSent, finished, bridgeInstalled, bridgePollStarted;
 
@@ -88,7 +74,6 @@ public final class GeminiSubtitleActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        GeminiTranslationService.start(this);
         // Keep the page at the full available width/height. The small native status strip
         // overlays the WebView instead of shrinking the responsive Gemini viewport.
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
@@ -109,35 +94,6 @@ public final class GeminiSubtitleActivity extends Activity {
         progress.setIndeterminate(true);
         statusPanel.addView(status, new LinearLayout.LayoutParams(-1, -2));
         statusPanel.addView(progress, new LinearLayout.LayoutParams(-1, 5));
-
-        LinearLayout batchSizeRow = new LinearLayout(this);
-        batchSizeRow.setOrientation(LinearLayout.HORIZONTAL);
-        batchSizeInput = new EditText(this);
-        batchSizeInput.setSingleLine(true);
-        batchSizeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        batchSizeInput.setText(String.valueOf(BATCH_SIZE));
-        batchSizeInput.setHint("Jumlah dialog per batch (1–500)");
-        batchSizeInput.setTextColor(android.graphics.Color.WHITE);
-        batchSizeInput.setHintTextColor(0xFFB0BEC5);
-        batchSizeInput.setSelectAllOnFocus(true);
-        batchSizeRow.addView(batchSizeInput, new LinearLayout.LayoutParams(0, -2, 1f));
-        applyBatchSizeButton = new Button(this);
-        applyBatchSizeButton.setText("Gunakan");
-        applyBatchSizeButton.setAllCaps(false);
-        applyBatchSizeButton.setOnClickListener(v -> applyBatchSizeSelection());
-        batchSizeRow.addView(applyBatchSizeButton, new LinearLayout.LayoutParams(-2, -2));
-        batchSizeRow.setVisibility(View.GONE);
-
-        startTranslationButton = new Button(this);
-        startTranslationButton.setText("Mulai / Siapkan Batch Pertama");
-        startTranslationButton.setAllCaps(false);
-        startTranslationButton.setEnabled(false);
-        startTranslationButton.setOnClickListener(v -> {
-            if (!bridgeReady || batchStarted || finished) return;
-            dispatchBatch();
-        });
-        startTranslationButton.setVisibility(View.GONE);
-
         correctionButton = new Button(this);
         correctionButton.setText("Coba ulangi/perbaiki batch ini");
         correctionButton.setAllCaps(false);
@@ -146,12 +102,7 @@ public final class GeminiSubtitleActivity extends Activity {
         correctionButton.setOnClickListener(v -> {
             correctionAttempts = 0;
             correctionButton.setVisibility(View.GONE);
-            if (taskSent && (!lastInvalidAnswer.isEmpty() || !lastValidationError.isEmpty()))
-                prepareCorrectionPrompt();
-            else {
-                transportRetries = 0;
-                dispatchBatch();
-            }
+            prepareCorrectionPrompt();
         });
         statusPanel.addView(correctionButton, new LinearLayout.LayoutParams(-1, -2));
         android.widget.FrameLayout.LayoutParams statusParams =
@@ -171,7 +122,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 parsedFile = validateInput(inputPath);
                 Log.i("StreamHubGeminiFlow", "stage=validate_ok bytes=" + parsedFile.length());
                 Log.i("StreamHubGeminiFlow", "stage=parse_begin");
-                parsedCues = parseSubtitleFile(parsedFile);
+                parsedCues = parseSrt(parsedFile);
                 if (parsedCues.isEmpty())
                     throw new IllegalArgumentException("Tidak ada dialog SRT yang dapat diterjemahkan.");
                 Log.i("StreamHubGeminiFlow", "stage=parse_ok cues=" + parsedCues.size()
@@ -197,41 +148,6 @@ public final class GeminiSubtitleActivity extends Activity {
             });
         });
         return;
-    }
-
-    private boolean applyBatchSizeSelection() {
-        if (batchStarted) return false;
-        String raw = batchSizeInput == null ? "" : batchSizeInput.getText().toString().trim();
-        int selected;
-        try { selected = Integer.parseInt(raw); }
-        catch (Exception e) {
-            Toast.makeText(this, "Masukkan jumlah dialog antara 1 sampai 500.", Toast.LENGTH_LONG).show();
-            return false;
-        }
-        if (selected < 1 || selected > MAX_BATCH_SIZE) {
-            Toast.makeText(this, "Ukuran batch harus antara 1 sampai 500 dialog.", Toast.LENGTH_LONG).show();
-            return false;
-        }
-        currentBatchSize = selected;
-        if (status != null) status.setText("Ukuran batch awal: " + currentBatchSize
-            + " dialog. Bisa diubah sampai batch pertama dimulai.");
-        Log.i("StreamHubGeminiFlow", "stage=batch_size_selected size=" + currentBatchSize);
-        Toast.makeText(this, "Ukuran batch diatur: " + currentBatchSize + " dialog.", Toast.LENGTH_SHORT).show();
-        return true;
-    }
-
-    private int nextSmallerBatchSize(int current) {
-        int[] steps = new int[] {250, 150, 100, 50, 30, 20, 10, 5, 1};
-        for (int step : steps) if (step < current) return step;
-        return 1;
-    }
-
-    private void lockBatchSizeSelection() {
-        if (batchStarted) return;
-        batchStarted = true;
-        if (batchSizeInput != null) batchSizeInput.setEnabled(false);
-        if (applyBatchSizeButton != null) applyBatchSizeButton.setEnabled(false);
-        Log.i("StreamHubGeminiFlow", "stage=batch_size_locked size=" + currentBatchSize);
     }
 
     private void initializeGeminiWebView() {
@@ -434,13 +350,12 @@ public final class GeminiSubtitleActivity extends Activity {
             throw new SecurityException("File subtitle bukan file cache StreamHub yang valid.");
         if (file.length() <= 0 || file.length() > 30L * 1024L * 1024L)
             throw new IllegalArgumentException("Ukuran subtitle kosong atau melebihi 30 MB.");
-        String lowerName = file.getName().toLowerCase(Locale.ROOT);
-        if (!lowerName.endsWith(".srt") && !lowerName.endsWith(".vtt"))
-            throw new IllegalArgumentException("Format masukan Gemini hanya mendukung SRT dan WebVTT.");
+        if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".srt"))
+            throw new IllegalArgumentException("Uji terjemahan otomatis saat ini dibatasi ke SRT; file asli tidak diubah.");
         return file;
     }
 
-    private List<Cue> parseSubtitleFile(File file) throws Exception {
+    private List<Cue> parseSrt(File file) throws Exception {
         String raw;
         try (FileInputStream in = new FileInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[16384]; int n;
@@ -449,39 +364,24 @@ public final class GeminiSubtitleActivity extends Activity {
         }
         raw = raw.replace("\uFEFF", "").replace("\r\n", "\n").replace('\r', '\n');
         List<Cue> parsed = new ArrayList<>();
-        Pattern timingPattern = Pattern.compile("^((?:\\d{2}:)?\\d{2}:\\d{2}[,.]\\d{3})\\s+-->\\s+((?:\\d{2}:)?\\d{2}:\\d{2}[,.]\\d{3})(?:\\s+.*)?$");
-        for (String block : raw.split("\\n[ \\t]*\\n+")) {
-            String trimmedBlock = block.trim();
-            if (trimmedBlock.isEmpty() || trimmedBlock.startsWith("WEBVTT")
-                    || trimmedBlock.startsWith("NOTE") || trimmedBlock.startsWith("STYLE")
-                    || trimmedBlock.startsWith("REGION")) continue;
-            String[] lines = trimmedBlock.split("\\n");
+        String[] blocks = raw.split("\\n[ \\t]*\\n+");
+        Pattern timingPattern = Pattern.compile("^(\\d{2}:\\d{2}:\\d{2},\\d{3}\\s+-->\\s+\\d{2}:\\d{2}:\\d{2},\\d{3}.*)$");
+        for (String block : blocks) {
+            String[] lines = block.trim().split("\\n");
             int timingAt = -1;
-            java.util.regex.Matcher timingMatcher = null;
-            for (int i = 0; i < lines.length; i++) {
-                java.util.regex.Matcher candidate = timingPattern.matcher(lines[i].trim());
-                if (candidate.matches()) { timingAt = i; timingMatcher = candidate; break; }
-            }
-            if (timingAt < 0 || timingAt + 1 >= lines.length || timingMatcher == null) continue;
+            for (int i = 0; i < lines.length; i++) if (timingPattern.matcher(lines[i].trim()).matches()) { timingAt = i; break; }
+            if (timingAt < 0 || timingAt + 1 >= lines.length) continue;
             String number = timingAt > 0 ? lines[timingAt - 1].trim() : String.valueOf(parsed.size() + 1);
             if (!number.matches("\\d+")) number = String.valueOf(parsed.size() + 1);
-            String startTime = toSrtTimestamp(timingMatcher.group(1));
-            String endTime = toSrtTimestamp(timingMatcher.group(2));
             StringBuilder text = new StringBuilder();
             for (int i = timingAt + 1; i < lines.length; i++) {
                 if (text.length() > 0) text.append('\n');
                 text.append(lines[i]);
             }
             if (text.toString().trim().isEmpty()) continue;
-            parsed.add(new Cue(number, startTime + " --> " + endTime, text.toString()));
+            parsed.add(new Cue(number, lines[timingAt].trim(), text.toString()));
         }
         return parsed;
-    }
-
-    private String toSrtTimestamp(String value) {
-        String normalized = value.replace('.', ',');
-        if (normalized.length() == 9) normalized = "00:" + normalized;
-        return normalized;
     }
 
     private void waitForBridge(int attempt) {
@@ -492,10 +392,7 @@ public final class GeminiSubtitleActivity extends Activity {
             if (finished || taskSent) return;
             if ("true".equals(value)) {
                 Log.i("StreamHubGeminiFlow", "stage=bridge_ready");
-                bridgeReady = true;
                 diagnoseGeminiEditor("bridge_ready");
-                if (startTranslationButton != null) startTranslationButton.setEnabled(false);
-                if (status != null) status.setText("Gemini siap. Mengirim batch pertama berisi maksimal 200 cue…");
                 dispatchBatch();
             }
             else main.postDelayed(() -> waitForBridge(attempt + 1), 500);
@@ -504,8 +401,7 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private void dispatchBatch() {
         if (finished || taskSent) return;
-        lockBatchSizeSelection();
-        int end = Math.min(cues.size(), batchStart + currentBatchSize);
+        int end = Math.min(cues.size(), batchStart + BATCH_SIZE);
         JSONArray items = new JSONArray();
         for (int i = batchStart; i < end; i++) {
             JSONObject item = new JSONObject();
@@ -525,15 +421,11 @@ public final class GeminiSubtitleActivity extends Activity {
         correctionAttempts = 0;
         Log.i("StreamHubGeminiFlow", "stage=automatic_batch_prepare start=" + batchStart + " end=" + end
             + " taskId=" + activeTaskId);
-        if (startTranslationButton != null) startTranslationButton.setEnabled(false);
-        status.setText("Menyiapkan dan mengirim batch " + (batchStart + 1) + "–" + end + " secara otomatis ke Gemini.");
+        status.setText("Menyiapkan dan mengirim batch " + (batchStart + 1) + "–" + end
+            + " secara otomatis ke Gemini…");
         Log.i("StreamHubGeminiFlow", "stage=automatic_prompt_call start=" + batchStart + " end=" + end);
-        // prepare() is async. evaluateJavascript does not await its Promise, so its
-        // callback value is not the eventual boolean result. Treating that value as
-        // false caused a retry (and batch reduction) before Gemini had even received
-        // the first prompt. All real outcomes arrive through the verified JS bridge.
         web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", value -> {
-            Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_started callbackValue="
+            Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result="
                 + (value == null ? "null" : value));
             diagnoseGeminiEditor("after_prompt_prepare");
         });
@@ -661,20 +553,8 @@ public final class GeminiSubtitleActivity extends Activity {
                 runOnUiThread(() -> acceptGeminiAnswer(taskId, answer));
             } else if ("timeout".equals(type)) {
                 String taskId = message.optString("taskId", "");
-                String phase = message.optString("phase", "initial");
                 String reason = message.optString("message", "Gemini tidak mengembalikan jawaban.");
-                runOnUiThread(() -> {
-                    if ("correction".equals(phase)) handleCorrectionPreparationFailure(taskId, reason);
-                    else handleGeminiTimeout(taskId, reason);
-                });
-            } else if ("send_failed".equals(type)) {
-                String taskId = message.optString("taskId", "");
-                String phase = message.optString("phase", "initial");
-                String reason = message.optString("message", "Prompt belum berhasil dikirim.");
-                runOnUiThread(() -> {
-                    if ("correction".equals(phase)) handleCorrectionPreparationFailure(taskId, reason);
-                    else handleGeminiPreparationFailure(taskId, reason);
-                });
+                runOnUiThread(() -> handleGeminiTimeout(taskId, reason));
             }
         } catch (Exception e) {
             Log.e("StreamHubGeminiFlow", "stage=bridge_message_invalid", e);
@@ -689,7 +569,7 @@ public final class GeminiSubtitleActivity extends Activity {
         }
         try {
             if (correctionButton != null) correctionButton.setVisibility(View.GONE);
-            String json = extractCompleteJsonArray(rawAnswer, batchStart + 1, batchEnd - batchStart);
+            String json = extractCompleteJsonArray(rawAnswer);
             if (json == null) throw new IllegalArgumentException("Gemini tidak mengembalikan JSON array lengkap.");
             JSONArray result = new JSONArray(json);
             int expectedCount = batchEnd - batchStart;
@@ -707,11 +587,7 @@ public final class GeminiSubtitleActivity extends Activity {
                     throw new IllegalArgumentException("ID dialog di luar batch: " + id + ".");
                 int slot = id - batchStart - 1;
                 if (seen[slot]) throw new IllegalArgumentException("ID dialog duplikat: " + id + ".");
-                String value = item.optString("t", "")
-                    .replace("\\r\\n", "\n")
-                    .replace("\\n", "\n")
-                    .replace("\\r", "\n")
-                    .trim();
+                String value = item.optString("t", "").trim();
                 if (value.isEmpty()) throw new IllegalArgumentException("Terjemahan dialog " + id + " kosong.");
                 seen[slot] = true;
                 batchValues[slot] = value;
@@ -725,9 +601,6 @@ public final class GeminiSubtitleActivity extends Activity {
             lastInvalidAnswer = "";
             lastValidationError = "";
             correctionAttempts = 0;
-            transportRetries = 0;
-            preparationRetries = 0;
-            correctionTransportRetries = 0;
             if (correctionButton != null) correctionButton.setVisibility(View.GONE);
             int completed = batchEnd;
             if (progress != null) {
@@ -747,135 +620,53 @@ public final class GeminiSubtitleActivity extends Activity {
                 main.postDelayed(this::dispatchBatch, 700);
                 return;
             }
-            try {
-                writeTranslatedSrt();
-            } catch (Exception storageError) {
-                // The Gemini answer is already validated and retained in translatedTexts.
-                // A storage failure must never be misclassified as a bad model answer.
-                Log.e("StreamHubGeminiFlow", "stage=translated_file_write_failed validated=true", storageError);
-                fail("Terjemahan Gemini sudah valid, tetapi file SRT gagal disimpan: "
-                    + (storageError.getMessage() == null ? "kesalahan penyimpanan" : storageError.getMessage())
-                    + ". Tidak ada permintaan terjemahan ulang yang dikirim. Periksa ruang penyimpanan dan izin folder.");
-            }
+            writeTranslatedSrt();
         } catch (Exception e) {
             lastInvalidAnswer = rawAnswer == null ? "" : rawAnswer;
             lastValidationError = e.getMessage() == null ? "Format jawaban tidak dikenali." : e.getMessage();
             Log.e("StreamHubGeminiFlow", "stage=answer_rejected taskId=" + taskId
                 + " message=" + lastValidationError);
-            int correctionLimit = MAX_AUTOMATIC_CORRECTIONS;
-            if (correctionAttempts < correctionLimit) {
+            if (correctionAttempts < MAX_AUTOMATIC_CORRECTIONS) {
                 correctionAttempts++;
                 if (correctionButton != null) correctionButton.setVisibility(View.GONE);
                 if (status != null) status.setText("Jawaban batch " + (batchStart + 1) + "–" + batchEnd
                     + " belum valid: " + lastValidationError
-                    + "\nMeminta Gemini memperbaiki otomatis (" + correctionAttempts + "/"
-                    + correctionLimit + "). Batch tidak dilewati.");
+                    + "\\nMeminta Gemini memperbaiki otomatis (" + correctionAttempts + "/"
+                    + MAX_AUTOMATIC_CORRECTIONS + "). Batch tidak dilewati.");
                 Log.w("StreamHubGeminiFlow", "stage=automatic_correction_retry attempt="
                     + correctionAttempts + " taskId=" + taskId);
-                main.postDelayed(this::prepareCorrectionPrompt, 5000);
+                main.postDelayed(this::prepareCorrectionPrompt, 700);
             } else {
+                if (status != null) status.setText("Gemini masih menghasilkan format yang tidak valid setelah "
+                    + MAX_AUTOMATIC_CORRECTIONS + " perbaikan otomatis: " + lastValidationError
+                    + "\\nBatch ini ditahan. Tekan tombol di bawah untuk mencoba perbaikan lagi; "
+                    + "tidak ada dialog yang dilewati.");
                 if (correctionButton != null) {
-                    correctionButton.setText("Coba perbaiki batch ini lagi");
                     correctionButton.setEnabled(true);
+                    correctionButton.setText("Coba ulangi/perbaiki batch ini");
                     correctionButton.setVisibility(View.VISIBLE);
                 }
-                if (status != null) status.setText("Batch " + (batchStart + 1) + "–" + batchEnd
-                    + " belum valid setelah 2 perbaikan otomatis. Batch 200 cue ini ditahan; "
-                    + "tekan tombol untuk mencoba lagi. Tidak ada cue yang dilewati.");
+                Toast.makeText(this, "Perbaikan otomatis belum berhasil. Batch dipertahankan untuk dicoba lagi.",
+                    Toast.LENGTH_LONG).show();
             }
-        }
-    }
-
-    // A preparation failure means no prompt was confirmed as submitted.
-    // Preserve the selected batch size and the current cue range; never treat this
-    // as a transport timeout or trigger adaptive batch reduction.
-    private void handleGeminiPreparationFailure(String taskId, String reason) {
-        if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) return;
-        Log.w("StreamHubGeminiFlow", "stage=prompt_not_submitted taskId=" + taskId
-            + " batchSize=" + currentBatchSize + " batchStart=" + batchStart
-            + " reason=" + reason);
-        taskSent = false;
-        activeTaskId = null;
-        if (correctionButton != null) correctionButton.setVisibility(View.GONE);
-        preparationRetries++;
-        Log.w("StreamHubGeminiFlow", "stage=preparation_retry_same_batch attempt="
-            + preparationRetries + " batchSize=" + currentBatchSize + " range="
-            + (batchStart + 1) + "-" + batchEnd);
-        if (preparationRetries <= 3) {
-            if (status != null) status.setText("Gemini belum siap menerima prompt. StreamHub mencoba ulang persiapan "
-                + preparationRetries + "/3 dengan ukuran batch tetap " + currentBatchSize
-                + "; tidak ada prompt ganda atau dialog yang dilewati. " + (reason == null ? "" : reason));
-            main.postDelayed(this::dispatchBatch, 5000L * preparationRetries);
-        } else {
-            fail("Persiapan Gemini gagal 3 kali. Batch " + (batchStart + 1) + "–" + batchEnd
-                + " tetap aman dan belum dikirim. Periksa halaman Gemini, lalu mulai ulang penerjemahan.");
         }
     }
 
     private void handleGeminiTimeout(String taskId, String reason) {
         if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) return;
-        Log.w("StreamHubGeminiFlow", "stage=automatic_transport_retry taskId=" + taskId
-            + " batchSize=" + currentBatchSize + " retry=" + transportRetries);
-        scheduleAutomaticTransportRetry(reason);
-    }
-
-    private void handleGeminiSendFailure(String reason) {
-        if (finished || !taskSent) return;
-        handleGeminiPreparationFailure(activeTaskId, reason);
-    }
-
-    private void handleCorrectionPreparationFailure(String taskId, String reason) {
-        if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) return;
-        correctionTransportRetries++;
-        Log.w("StreamHubGeminiFlow", "stage=correction_prepare_retry taskId=" + taskId
-            + " attempt=" + correctionTransportRetries + " reason=" + reason);
-        if (correctionTransportRetries <= 3) {
-            if (status != null) status.setText("Instruksi perbaikan belum terkirim. StreamHub mencoba ulang otomatis "
-                + correctionTransportRetries + "/3 tanpa mengubah ukuran batch…");
-            main.postDelayed(this::prepareCorrectionPrompt, 5000L * correctionTransportRetries);
-        } else {
-            correctionTransportRetries = 0;
-            // Keep the same cue range and batch size. Only an invalid model answer,
-            // not a composer/transport preparation error, may trigger adaptive sizing.
-            taskSent = false;
-            activeTaskId = null;
-            fail("Instruksi perbaikan Gemini gagal dikirim setelah 3 percobaan. Batch "
-                + (batchStart + 1) + "–" + batchEnd + " tetap aman; ukuran batch tidak diubah.");
-        }
-    }
-
-    private void scheduleAutomaticTransportRetry(String reason) {
         lastInvalidAnswer = "";
         lastValidationError = reason == null || reason.trim().isEmpty()
-            ? "Pengiriman atau respons Gemini gagal." : reason;
-        correctionAttempts = 0;
-        taskSent = false;
-        activeTaskId = null;
-        if (correctionButton != null) correctionButton.setVisibility(View.GONE);
-        transportRetries++;
-        if (transportRetries <= 2) {
-            Log.w("StreamHubGeminiFlow", "stage=transport_retry_same_batch attempt="
-                + transportRetries + " batchSize=" + currentBatchSize + " start=" + batchStart);
-            if (status != null) status.setText("Gemini belum menjawab. Mencoba ulang batch yang sama "
-                + transportRetries + "/2; ukuran batch tetap " + currentBatchSize + " dialog…");
-            main.postDelayed(this::dispatchBatch, 8000L + 5000L * (transportRetries - 1));
-            return;
-        }
+            ? "Gemini belum mengembalikan jawaban." : reason;
+        correctionAttempts = MAX_AUTOMATIC_CORRECTIONS;
+        Log.w("StreamHubGeminiFlow", "stage=answer_timeout taskId=" + taskId);
+        if (status != null) status.setText(lastValidationError
+            + "\\nBatch " + (batchStart + 1) + "–" + batchEnd
+            + " tetap tersimpan. Pastikan Gemini sudah berhenti, lalu gunakan tombol coba ulang.");
         if (correctionButton != null) {
-            correctionButton.setText("Kirim ulang batch 200 cue");
+            correctionButton.setText("Coba ulangi batch ini");
             correctionButton.setEnabled(true);
             correctionButton.setVisibility(View.VISIBLE);
         }
-        if (status != null) status.setText("Gemini tidak merespons setelah 2 percobaan ulang. Batch "
-            + (batchStart + 1) + "–" + batchEnd
-            + " tetap ditahan. Tekan tombol untuk mengirim ulang batch yang sama; ukuran tetap 200 cue.");
-        if (correctionButton != null) {
-            correctionButton.setText("Kirim ulang batch 200 cue");
-            correctionButton.setEnabled(true);
-            correctionButton.setVisibility(View.VISIBLE);
-        }
-        if (status != null) status.setText("Gemini tidak merespons setelah 2 percobaan. Batch "
-            + (batchStart + 1) + "–" + batchEnd + " tetap ditahan; tekan tombol untuk mengirim ulang batch yang sama.");
     }
 
     private void prepareCorrectionPrompt() {
@@ -904,7 +695,7 @@ public final class GeminiSubtitleActivity extends Activity {
             correction.put("validationError", lastValidationError);
             // Keep the correction prompt bounded; original source cues are always included in full.
             String answerExcerpt = lastInvalidAnswer.length() > 60000
-                ? lastInvalidAnswer.substring(0, 60000) + "\n[Jawaban sebelumnya dipotong; gunakan data sumber di atas sebagai acuan.]"
+                ? lastInvalidAnswer.substring(0, 60000) + "\\n[Jawaban sebelumnya dipotong; gunakan data sumber di atas sebagai acuan.]"
                 : lastInvalidAnswer;
             correction.put("previousAnswer", answerExcerpt);
         } catch (Exception e) {
@@ -929,47 +720,21 @@ public final class GeminiSubtitleActivity extends Activity {
                 correctionButton.setText("Coba perbaiki batch ini lagi");
             }
             if (prepared) {
-                correctionTransportRetries = 0;
-                Log.i("StreamHubGeminiFlow", "stage=correction_prompt_prepare_started taskId=" + activeTaskId
+                Log.i("StreamHubGeminiFlow", "stage=correction_prompt_auto_sent taskId=" + activeTaskId
                     + " attempt=" + correctionAttempts);
                 if (status != null) status.setText("Gemini sedang memperbaiki jawaban batch "
                     + (batchStart + 1) + "–" + batchEnd + ". Menunggu hasil otomatis…");
             } else {
-                Log.w("StreamHubGeminiFlow", "stage=correction_async_prepare_pending callbackValue=" + value
-                    + " taskId=" + activeTaskId);
-                // prepareCorrection() is async and reports its real result through the bridge.
-                // Its immediate JS return value is not evidence of send success or failure.
+                Log.e("StreamHubGeminiFlow", "stage=correction_prompt_auto_send_failed result=" + value);
+                if (correctionButton != null) correctionButton.setVisibility(View.VISIBLE);
+                if (status != null) status.setText("StreamHub tidak dapat mengirim permintaan perbaikan otomatis. "
+                    + "Pastikan kolom Gemini siap, lalu tekan tombol perbaikan batch.");
             }
         });
     }
 
-    // Gemini's rendered code blocks occasionally contain literal line breaks
-    // inside a quoted JSON value. Escape only raw control characters in strings;
-    // preserve existing JSON escape sequences such as \\n and \\".
-    private String escapeRawJsonStringControls(String value) {
-        StringBuilder out = new StringBuilder(value.length() + 16);
-        boolean inString = false, escaped = false;
-        for (int i = 0; i < value.length(); i++) {
-            char ch = value.charAt(i);
-            if (inString) {
-                if (escaped) { out.append(ch); escaped = false; continue; }
-                if (ch == '\\') { out.append(ch); escaped = true; continue; }
-                if (ch == '"') { out.append(ch); inString = false; continue; }
-                if (ch == '\n') { out.append("\\n"); continue; }
-                if (ch == '\r') { out.append("\\r"); continue; }
-                if (ch == '\t') { out.append("\\t"); continue; }
-            } else if (ch == '"') {
-                inString = true;
-            }
-            out.append(ch);
-        }
-        return out.toString();
-    }
-
-    // Gemini can include quoted examples or previous JSON before the actual
-    // result. Search every complete array and prefer the one matching this batch.
-    private String extractCompleteJsonArray(String text, int firstId, int expectedCount) {
-        if (text == null || text.isEmpty() || expectedCount <= 0) return null;
+    private String extractCompleteJsonArray(String text) {
+        if (text == null || text.isEmpty()) return null;
         for (int start = 0; start < text.length(); start++) {
             if (text.charAt(start) != '[') continue;
             int depth = 0;
@@ -987,46 +752,15 @@ public final class GeminiSubtitleActivity extends Activity {
                 else if (ch == ']') {
                     depth--;
                     if (depth == 0) {
-                        String candidate = escapeRawJsonStringControls(text.substring(start, i + 1));
+                        String candidate = text.substring(start, i + 1);
                         try {
-                            JSONArray array = new JSONArray(candidate);
-                            if (array.length() != expectedCount) break;
-                            boolean[] seen = new boolean[expectedCount];
-                            boolean matches = true;
-                            for (int n = 0; n < array.length(); n++) {
-                                JSONObject item = array.optJSONObject(n);
-                                if (item == null) { matches = false; break; }
-                                Object rawId = item.opt("i");
-                                int id;
-                                try {
-                                    if (rawId instanceof Number) id = ((Number) rawId).intValue();
-                                    else id = Integer.parseInt(String.valueOf(rawId).trim());
-                                } catch (Exception invalidId) { matches = false; break; }
-                                if (id < firstId || id >= firstId + expectedCount) { matches = false; break; }
-                                int slot = id - firstId;
-                                if (seen[slot] || item.optString("t", "").trim().isEmpty()) {
-                                    matches = false; break;
-                                }
-                                seen[slot] = true;
-                            }
-                            if (matches) {
-                                for (boolean found : seen) if (!found) { matches = false; break; }
-                            }
-                            if (matches) return candidate;
+                            if (new JSONArray(candidate).length() >= 0) return candidate;
                         } catch (Exception ignored) { break; }
                     }
                 }
             }
         }
         return null;
-    }
-
-    static File getTranslatedDirectory(android.content.Context context) {
-        File documents = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS);
-        File base = documents != null
-            ? new File(documents, "StreamHub/Translated")
-            : new File(context.getFilesDir(), "translated-subtitles");
-        return base;
     }
 
     private void writeTranslatedSrt() throws Exception {
@@ -1044,7 +778,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 .append(translated.replace("\r\n", "\n").replace('\r', '\n').trim());
         }
 
-        File directory = getTranslatedDirectory(this);
+        File directory = new File(getCacheDir(), "gemini-translated");
         if (!directory.isDirectory() && !directory.mkdirs())
             throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
         File output = new File(directory, "subtitle_id_" + System.currentTimeMillis() + ".srt");
@@ -1067,7 +801,7 @@ public final class GeminiSubtitleActivity extends Activity {
         setResult(RESULT_OK, new android.content.Intent().putExtra(RESULT_FILE, output.getAbsolutePath()));
         if (progress != null) progress.setProgress(cues.size());
         if (status != null) status.setText("Terjemahan selesai: " + cues.size()
-            + " dialog. Tersimpan di Dokumen/StreamHub/Translated; memasang subtitle ke player…");
+            + " dialog. Memasang subtitle Bahasa Indonesia ke player…");
         Log.i("StreamHubGeminiFlow", "stage=translated_srt_saved file=" + output.getName()
             + " bytes=" + output.length() + " cues=" + cues.size());
         main.postDelayed(this::finish, 900);
@@ -1093,11 +827,13 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        Log.i("StreamHubGeminiFlow", "stage=activity_pause_background_webview_kept pageProgress="
+        Log.i("StreamHubGeminiFlow", "stage=activity_pause pageProgress="
             + (web == null ? -1 : web.getProgress()));
         super.onPause();
-        // Keep Gemini page timers active while the Activity is behind another app.
-        // The foreground service raises process importance; Android may still throttle WebView work.
+        if (web != null) {
+            web.onPause();
+            web.pauseTimers();
+        }
         CookieManager.getInstance().flush();
     }
 
@@ -1116,7 +852,6 @@ public final class GeminiSubtitleActivity extends Activity {
             + (web == null ? -1 : web.getProgress())
             + " attached=" + (web != null && web.isAttachedToWindow()));
         main.removeCallbacksAndMessages(null);
-        GeminiTranslationService.stop(this);
         if (web != null) {
             WebView oldWeb = web;
             web = null;
