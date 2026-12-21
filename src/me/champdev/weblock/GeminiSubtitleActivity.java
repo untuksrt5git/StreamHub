@@ -46,6 +46,7 @@ public final class GeminiSubtitleActivity extends Activity {
     static final String EXTRA_LABEL = "gemini_subtitle_label";
     static final String RESULT_FILE = "gemini_translated_file";
     static final int BATCH_SIZE = 20;
+    static final int MAX_AUTOMATIC_CORRECTIONS = 2;
     static final String GEMINI_URL = "https://gemini.google.com/app";
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -59,6 +60,7 @@ public final class GeminiSubtitleActivity extends Activity {
     private String activeTaskId;
     private String lastInvalidAnswer = "";
     private String lastValidationError = "";
+    private int correctionAttempts;
     private String[] translatedTexts;
     private boolean taskSent, finished, bridgeInstalled, bridgePollStarted;
 
@@ -92,11 +94,15 @@ public final class GeminiSubtitleActivity extends Activity {
         statusPanel.addView(status, new LinearLayout.LayoutParams(-1, -2));
         statusPanel.addView(progress, new LinearLayout.LayoutParams(-1, 5));
         correctionButton = new Button(this);
-        correctionButton.setText("Minta Gemini perbaiki JSON");
+        correctionButton.setText("Coba perbaiki batch ini lagi");
         correctionButton.setAllCaps(false);
         correctionButton.setTextSize(12);
         correctionButton.setVisibility(View.GONE);
-        correctionButton.setOnClickListener(v -> prepareCorrectionPrompt());
+        correctionButton.setOnClickListener(v -> {
+            correctionAttempts = 0;
+            correctionButton.setVisibility(View.GONE);
+            prepareCorrectionPrompt();
+        });
         statusPanel.addView(correctionButton, new LinearLayout.LayoutParams(-1, -2));
         android.widget.FrameLayout.LayoutParams statusParams =
             new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.TOP);
@@ -411,10 +417,12 @@ public final class GeminiSubtitleActivity extends Activity {
         taskSent = true;
         batchEnd = end;
         activeTaskId = taskId;
-        Log.i("StreamHubGeminiFlow", "stage=manual_prompt_prepare start=" + batchStart + " end=" + end
+        correctionAttempts = 0;
+        Log.i("StreamHubGeminiFlow", "stage=automatic_batch_prepare start=" + batchStart + " end=" + end
             + " taskId=" + activeTaskId);
-        status.setText("Prompt dialog " + (batchStart + 1) + "–" + end + " siap. Tekan Kirim secara manual di Gemini.");
-        Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_call start=" + batchStart + " end=" + end);
+        status.setText("Menyiapkan dan mengirim batch " + (batchStart + 1) + "–" + end
+            + " secara otomatis ke Gemini…");
+        Log.i("StreamHubGeminiFlow", "stage=automatic_prompt_call start=" + batchStart + " end=" + end);
         web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", value -> {
             Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result="
                 + (value == null ? "null" : value));
@@ -587,6 +595,8 @@ public final class GeminiSubtitleActivity extends Activity {
             System.arraycopy(batchValues, 0, translatedTexts, batchStart, expectedCount);
             lastInvalidAnswer = "";
             lastValidationError = "";
+            correctionAttempts = 0;
+            if (correctionButton != null) correctionButton.setVisibility(View.GONE);
             int completed = batchEnd;
             if (progress != null) {
                 progress.setIndeterminate(false);
@@ -600,8 +610,8 @@ public final class GeminiSubtitleActivity extends Activity {
                 batchStart = batchEnd;
                 taskSent = false;
                 activeTaskId = null;
-                status.setText("Batch tersimpan sementara: " + completed + "/" + cues.size()
-                    + " dialog. Menyiapkan batch berikutnya; tekan Kirim secara manual.");
+                status.setText("Batch valid: " + completed + "/" + cues.size()
+                    + " dialog. Mengirim batch berikutnya secara otomatis…");
                 main.postDelayed(this::dispatchBatch, 700);
                 return;
             }
@@ -611,15 +621,29 @@ public final class GeminiSubtitleActivity extends Activity {
             lastValidationError = e.getMessage() == null ? "Format jawaban tidak dikenali." : e.getMessage();
             Log.e("StreamHubGeminiFlow", "stage=answer_rejected taskId=" + taskId
                 + " message=" + lastValidationError);
-            if (status != null) status.setText("Jawaban Gemini belum valid: " + lastValidationError
-                + "\\nTekan tombol di bawah untuk meminta Gemini memperbaiki format. "
-                + "Jangan tutup halaman; batch ini belum dilewati.");
-            if (correctionButton != null) {
-                correctionButton.setEnabled(true);
-                correctionButton.setVisibility(View.VISIBLE);
+            if (correctionAttempts < MAX_AUTOMATIC_CORRECTIONS) {
+                correctionAttempts++;
+                if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+                if (status != null) status.setText("Jawaban batch " + (batchStart + 1) + "–" + batchEnd
+                    + " belum valid: " + lastValidationError
+                    + "\\nMeminta Gemini memperbaiki otomatis (" + correctionAttempts + "/"
+                    + MAX_AUTOMATIC_CORRECTIONS + "). Batch tidak dilewati.");
+                Log.w("StreamHubGeminiFlow", "stage=automatic_correction_retry attempt="
+                    + correctionAttempts + " taskId=" + taskId);
+                main.postDelayed(this::prepareCorrectionPrompt, 700);
+            } else {
+                if (status != null) status.setText("Gemini masih menghasilkan format yang tidak valid setelah "
+                    + MAX_AUTOMATIC_CORRECTIONS + " perbaikan otomatis: " + lastValidationError
+                    + "\\nBatch ini ditahan. Tekan tombol di bawah untuk mencoba perbaikan lagi; "
+                    + "tidak ada dialog yang dilewati.");
+                if (correctionButton != null) {
+                    correctionButton.setEnabled(true);
+                    correctionButton.setText("Coba perbaiki batch ini lagi");
+                    correctionButton.setVisibility(View.VISIBLE);
+                }
+                Toast.makeText(this, "Perbaikan otomatis belum berhasil. Batch dipertahankan untuk dicoba lagi.",
+                    Toast.LENGTH_LONG).show();
             }
-            Toast.makeText(this, "Jawaban belum valid. Gunakan tombol 'Minta Gemini perbaiki JSON'.",
-                Toast.LENGTH_LONG).show();
         }
     }
 
@@ -660,10 +684,10 @@ public final class GeminiSubtitleActivity extends Activity {
 
         if (correctionButton != null) {
             correctionButton.setEnabled(false);
-            correctionButton.setText("Menyiapkan instruksi perbaikan…");
+            correctionButton.setVisibility(View.GONE);
         }
-        status.setText("Menyiapkan instruksi perbaikan untuk batch " + (batchStart + 1)
-            + "–" + batchEnd + ". Anda tetap harus menekan Kirim di Gemini.");
+        status.setText("Mengirim instruksi perbaikan otomatis untuk batch " + (batchStart + 1)
+            + "–" + batchEnd + "…");
         String script = "window.StreamHubGeminiTranslation"
             + "&&window.StreamHubGeminiTranslation.prepareCorrection("
             + correction.toString() + ")";
@@ -671,17 +695,18 @@ public final class GeminiSubtitleActivity extends Activity {
             boolean prepared = "true".equals(value);
             if (correctionButton != null) {
                 correctionButton.setEnabled(true);
-                correctionButton.setText("Minta Gemini perbaiki JSON");
-                correctionButton.setVisibility(prepared ? View.GONE : View.VISIBLE);
+                correctionButton.setText("Coba perbaiki batch ini lagi");
             }
             if (prepared) {
-                Log.i("StreamHubGeminiFlow", "stage=correction_prompt_prepared taskId=" + activeTaskId);
-                if (status != null) status.setText("Instruksi perbaikan sudah diisi di Gemini. "
-                    + "Periksa lalu tekan Kirim secara manual. StreamHub akan memvalidasi ulang jawaban.");
+                Log.i("StreamHubGeminiFlow", "stage=correction_prompt_auto_sent taskId=" + activeTaskId
+                    + " attempt=" + correctionAttempts);
+                if (status != null) status.setText("Gemini sedang memperbaiki jawaban batch "
+                    + (batchStart + 1) + "–" + batchEnd + ". Menunggu hasil otomatis…");
             } else {
-                Log.e("StreamHubGeminiFlow", "stage=correction_prompt_prepare_failed result=" + value);
-                if (status != null) status.setText("Kolom Gemini belum siap mengisi perbaikan. "
-                    + "Pastikan halaman Gemini tetap terbuka lalu tekan tombol perbaikan lagi.");
+                Log.e("StreamHubGeminiFlow", "stage=correction_prompt_auto_send_failed result=" + value);
+                if (correctionButton != null) correctionButton.setVisibility(View.VISIBLE);
+                if (status != null) status.setText("StreamHub tidak dapat mengirim permintaan perbaikan otomatis. "
+                    + "Pastikan kolom Gemini siap, lalu tekan tombol perbaikan batch.");
             }
         });
     }
