@@ -726,7 +726,7 @@ public final class GeminiSubtitleActivity extends Activity {
         // Gemini sometimes emits an extra quote after the colon at the start of a
         // translation, e.g. \"t\":\":\"Jangan...\". Remove only this malformed
         // prefix when more text follows; preserve a legitimate translation of \":\".
-        return input.replaceAll(\"\\\\\"t\\\\\"\\\\s*:\\\\s*\\\\\":\\\\\"(?=[^\\\\s,}\\\\]])\", \"\\\\\"t\\\\\":\\\\\"\");
+        return input.replaceAll("\"t\"\\s*:\\s*\":\"(?=[^\\s,}\\]])", "\"t\":\"");
     }
 
     private boolean isJsonStringTerminator(String value, int quoteIndex) {
