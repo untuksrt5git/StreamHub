@@ -41,20 +41,37 @@
   }
 
   function fillEditor(element, value) {
+    if (!element || typeof value !== "string" || !value.length)
+      throw new Error("Kolom pesan atau prompt kosong.");
     element.focus();
-    if (element.tagName === "TEXTAREA") {
-      const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+    if (element.tagName === "TEXTAREA" || element.tagName === "INPUT") {
+      const proto = element.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
       if (!descriptor || !descriptor.set) throw new Error("Setter kolom pesan tidak tersedia.");
       descriptor.set.call(element, value);
+      element.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
     } else {
-      element.textContent = value;
+      // Gemini uses a framework-controlled contenteditable. Use the browser editing
+      // command first so its editor receives a real editing transaction.
+      let inserted = false;
+      try {
+        document.execCommand("selectAll", false, null);
+        inserted = document.execCommand("insertText", false, value);
+      } catch (_) { inserted = false; }
+      if (!inserted) {
+        element.textContent = value;
+        element.dispatchEvent(new InputEvent("input", {
+          bubbles: true, inputType: "insertText", data: value
+        }));
+      }
+      element.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    element.dispatchEvent(new InputEvent("input", {
-      bubbles: true,
-      inputType: "insertText",
-      data: value
-    }));
-    element.dispatchEvent(new Event("change", { bubbles: true }));
+    const actual = editorText(element);
+    if (actual !== value.trim()) {
+      throw new Error("Prompt gagal masuk utuh ke kolom Gemini (terisi " +
+        actual.length + "/" + value.trim().length + " karakter).");
+    }
   }
 
   let responseWatch = null;
@@ -207,9 +224,7 @@
     watch.timer = setInterval(() => {
       if (responseWatch !== watch) return;
       if (!watch.submitted) {
-        const currentText = editorText(findEditor());
         if (isGenerating()) markSubmitted("generation_indicator");
-        else if (watch.promptText && !currentText) markSubmitted("composer_cleared");
       }
 
       if (!watch.submitted) return;
