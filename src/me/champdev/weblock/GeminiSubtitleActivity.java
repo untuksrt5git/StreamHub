@@ -666,51 +666,42 @@ public final class GeminiSubtitleActivity extends Activity {
     private List<JSONObject> parseRecoverableAnswerObjects(String rawAnswer) {
         List<JSONObject> recovered = new ArrayList<>();
         if (rawAnswer == null || rawAnswer.trim().isEmpty()) return recovered;
-        String candidate = extractCompleteJsonArray(rawAnswer);
-        if (candidate == null) {
-            int first = rawAnswer.indexOf('[');
-            int last = rawAnswer.lastIndexOf(']');
-            if (first >= 0 && last > first) candidate = rawAnswer.substring(first, last + 1);
-        }
-        if (candidate == null) return recovered;
 
-        String normalized = repairMalformedTranslationField(candidate);
-        String repaired = repairUnescapedJsonQuotes(normalized);
-        try {
-            JSONArray array = new JSONArray(repaired);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject item = array.optJSONObject(i);
-                if (item != null) recovered.add(item);
-            }
-            return recovered;
-        } catch (Exception ignored) {
-            Log.w("StreamHubGeminiFlow", "stage=json_array_recovery_fallback");
-        }
-
-        // Do not scan the whole malformed array with a JSON string-state machine:
-        // one unescaped quote can desynchronize it and make every later cue disappear.
-        // Gemini's required schema puts each cue object behind {"i":..., so isolate
-        // objects by their schema boundary, then repair/parse each object independently.
-        java.util.regex.Matcher starts = Pattern.compile("\\{\\s*\"i\"\\s*:").matcher(candidate);
+        // Scan the complete bridge answer, not the first bracket pair. Gemini may
+        // include prose or an empty [] before the actual result; accepting that
+        // first empty array would silently discard every translated cue.
+        java.util.regex.Matcher starts = Pattern.compile("\\{\\s*\"i\"\\s*:").matcher(rawAnswer);
         List<Integer> offsets = new ArrayList<>();
         while (starts.find()) offsets.add(starts.start());
+
+        Log.i("StreamHubGeminiFlow", "stage=json_object_scan inputChars=" + rawAnswer.length()
+            + " candidates=" + offsets.size());
+
         for (int n = 0; n < offsets.size(); n++) {
             int objectStart = offsets.get(n);
-            int segmentEnd = n + 1 < offsets.size() ? offsets.get(n + 1) : candidate.length();
-            int objectEnd = candidate.lastIndexOf('}', segmentEnd - 1);
-            if (objectEnd < objectStart) continue;
-            String rawObject = candidate.substring(objectStart, objectEnd + 1);
+            int segmentEnd = n + 1 < offsets.size() ? offsets.get(n + 1) : rawAnswer.length();
+            int objectEnd = rawAnswer.lastIndexOf('}', segmentEnd - 1);
+            if (objectEnd < objectStart) {
+                Log.w("StreamHubGeminiFlow", "stage=json_object_missing_end offset=" + objectStart);
+                continue;
+            }
+
+            String rawObject = rawAnswer.substring(objectStart, objectEnd + 1);
             try {
                 String normalizedObject = repairMalformedTranslationField(rawObject);
                 String repairedObject = repairUnescapedJsonQuotes(normalizedObject);
                 JSONObject item = new JSONObject(repairedObject);
-                if (item.has("i") && item.has("t")) recovered.add(item);
-                else Log.w("StreamHubGeminiFlow", "stage=json_object_missing_fields offset=" + objectStart);
+                if (item.has("i") && item.has("t")) {
+                    recovered.add(item);
+                } else {
+                    Log.w("StreamHubGeminiFlow", "stage=json_object_missing_fields offset=" + objectStart);
+                }
             } catch (Exception badObject) {
                 Log.w("StreamHubGeminiFlow", "stage=json_object_skipped offset=" + objectStart
                     + " reason=" + badObject.getClass().getSimpleName());
             }
         }
+
         Log.i("StreamHubGeminiFlow", "stage=json_objects_recovered count=" + recovered.size()
             + " candidates=" + offsets.size());
         return recovered;
