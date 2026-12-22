@@ -527,7 +527,21 @@ public final class GeminiSubtitleActivity extends Activity {
         String taskId = "streamhub-subtitle-" + java.util.UUID.randomUUID().toString();
         try {
             task.put("taskId", taskId);
-            task.put("prompt", "Terjemahkan semua dialog subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. Pertahankan nama tokoh, makna, konteks, dan gaya percakapan. Jangan menambah atau menghapus dialog. Balas HANYA JSON array valid dengan format [{\"i\":1,\"t\":\"hasil terjemahan\"}]. Nilai i wajib sama persis dengan ID input. Jangan sertakan Markdown atau penjelasan. Escape tanda kutip di dalam nilai t sesuai aturan JSON.");
+            task.put("prompt", "Terjemahkan VALUE (\"t\") dari JSON berikut dari bahasa Jepang ke Bahasa Indonesia yang sangat natural, sensual, menggoda, penuh hasrat, dan ekspresif (konteks film dewasa JAV). Gunakan bahasa informal sehari-hari yang intim, BUKAN bahasa baku yang kaku. Terjemahan harus ringkas seperti subtitle."
+                + "\n"
+                + "\nATURAN KHUSUS KONTEKS & AUDIO:"
+                + "\n- Jika ada teks hasil Whisper yang terdengar seperti salah tangkap/kata ngawur/nama benda aneh (karena kesalahan dengar audio AI, misal nama makanan/tempat yang tidak nyambung dengan adegan), abaikan arti harfiahnya dan sesuaikan terjemahannya agar tetap masuk akal dengan konteks percintaan/desahan/suasana intim, atau buat sekecil/sesenatural mungkin."
+                + "\n"
+                + "\nIKUTI ATURAN KETAT BERIKUT TANPA KECUALI:"
+                + "\n1. JUMLAH OBJEK HARUS SAMA PERSIS: Array JSON hasil WAJIB memiliki jumlah objek yang sama persis dengan array input. Dilarang keras menambah, menghapus, menggabungkan, atau memisahkan objek."
+                + "\n2. URUTAN HARUS SAMA PERSIS: Urutan objek pada hasil WAJIB identik dengan urutan pada input, berdasarkan nilai \"i\" masing-masing."
+                + "\n3. JANGAN UBAH \"i\": Nilai properti \"i\" pada setiap objek wajib dibiarkan utuh dan sama persis seperti aslinya."
+                + "\n4. TERJEMAHKAN SEMUA & JANGAN KOSONG: Setiap satu pun nilai \"t\" WAJIB diterjemahkan secara individual. Dilarang membiarkan ada teks yang kosong. Jika berupa interjeksi/desahan, sesuaikan ke padanan natural Bahasa Indonesia."
+                + "\n5. STRUKTUR JSON: Kembalikan seluruh data dalam format array of objects yang identik strukturnya dengan input, dibungkus dalam satu blok kode ```javascript."
+                + "\n6. HANYA JSON SAJA: Di dalam blok kode, berikan hanya array JSON hasil akhir. Dilarang menyisipkan teks lain, penjelasan, atau catatan."
+                + "\n7. PANJANG BARIS: Jaga agar tiap baris maksimal sekitar 40 karakter dan maksimal 2 baris. Jika perlu 2 baris, pisahkan dengan \\n di dalam nilai \"t\"."
+                + "\n8. KONTEKS: Dialog film, pembicara bisa laki-laki atau perempuan."
+                + "\n9. TANDA BACA: Jika teks hanya berupa tanda baca/simbol murni, pertahankan apa adanya.");
             task.put("items", items);
         } catch (Exception e) { fail("Tidak dapat membuat prompt terjemahan."); return; }
         taskSent = false;
