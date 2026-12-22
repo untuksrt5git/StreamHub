@@ -766,7 +766,7 @@ public final class GeminiSubtitleActivity extends Activity {
         correctionAttempts = MAX_AUTOMATIC_CORRECTIONS;
         Log.w("StreamHubGeminiFlow", "stage=answer_timeout taskId=" + taskId);
         if (status != null) status.setText(lastValidationError
-            + "\\nBatch " + (batchStart + 1) + "–" + batchEnd
+            + "\nBatch " + (batchStart + 1) + "–" + batchEnd
             + " tetap tersimpan. Pastikan Gemini sudah berhenti, lalu gunakan tombol coba ulang.");
         if (correctionButton != null) {
             correctionButton.setText("Coba ulangi batch ini");
@@ -801,7 +801,7 @@ public final class GeminiSubtitleActivity extends Activity {
             correction.put("validationError", lastValidationError);
             // Keep the correction prompt bounded; original source cues are always included in full.
             String answerExcerpt = lastInvalidAnswer.length() > 60000
-                ? lastInvalidAnswer.substring(0, 60000) + "\\n[Jawaban sebelumnya dipotong; gunakan data sumber di atas sebagai acuan.]"
+                ? lastInvalidAnswer.substring(0, 60000) + "\n[Jawaban sebelumnya dipotong; gunakan data sumber di atas sebagai acuan.]"
                 : lastInvalidAnswer;
             correction.put("previousAnswer", answerExcerpt);
         } catch (Exception e) {
