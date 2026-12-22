@@ -68,6 +68,8 @@ public final class GeminiSubtitleActivity extends Activity {
     private String pendingPromptTitle, pendingPromptText;
     private PromptSendListener pendingPromptListener;
     private String translationPrompt;
+    private String correctionPrompt;
+    private String sourceFileName = "subtitle";
     private boolean promptConfigured;
     private interface PromptSendListener { void onSend(String value); }
     private int batchStart, batchEnd;
@@ -156,6 +158,7 @@ public final class GeminiSubtitleActivity extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || finished) return;
                 cues.addAll(parsedCues);
+                sourceFileName = parsedFile.getName();
                 translatedTexts = new String[cues.size()];
                 if (progress != null) {
                     progress.setIndeterminate(false);
@@ -423,6 +426,110 @@ public final class GeminiSubtitleActivity extends Activity {
         return (int)(v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
+    private void showInitialPromptSetup(JSONObject task, JSONArray items) {
+        if (isFinishing() || isDestroyed() || promptConfigured) return;
+        if (promptDialog != null && promptDialog.isShowing()) promptDialog.dismiss();
+        Dialog d = new Dialog(this);
+        promptDialog = d;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(promptDp(10), promptDp(8), promptDp(10), promptDp(8));
+        panel.setBackgroundColor(0xF21B2632);
+
+        TextView heading = new TextView(this);
+        heading.setText("KONFIGURASI PROMPT GEMINI");
+        heading.setTextColor(-1); heading.setTextSize(15);
+        heading.setTypeface(null, android.graphics.Typeface.BOLD);
+        heading.setPadding(promptDp(8), promptDp(8), promptDp(8), promptDp(8));
+        panel.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView note = new TextView(this);
+        note.setText("Edit kedua prompt sebelum mulai. Setelah tombol Mulai ditekan, semua batch dan perbaikan dikirim otomatis tanpa input atau klik Kirim Gemini lagi.");
+        note.setTextColor(0xFFDCE4EA); note.setTextSize(11);
+        panel.addView(note, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        EditText translationEdit = createPromptEdit(buildTranslationPrompt());
+        EditText correctionEdit = createPromptEdit(buildCorrectionPrompt());
+        TextView translationLabel = promptFieldLabel("PROMPT TERJEMAHAN");
+        TextView correctionLabel = promptFieldLabel("PROMPT PERBAIKAN OTOMATIS");
+        fields.addView(translationLabel);
+        fields.addView(translationEdit, new LinearLayout.LayoutParams(-1, promptDp(190)));
+        fields.addView(correctionLabel);
+        LinearLayout.LayoutParams correctionParams = new LinearLayout.LayoutParams(-1, promptDp(190));
+        correctionParams.topMargin = promptDp(8);
+        fields.addView(correctionEdit, correctionParams);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.addView(fields);
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setGravity(Gravity.END);
+        Button cancel = new Button(this); cancel.setText("Batal"); cancel.setAllCaps(false);
+        Button start = new Button(this); start.setText("Mulai terjemahan otomatis"); start.setAllCaps(false);
+        buttons.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1f));
+        buttons.addView(start, new LinearLayout.LayoutParams(0, -2, 2f));
+        panel.addView(buttons);
+        d.setContentView(panel);
+        d.setCancelable(false);
+        d.setCanceledOnTouchOutside(false);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawableResource(android.R.color.transparent);
+            WindowManager.LayoutParams p = w.getAttributes();
+            p.width = (int)(getResources().getDisplayMetrics().widthPixels * .94f);
+            p.height = (int)(getResources().getDisplayMetrics().heightPixels * .88f);
+            p.gravity = Gravity.CENTER; p.dimAmount = .12f;
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); w.setAttributes(p);
+        }
+        cancel.setOnClickListener(v -> {
+            d.dismiss(); if (promptDialog == d) promptDialog = null;
+            if (status != null) status.setText("Konfigurasi belum dimulai. Batch tetap menunggu; buka ulang proses jika ingin melanjutkan.");
+        });
+        start.setOnClickListener(v -> {
+            String translated = translationEdit.getText() == null ? "" : translationEdit.getText().toString().trim();
+            String corrected = correctionEdit.getText() == null ? "" : correctionEdit.getText().toString().trim();
+            if (translated.isEmpty()) { translationEdit.setError("Prompt terjemahan tidak boleh kosong"); return; }
+            if (corrected.isEmpty()) { correctionEdit.setError("Prompt perbaikan tidak boleh kosong"); return; }
+            start.setEnabled(false);
+            translationPrompt = translated;
+            correctionPrompt = corrected;
+            promptConfigured = true;
+            d.dismiss(); if (promptDialog == d) promptDialog = null;
+            Log.i("StreamHubGeminiFlow", "stage=initial_prompts_configured translationChars="
+                + translationPrompt.length() + " correctionChars=" + correctionPrompt.length());
+            if (status != null) status.setText("Konfigurasi tersimpan. Memulai batch pertama secara otomatis…");
+            sendTranslationBatch(task, items, translationPrompt);
+        });
+    }
+
+    private TextView promptFieldLabel(String value) {
+        TextView label = new TextView(this);
+        label.setText(value);
+        label.setTextColor(0xFFEAF2F8);
+        label.setTextSize(12);
+        label.setTypeface(null, android.graphics.Typeface.BOLD);
+        label.setPadding(promptDp(6), promptDp(10), promptDp(6), promptDp(4));
+        return label;
+    }
+
+    private EditText createPromptEdit(String initial) {
+        EditText edit = new EditText(this);
+        edit.setText(initial);
+        edit.setTextColor(-1);
+        edit.setTextSize(12);
+        edit.setGravity(Gravity.TOP | Gravity.START);
+        edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        edit.setBackgroundColor(0xFF263442);
+        edit.setPadding(promptDp(8), promptDp(8), promptDp(8), promptDp(8));
+        return edit;
+    }
+
     private void showPromptEditor(String title, String initial, PromptSendListener listener) {
         if (isFinishing() || isDestroyed()) return;
         pendingPromptTitle = title;
@@ -500,6 +607,18 @@ public final class GeminiSubtitleActivity extends Activity {
         });
     }
 
+    private String buildCorrectionPrompt() {
+        return "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Jawaban sebelumnya gagal validasi di StreamHub. "
+            + "Kembalikan HANYA satu JSON array mentah yang valid, tanpa Markdown, code fence, pembuka, atau penjelasan.\n\n"
+            + "ATURAN WAJIB:\n"
+            + "1. Jumlah objek harus sama persis dengan data sumber.\n"
+            + "2. Urutan objek harus sama persis dengan data sumber.\n"
+            + "3. Nilai i wajib dipertahankan persis; jangan menambah, menghapus, menggandakan, atau mengubah ID.\n"
+            + "4. Terjemahkan setiap nilai t yang belum valid; tidak boleh kosong.\n"
+            + "5. Gunakan bahasa Indonesia natural dan ringkas seperti subtitle.\n"
+            + "6. Keluarkan hanya JSON array valid dengan setiap objek memiliki kunci i dan t.";
+    }
+
     private String buildTranslationPrompt() {
         return "Terjemahkan VALUE (\"t\") dari JSON berikut dari bahasa Jepang ke Bahasa Indonesia yang sangat natural, sensual, menggoda, penuh hasrat, dan ekspresif (konteks film dewasa JAV). Gunakan bahasa informal sehari-hari yang intim, BUKAN bahasa baku yang kaku. Terjemahan harus ringkas seperti subtitle."
                 + "\n"
@@ -555,12 +674,7 @@ public final class GeminiSubtitleActivity extends Activity {
         correctionAttempts = 0;
         if (!promptConfigured) {
             Log.i("StreamHubGeminiFlow", "stage=initial_prompt_editor_open");
-            showPromptEditor("Atur prompt terjemahan (sekali saja)", buildTranslationPrompt(), edited -> {
-                translationPrompt = edited.trim();
-                promptConfigured = true;
-                Log.i("StreamHubGeminiFlow", "stage=translation_prompt_configured chars=" + translationPrompt.length());
-                sendTranslationBatch(task, items, translationPrompt);
-            });
+            showInitialPromptSetup(task, items);
         } else {
             sendTranslationBatch(task, items, translationPrompt);
         }
@@ -988,19 +1102,17 @@ public final class GeminiSubtitleActivity extends Activity {
             return;
         }
 
-        String basePrompt = translationPrompt == null || translationPrompt.trim().isEmpty()
-            ? buildTranslationPrompt() : translationPrompt;
+        String basePrompt = correctionPrompt == null || correctionPrompt.trim().isEmpty()
+            ? buildCorrectionPrompt() : correctionPrompt;
         String previousAnswer = correction.optString("previousAnswer", "");
-        String correctionPrompt = basePrompt
-            + "\n\nPERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Jawaban sebelumnya gagal validasi di StreamHub."
-            + "\nKESALAHAN VALIDASI: " + correction.optString("validationError", "Format jawaban tidak sesuai.")
-            + "\nKembalikan seluruh objek sumber dengan ID dan urutan yang sama. Terjemahkan semua nilai t yang belum valid."
-            + "\nKeluarkan hanya satu JSON array mentah yang valid, tanpa Markdown, blok kode, atau penjelasan."
+        String correctionRequest = basePrompt
+            + "\n\nKESALAHAN VALIDASI: " + correction.optString("validationError", "Format jawaban tidak sesuai.")
             + "\n\nJAWABAN SEBELUMNYA:\n" + previousAnswer
-            + "\n\nDATA JSON SUMBER (" + items.length() + " dialog):\n" + items.toString();
+            + "\n\nDATA JSON SUMBER (" + items.length() + " dialog):\n" + items.toString()
+            + "\n\nKeluarkan JSON array lengkap yang sudah diperbaiki sekarang.";
         if (correctionButton != null) correctionButton.setVisibility(View.GONE);
         String script = "window.StreamHubGeminiTranslation&&window.StreamHubGeminiTranslation.prepareCorrection("
-            + correction.toString() + "," + JSONObject.quote(correctionPrompt) + ")";
+            + correction.toString() + "," + JSONObject.quote(correctionRequest) + ")";
         web.evaluateJavascript(script, value -> {
             boolean prepared = "true".equals(value);
             if (correctionButton != null) {
@@ -1074,7 +1186,12 @@ public final class GeminiSubtitleActivity extends Activity {
         File directory = getTranslatedDirectory(this);
         if (!directory.isDirectory() && !directory.mkdirs())
             throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
-        File output = new File(directory, "subtitle_id_" + System.currentTimeMillis() + ".srt");
+        String baseName = sourceFileName == null ? "subtitle" : sourceFileName;
+        int dot = baseName.lastIndexOf('.');
+        if (dot > 0) baseName = baseName.substring(0, dot);
+        baseName = baseName.replaceAll("[^A-Za-z0-9._-]", "_");
+        File output = new File(directory, baseName + ".id.srt");
+        if (output.exists()) output = new File(directory, baseName + "_" + System.currentTimeMillis() + ".id.srt");
         File temporary = new File(directory, output.getName() + ".tmp");
         try (java.io.FileOutputStream stream = new java.io.FileOutputStream(temporary)) {
             stream.write(srt.toString().getBytes(StandardCharsets.UTF_8));
