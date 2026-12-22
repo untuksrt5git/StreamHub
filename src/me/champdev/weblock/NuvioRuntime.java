@@ -195,8 +195,8 @@ final class NuvioRuntime {
                 "var __module={exports:{}};var __exports=__module.exports;" +
                 "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;if(n==='axios')return window.__streamhubAxios;if(n==='node-fetch')return window.fetch;if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}','','follow'));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}throw new Error('Module '+n+' tidak tersedia di StreamHub');};" +
                 "var __code=" + JSONObject.quote(code) + ";" +
-                "(new Function('module','exports','require',__code))(__module,__exports,__require);" +
-                "var __exp=__module.exports;var __fn=__exp&&__exp.onSettings?__exp.onSettings:window.onSettings;" +
+                "var __globalSettings=(new Function('module','exports','require',__code+';return typeof onSettings===\\'function\\'?onSettings:null;'))(__module,__exports,__require);" +
+                "var __exp=__module.exports;var __fn=__exp&&__exp.onSettings?__exp.onSettings:__globalSettings||window.onSettings;" +
                 "if(typeof __fn!=='function'){StreamHubNative.settingsComplete(" + id + ",'[]'," + runId + ");return;}" +
                 "Promise.resolve(__fn()).then(function(v){StreamHubNative.settingsComplete(" + id + ",JSON.stringify(v||[])," + runId + ");}).catch(function(e){StreamHubNative.settingsFail(" + id + ",String(e&&e.message||e)," + runId + ");});" +
                 "}catch(e){StreamHubNative.settingsFail(" + id + ",String(e&&e.message||e)," + runId + ");}})();";
