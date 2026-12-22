@@ -114,6 +114,9 @@ public class PlayerActivity extends Activity {
     TextView skipBtn;           // Skip intro / Skip recap / Next episode, over the picture
     TextView tip;               // the name of the button the remote is on (icons only otherwise)
     View tipFor;                // the button the label above is showing the name of
+    LinearLayout speedRow;
+    final TextView[] speedButtons = new TextView[4];
+    static final float[] QUICK_SPEEDS = {1f, 1.5f, 2f, 3f};
     final SpeechMeter meter = new SpeechMeter();   // how loud the dialogue is, every 0.1 s (subtitle auto-sync)
     List<long[]> syncCues;      // the downloaded subtitle file's lines, to line up with the speech
     int syncTries;
@@ -666,6 +669,37 @@ public class PlayerActivity extends Activity {
         chipRotate = chip(R.drawable.ic_p_fullscreen, () -> setRequestedOrientation(landscape()
             ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
         bar.addView(chipRow, new LinearLayout.LayoutParams(-1, -2));
+        // Quick playback speeds stay at the bottom-right of the visible player controls.
+        speedRow = new LinearLayout(this);
+        speedRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        speedRow.setPadding(0, dp(2), dp(4), dp(2));
+        for (int i = 0; i < QUICK_SPEEDS.length; i++) {
+            final float speed = QUICK_SPEEDS[i];
+            TextView button = new TextView(this);
+            button.setText(speedLabel(speed));
+            button.setTextSize(13);
+            button.setGravity(Gravity.CENTER);
+            button.setMinWidth(dp(48));
+            button.setPadding(dp(9), dp(7), dp(9), dp(7));
+            button.setFocusable(App.tv);
+            button.setFocusableInTouchMode(false);
+            button.setClickable(true);
+            button.setContentDescription("Kecepatan " + speedLabel(speed));
+            button.setOnClickListener(v -> {
+                if (playerUiActive()) {
+                    player.setPlaybackSpeed(speed);
+                    showControls();
+                    refreshSpeedButtons();
+                }
+            });
+            button.setOnFocusChangeListener((v, focused) -> styleSpeedButton(i));
+            speedButtons[i] = button;
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
+            bp.leftMargin = dp(4);
+            speedRow.addView(button, bp);
+        }
+        bar.addView(speedRow, new LinearLayout.LayoutParams(-1, -2));
+        refreshSpeedButtons();
         overlay.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         controls = overlay;
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
@@ -1222,6 +1256,7 @@ public class PlayerActivity extends Activity {
         String off = App.t(R.string.player_off);
         show(chipSubs, text > 0 || canSearchSubs(), App.t(R.string.player_subs_now, subsOn ? textNow : off));
         float sp = player.getPlaybackParameters().speed;
+        refreshSpeedButtons();
         show(chipDownload, canDownload(), App.t(R.string.player_download));
         show(chipMore, true, App.t(R.string.player_more));
         int[] next = episodeStep(1), prev = episodeStep(-1);
@@ -1255,6 +1290,24 @@ public class PlayerActivity extends Activity {
         ((ImageView) chipRotate.getChildAt(0)).setImageResource(landscape() ? R.drawable.ic_p_fullscreen_exit : R.drawable.ic_p_fullscreen);
         show(chipRotate, !App.tv, App.t(landscape() ? R.string.player_portrait : R.string.player_full_screen));
         fitChips();
+    }
+
+    private void styleSpeedButton(int index) {
+        if (index < 0 || index >= speedButtons.length || speedButtons[index] == null) return;
+        TextView button = speedButtons[index];
+        boolean selected = player != null && Math.abs(player.getPlaybackParameters().speed - QUICK_SPEEDS[index]) < 0.001f;
+        boolean focused = button.hasFocus();
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(9));
+        bg.setColor(selected ? Home.ACCENT : 0xB31B1822);
+        bg.setStroke(dp(focused ? 2 : 1), focused ? Color.WHITE : selected ? Home.ACCENT : 0x66888888);
+        button.setBackground(bg);
+        button.setTextColor(selected ? Color.BLACK : Color.WHITE);
+        button.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+    }
+
+    private void refreshSpeedButtons() {
+        for (int i = 0; i < speedButtons.length; i++) styleSpeedButton(i);
     }
 
     // One compact centred row of icon buttons; on a narrow screen they shrink to fit, never wrapping.
