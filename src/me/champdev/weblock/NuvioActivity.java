@@ -189,7 +189,6 @@ public final class NuvioActivity extends Activity {
                 if(!labels.isEmpty())spinner.setSelection(selected);
                 fields.addView(spinner);
                 controls.put(key,spinner);
-                field.put("_streamhubOptionValues",new JSONArray(values));
             }else if("toggle".equals(type)){
                 Switch toggle=new Switch(this);
                 boolean checked=current instanceof Boolean?(Boolean)current:field.optBoolean("defaultValue",false);
@@ -214,9 +213,12 @@ public final class NuvioActivity extends Activity {
                     else if(control instanceof Switch)saved.put(key,((Switch)control).isChecked());
                     else if(control instanceof Spinner){
                         Spinner spinner=(Spinner)control;
-                        JSONArray values=field.optJSONArray("_streamhubOptionValues");
+                        JSONArray options=field.optJSONArray("options");
                         int position=spinner.getSelectedItemPosition();
-                        if(values!=null&&position>=0&&position<values.length())saved.put(key,values.optString(position));
+                        if(options!=null&&position>=0&&position<options.length()){
+                            JSONObject selected=options.optJSONObject(position);
+                            if(selected!=null)saved.put(key,selected.opt("value"));
+                        }
                     }
                 }
                 NuvioRepos.saveProviderSettings(provider.id,findRepositoryUrl(provider),saved);
