@@ -67,6 +67,8 @@ public final class GeminiSubtitleActivity extends Activity {
     private Dialog promptDialog;
     private String pendingPromptTitle, pendingPromptText;
     private PromptSendListener pendingPromptListener;
+    private String translationPrompt;
+    private boolean promptConfigured;
     private interface PromptSendListener { void onSend(String value); }
     private int batchStart, batchEnd;
     private int nextCueIndex;
@@ -115,12 +117,8 @@ public final class GeminiSubtitleActivity extends Activity {
         correctionButton.setVisibility(View.GONE);
         correctionButton.setOnClickListener(v -> {
             correctionButton.setVisibility(View.GONE);
-            if (pendingPromptListener != null && pendingPromptText != null) {
-                showPromptEditor(pendingPromptTitle, pendingPromptText, pendingPromptListener);
-            } else {
-                correctionAttempts = 0;
-                prepareCorrectionPrompt();
-            }
+            correctionAttempts = 0;
+            prepareCorrectionPrompt();
         });
         statusPanel.addView(correctionButton, new LinearLayout.LayoutParams(-1, -2));
         android.widget.FrameLayout.LayoutParams statusParams =
@@ -509,8 +507,8 @@ public final class GeminiSubtitleActivity extends Activity {
                 + "\n2. URUTAN HARUS SAMA PERSIS: Urutan objek pada hasil WAJIB identik dengan urutan pada input, berdasarkan nilai \"i\" masing-masing."
                 + "\n3. JANGAN UBAH \"i\": Nilai properti \"i\" pada setiap objek wajib dibiarkan utuh dan sama persis seperti aslinya."
                 + "\n4. TERJEMAHKAN SEMUA & JANGAN KOSONG: Setiap satu pun nilai \"t\" WAJIB diterjemahkan secara individual. Dilarang membiarkan ada teks yang kosong. Jika berupa interjeksi/desahan, sesuaikan ke padanan natural Bahasa Indonesia."
-                + "\n5. STRUKTUR JSON: Kembalikan seluruh data dalam format array of objects yang identik strukturnya dengan input, dibungkus dalam satu blok kode ```javascript."
-                + "\n6. HANYA JSON SAJA: Di dalam blok kode, berikan hanya array JSON hasil akhir. Dilarang menyisipkan teks lain, penjelasan, atau catatan."
+                + "\n5. STRUKTUR JSON: Kembalikan seluruh data dalam format array of objects yang identik strukturnya dengan input."
+                + "\n6. HANYA JSON SAJA: Keluarkan hanya satu JSON array mentah yang valid. Jangan gunakan Markdown, blok kode, pembuka, penjelasan, atau catatan."
                 + "\n7. PANJANG BARIS: Jaga agar tiap baris maksimal sekitar 40 karakter dan maksimal 2 baris. Jika perlu 2 baris, pisahkan dengan \\n di dalam nilai \"t\"."
                 + "\n8. KONTEKS: Dialog film, pembicara bisa laki-laki atau perempuan."
                 + "\n9. TANDA BACA: Jika teks hanya berupa tanda baca/simbol murni, pertahankan apa adanya.";
@@ -551,24 +549,38 @@ public final class GeminiSubtitleActivity extends Activity {
         taskSent = false;
         activeTaskId = taskId;
         correctionAttempts = 0;
-        String editablePrompt;
+        if (!promptConfigured) {
+            Log.i("StreamHubGeminiFlow", "stage=initial_prompt_editor_open");
+            showPromptEditor("Atur prompt terjemahan (sekali saja)", buildTranslationPrompt(), edited -> {
+                translationPrompt = edited.trim();
+                promptConfigured = true;
+                Log.i("StreamHubGeminiFlow", "stage=translation_prompt_configured chars=" + translationPrompt.length());
+                sendTranslationBatch(task, items, translationPrompt);
+            });
+        } else {
+            sendTranslationBatch(task, items, translationPrompt);
+        }
+    }
+
+    private void sendTranslationBatch(JSONObject task, JSONArray items, String promptTemplate) {
+        if (finished || web == null || taskSent) return;
         try {
-            editablePrompt = task.getString("prompt") + "\n\nDATA JSON (" + items.length()
-                + " dialog):\n" + items.toString(2);
-        } catch (Exception e) { fail("Tidak dapat menyiapkan editor prompt."); return; }
-        Log.i("StreamHubGeminiFlow", "stage=prompt_editor_open start=" + batchStart + " end=" + batchEnd);
-        showPromptEditor("Prompt terjemahan · " + activeBatchIndexes.size() + " dialog", editablePrompt, edited -> {
-            try {
-                JSONObject sendTask = new JSONObject(task.toString());
-                sendTask.put("prompt", "");
-                taskSent = true;
-                web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare("
-                    + sendTask.toString() + "," + JSONObject.quote(edited) + ")", value -> {
-                    Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result=" + value);
-                    diagnoseGeminiEditor("after_prompt_prepare");
-                });
-            } catch (Exception e) { taskSent = false; fail("Tidak dapat mengirim prompt yang diedit."); }
-        });
+            JSONObject sendTask = new JSONObject(task.toString());
+            sendTask.put("prompt", "");
+            String prompt = promptTemplate + "\n\nDATA JSON (" + items.length()
+                + " dialog):\n" + items.toString();
+            taskSent = true;
+            Log.i("StreamHubGeminiFlow", "stage=batch_prompt_send taskId=" + activeTaskId
+                + " cues=" + items.length() + " promptChars=" + prompt.length());
+            web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare("
+                + sendTask.toString() + "," + JSONObject.quote(prompt) + ")", value -> {
+                Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result=" + value);
+                diagnoseGeminiEditor("after_prompt_prepare");
+            });
+        } catch (Exception e) {
+            taskSent = false;
+            fail("Tidak dapat mengirim prompt terjemahan.");
+        }
     }
 
 
@@ -972,27 +984,33 @@ public final class GeminiSubtitleActivity extends Activity {
             return;
         }
 
-        String editablePrompt = buildTranslationPrompt()
-            + "\n\nDATA JSON (" + items.length() + " dialog):\n" + items.toString();
+        String basePrompt = translationPrompt == null || translationPrompt.trim().isEmpty()
+            ? buildTranslationPrompt() : translationPrompt;
+        String previousAnswer = correction.optString("previousAnswer", "");
+        String correctionPrompt = basePrompt
+            + "\n\nPERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Jawaban sebelumnya gagal validasi di StreamHub."
+            + "\nKESALAHAN VALIDASI: " + correction.optString("validationError", "Format jawaban tidak sesuai.")
+            + "\nKembalikan seluruh objek sumber dengan ID dan urutan yang sama. Terjemahkan semua nilai t yang belum valid."
+            + "\nKeluarkan hanya satu JSON array mentah yang valid, tanpa Markdown, blok kode, atau penjelasan."
+            + "\n\nJAWABAN SEBELUMNYA:\n" + previousAnswer
+            + "\n\nDATA JSON SUMBER (" + items.length() + " dialog):\n" + items.toString();
         if (correctionButton != null) correctionButton.setVisibility(View.GONE);
-        showPromptEditor("Prompt perbaikan · " + items.length() + " dialog", editablePrompt, edited -> {
-            String script = "window.StreamHubGeminiTranslation&&window.StreamHubGeminiTranslation.prepareCorrection("
-                + correction.toString() + "," + JSONObject.quote(edited) + ")";
-            web.evaluateJavascript(script, value -> {
-                boolean prepared = "true".equals(value);
-                if (correctionButton != null) {
-                    correctionButton.setEnabled(true);
-                    correctionButton.setText("Coba perbaiki batch ini lagi");
-                }
-                if (prepared) {
-                    Log.i("StreamHubGeminiFlow", "stage=correction_prompt_prepared taskId=" + activeTaskId);
-                    if (status != null) status.setText("Prompt perbaikan disiapkan. Menunggu jawaban Gemini…");
-                } else {
-                    Log.e("StreamHubGeminiFlow", "stage=correction_prompt_prepare_failed result=" + value);
-                    if (correctionButton != null) correctionButton.setVisibility(View.VISIBLE);
-                    if (status != null) status.setText("Gemini belum siap menerima prompt perbaikan.");
-                }
-            });
+        String script = "window.StreamHubGeminiTranslation&&window.StreamHubGeminiTranslation.prepareCorrection("
+            + correction.toString() + "," + JSONObject.quote(correctionPrompt) + ")";
+        web.evaluateJavascript(script, value -> {
+            boolean prepared = "true".equals(value);
+            if (correctionButton != null) {
+                correctionButton.setEnabled(true);
+                correctionButton.setText("Coba perbaiki batch ini lagi");
+            }
+            if (prepared) {
+                Log.i("StreamHubGeminiFlow", "stage=correction_prompt_prepared taskId=" + activeTaskId);
+                if (status != null) status.setText("Perbaikan dikirim otomatis. Menunggu jawaban Gemini…");
+            } else {
+                Log.e("StreamHubGeminiFlow", "stage=correction_prompt_prepare_failed result=" + value);
+                if (correctionButton != null) correctionButton.setVisibility(View.VISIBLE);
+                if (status != null) status.setText("Gemini belum siap menerima prompt perbaikan.");
+            }
         });
     }
 
