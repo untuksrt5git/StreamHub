@@ -687,37 +687,32 @@ public final class GeminiSubtitleActivity extends Activity {
             Log.w("StreamHubGeminiFlow", "stage=json_array_recovery_fallback");
         }
 
-        int objectStart = -1, depth = 0;
-        boolean inString = false, escaped = false;
-        for (int i = 0; i < candidate.length(); i++) {
-            char ch = candidate.charAt(i);
-            if (objectStart < 0) {
-                if (ch == '{') { objectStart = i; depth = 1; inString = false; escaped = false; }
-                continue;
-            }
-            if (inString) {
-                if (escaped) escaped = false;
-                else if (ch == '\\') escaped = true;
-                else if (ch == '"') {
-                    if (isJsonStringTerminator(candidate, i)) inString = false;
-                }
-                continue;
-            }
-            if (ch == '"') inString = true;
-            else if (ch == '{') depth++;
-            else if (ch == '}') {
-                depth--;
-                if (depth == 0) {
-                    String rawObject = candidate.substring(objectStart, i + 1);
-                    try { recovered.add(new JSONObject(repairUnescapedJsonQuotes(
-                            repairMalformedTranslationField(rawObject)))); }
-                    catch (Exception badObject) {
-                        Log.w("StreamHubGeminiFlow", "stage=json_object_skipped offset=" + objectStart);
-                    }
-                    objectStart = -1;
-                }
+        // Do not scan the whole malformed array with a JSON string-state machine:
+        // one unescaped quote can desynchronize it and make every later cue disappear.
+        // Gemini's required schema puts each cue object behind {"i":..., so isolate
+        // objects by their schema boundary, then repair/parse each object independently.
+        java.util.regex.Matcher starts = Pattern.compile("\\{\\s*\"i\"\\s*:").matcher(candidate);
+        List<Integer> offsets = new ArrayList<>();
+        while (starts.find()) offsets.add(starts.start());
+        for (int n = 0; n < offsets.size(); n++) {
+            int objectStart = offsets.get(n);
+            int segmentEnd = n + 1 < offsets.size() ? offsets.get(n + 1) : candidate.length();
+            int objectEnd = candidate.lastIndexOf('}', segmentEnd - 1);
+            if (objectEnd < objectStart) continue;
+            String rawObject = candidate.substring(objectStart, objectEnd + 1);
+            try {
+                String normalizedObject = repairMalformedTranslationField(rawObject);
+                String repairedObject = repairUnescapedJsonQuotes(normalizedObject);
+                JSONObject item = new JSONObject(repairedObject);
+                if (item.has("i") && item.has("t")) recovered.add(item);
+                else Log.w("StreamHubGeminiFlow", "stage=json_object_missing_fields offset=" + objectStart);
+            } catch (Exception badObject) {
+                Log.w("StreamHubGeminiFlow", "stage=json_object_skipped offset=" + objectStart
+                    + " reason=" + badObject.getClass().getSimpleName());
             }
         }
+        Log.i("StreamHubGeminiFlow", "stage=json_objects_recovered count=" + recovered.size()
+            + " candidates=" + offsets.size());
         return recovered;
     }
 
