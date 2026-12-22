@@ -674,7 +674,8 @@ public final class GeminiSubtitleActivity extends Activity {
         }
         if (candidate == null) return recovered;
 
-        String repaired = repairUnescapedJsonQuotes(candidate);
+        String normalized = repairMalformedTranslationField(candidate);
+        String repaired = repairUnescapedJsonQuotes(normalized);
         try {
             JSONArray array = new JSONArray(repaired);
             for (int i = 0; i < array.length(); i++) {
@@ -708,7 +709,8 @@ public final class GeminiSubtitleActivity extends Activity {
                 depth--;
                 if (depth == 0) {
                     String rawObject = candidate.substring(objectStart, i + 1);
-                    try { recovered.add(new JSONObject(repairUnescapedJsonQuotes(rawObject))); }
+                    try { recovered.add(new JSONObject(repairUnescapedJsonQuotes(
+                            repairMalformedTranslationField(rawObject)))); }
                     catch (Exception badObject) {
                         Log.w("StreamHubGeminiFlow", "stage=json_object_skipped offset=" + objectStart);
                     }
@@ -717,6 +719,14 @@ public final class GeminiSubtitleActivity extends Activity {
             }
         }
         return recovered;
+    }
+
+    private String repairMalformedTranslationField(String input) {
+        if (input == null || input.isEmpty()) return input;
+        // Gemini sometimes emits an extra quote after the colon at the start of a
+        // translation, e.g. \"t\":\":\"Jangan...\". Remove only this malformed
+        // prefix when more text follows; preserve a legitimate translation of \":\".
+        return input.replaceAll(\"\\\\\"t\\\\\"\\\\s*:\\\\s*\\\\\":\\\\\"(?=[^\\\\s,}\\\\]])\", \"\\\\\"t\\\\\":\\\\\"\");
     }
 
     private boolean isJsonStringTerminator(String value, int quoteIndex) {
