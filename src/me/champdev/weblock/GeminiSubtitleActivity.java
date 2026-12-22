@@ -64,6 +64,8 @@ public final class GeminiSubtitleActivity extends Activity {
     private ProgressBar progress;
     private Button correctionButton;
     private Dialog promptDialog;
+    private String pendingPromptTitle, pendingPromptText;
+    private PromptSendListener pendingPromptListener;
     private interface PromptSendListener { void onSend(String value); }
     private int batchStart, batchEnd;
     private int nextCueIndex;
@@ -111,9 +113,13 @@ public final class GeminiSubtitleActivity extends Activity {
         correctionButton.setTextSize(12);
         correctionButton.setVisibility(View.GONE);
         correctionButton.setOnClickListener(v -> {
-            correctionAttempts = 0;
             correctionButton.setVisibility(View.GONE);
-            prepareCorrectionPrompt();
+            if (pendingPromptListener != null && pendingPromptText != null) {
+                showPromptEditor(pendingPromptTitle, pendingPromptText, pendingPromptListener);
+            } else {
+                correctionAttempts = 0;
+                prepareCorrectionPrompt();
+            }
         });
         statusPanel.addView(correctionButton, new LinearLayout.LayoutParams(-1, -2));
         android.widget.FrameLayout.LayoutParams statusParams =
@@ -416,6 +422,9 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private void showPromptEditor(String title, String initial, PromptSendListener listener) {
         if (isFinishing() || isDestroyed()) return;
+        pendingPromptTitle = title;
+        pendingPromptText = initial;
+        pendingPromptListener = listener;
         if (promptDialog != null && promptDialog.isShowing()) promptDialog.dismiss();
         Dialog d = new Dialog(this);
         promptDialog = d;
@@ -476,13 +485,14 @@ public final class GeminiSubtitleActivity extends Activity {
         });
         cancel.setOnClickListener(v -> {
             d.dismiss(); if (promptDialog==d) promptDialog=null;
-            if (status!=null) status.setText("Prompt belum dikirim. Batch masih menunggu; buka ulang melalui tombol perbaikan.");
-            if (correctionButton!=null) { correctionButton.setText("Buka editor prompt"); correctionButton.setVisibility(View.VISIBLE); }
+            if (status!=null) status.setText("Prompt belum dikirim. Batch tetap menunggu; Anda dapat membuka editor lagi.");
+            if (correctionButton!=null) { correctionButton.setText("Buka editor prompt lagi"); correctionButton.setVisibility(View.VISIBLE); }
         });
         send.setOnClickListener(v -> {
             String value=edit.getText()==null ? "" : edit.getText().toString();
             if (value.trim().isEmpty()) { edit.setError("Prompt tidak boleh kosong"); return; }
             send.setEnabled(false); d.dismiss(); if (promptDialog==d) promptDialog=null;
+            pendingPromptTitle = null; pendingPromptText = null; pendingPromptListener = null;
             listener.onSend(value);
         });
     }
@@ -899,13 +909,15 @@ public final class GeminiSubtitleActivity extends Activity {
             return;
         }
 
-        String editablePrompt = "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Kembalikan HANYA satu JSON array valid.\\n\\n"
-            + "KESALAHAN VALIDASI: " + lastValidationError + "\\n\\n"
+        String editablePrompt = "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Kembalikan HANYA satu JSON array valid.\n\n"
+            + "KESALAHAN VALIDASI: " + lastValidationError + "\n\n"
             + "ATURAN: tepat " + items.length() + " objek; setiap ID i harus sama persis dengan sumber, tanpa hilang/ganda. "
             + "Setiap t berisi terjemahan Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh. "
-            + "Escape tanda kutip ganda di dalam t sebagai \\\\" dan baris baru sebagai \\\\n. Tanpa Markdown atau penjelasan.\\n\\n"
-            + "JAWABAN SEBELUMNYA:\\n" + answerExcerpt + "\\n\\nDATA SUMBER:\\n" + items.toString(2)
-            + "\\n\\nKeluarkan JSON array lengkap yang benar sekarang.";
+            + "Escape tanda kutip ganda di dalam t sebagai \\" dan baris baru sebagai \\n. Tanpa Markdown atau penjelasan.\n\n"
+            + "JAWABAN SEBELUMNYA:\n" + (lastInvalidAnswer.length() > 60000
+                ? lastInvalidAnswer.substring(0, 60000) : lastInvalidAnswer)
+            + "\n\nDATA SUMBER:\n" + items.toString()
+            + "\n\nKeluarkan JSON array lengkap yang benar sekarang.";
         if (correctionButton != null) correctionButton.setVisibility(View.GONE);
         showPromptEditor("Prompt perbaikan · " + items.length() + " dialog", editablePrompt, edited -> {
             String script = "window.StreamHubGeminiTranslation&&window.StreamHubGeminiTranslation.prepareCorrection("
