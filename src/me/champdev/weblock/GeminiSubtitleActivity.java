@@ -1220,6 +1220,10 @@ public final class GeminiSubtitleActivity extends Activity {
             stream.flush();
             stream.getFD().sync();
         }
+        if (output.exists() && !output.delete()) {
+            temporary.delete();
+            throw new IllegalStateException("File terjemahan lama tidak dapat diganti.");
+        }
         if (!temporary.renameTo(output)) {
             temporary.delete();
             throw new IllegalStateException("File SRT hasil tidak dapat diselesaikan.");
