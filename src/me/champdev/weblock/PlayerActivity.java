@@ -668,8 +668,7 @@ public class PlayerActivity extends Activity {
         chipCast = chip(R.drawable.ic_p_cast, () -> { if (casting != null) openRemote(); else pickTv(); });
         chipRotate = chip(R.drawable.ic_p_fullscreen, () -> setRequestedOrientation(landscape()
             ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
-        bar.addView(chipRow, new LinearLayout.LayoutParams(-1, -2));
-        // Quick playback speeds stay at the bottom-right of the visible player controls.
+        // Quick playback speeds sit directly above the main control buttons for easy thumb access.
         speedRow = new LinearLayout(this);
         speedRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         speedRow.setPadding(0, dp(2), dp(4), dp(2));
@@ -680,8 +679,9 @@ public class PlayerActivity extends Activity {
             button.setText(speedLabel(speed));
             button.setTextSize(13);
             button.setGravity(Gravity.CENTER);
-            button.setMinWidth(dp(48));
-            button.setPadding(dp(9), dp(7), dp(9), dp(7));
+            button.setMinWidth(dp(52));
+            button.setMinHeight(dp(48));
+            button.setPadding(dp(11), dp(10), dp(11), dp(10));
             button.setFocusable(App.tv);
             button.setFocusableInTouchMode(false);
             button.setClickable(true);
@@ -699,7 +699,10 @@ public class PlayerActivity extends Activity {
             bp.leftMargin = dp(4);
             speedRow.addView(button, bp);
         }
-        bar.addView(speedRow, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams speedRowParams = new LinearLayout.LayoutParams(-1, -2);
+        speedRowParams.bottomMargin = dp(4);
+        bar.addView(speedRow, speedRowParams);
+        bar.addView(chipRow, new LinearLayout.LayoutParams(-1, -2));
         refreshSpeedButtons();
         overlay.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         controls = overlay;
