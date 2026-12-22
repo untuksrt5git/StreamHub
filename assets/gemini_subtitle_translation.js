@@ -255,7 +255,7 @@
     }) || null;
   }
 
-  async function prepare(task) {
+  async function prepare(task, editablePrompt) {
     if (!task || !task.taskId || !Array.isArray(task.items) || !task.items.length) {
       status("Data batch kosong atau tidak valid.");
       return false;
@@ -276,9 +276,11 @@
       return false;
     }
 
-    const prompt = String(task.prompt || "") +
-      "\n\nDATA JSON (" + task.items.length + " dialog):\n" +
-      JSON.stringify(task.items, null, 2);
+    const prompt = typeof editablePrompt === "string" && editablePrompt.length
+      ? editablePrompt
+      : String(task.prompt || "") +
+        "\n\nDATA JSON (" + task.items.length + " dialog):\n" +
+        JSON.stringify(task.items, null, 2);
     const previousAnswer = readLastAnswer();
 
     try {
@@ -310,7 +312,7 @@
     }
   }
 
-  function prepareCorrection(correction) {
+  function prepareCorrection(correction, editablePrompt) {
     if (!correction || !correction.taskId || !Array.isArray(correction.items) || !correction.items.length)
       return false;
     const editor = findEditor();
@@ -319,20 +321,19 @@
       return false;
     }
 
-    const source = JSON.stringify(correction.items, null, 2);
     const previousAnswer = readLastAnswer();
-    const prompt =
-      "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Jawaban sebelumnya gagal validasi di StreamHub. " +
-      "Kembalikan hanya JSON array yang benar.\n\n" +
-      "KESALAHAN VALIDASI: " + String(correction.validationError || "Format jawaban tidak sesuai.") + "\n\n" +
-      "ATURAN WAJIB: keluarkan HANYA satu JSON array valid, tanpa Markdown, tanpa code fence, tanpa pembuka atau penjelasan. " +
-      "Array harus berisi tepat " + correction.items.length + " objek. Setiap objek mempunyai dua kunci: i dan t. " +
-      "Nilai i harus sama persis dengan setiap ID sumber, tidak boleh hilang, ganda, ditambah, atau diubah. " +
-      "Nilai t harus berisi terjemahan Bahasa Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh.\n\n" +
-      "JAWABAN SEBELUMNYA YANG GAGAL (jangan salin format yang salah):\n" +
-      String(correction.previousAnswer || "").slice(0, 60000) + "\n\n" +
-      "DATA SUMBER YANG BENAR (" + correction.items.length + " dialog):\n" + source + "\n\n" +
-      "Keluarkan JSON array lengkap yang benar sekarang.";
+    const prompt = typeof editablePrompt === "string" && editablePrompt.length
+      ? editablePrompt
+      : "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Jawaban sebelumnya gagal validasi di StreamHub. " +
+        "Kembalikan hanya JSON array yang benar.\\n\\n" +
+        "KESALAHAN VALIDASI: " + String(correction.validationError || "Format jawaban tidak sesuai.") + "\\n\\n" +
+        "ATURAN WAJIB: keluarkan HANYA satu JSON array valid, tanpa Markdown, code fence, pembuka atau penjelasan. " +
+        "Array harus berisi tepat " + correction.items.length + " objek. Setiap objek mempunyai dua kunci: i dan t. " +
+        "Nilai i harus sama persis dengan setiap ID sumber, tanpa hilang, ganda, ditambah, atau diubah. " +
+        "Nilai t harus berisi terjemahan Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh.\\n\\n" +
+        "JAWABAN SEBELUMNYA:\\n" + String(correction.previousAnswer || "").slice(0, 60000) +
+        "\\n\\nDATA SUMBER:\\n" + JSON.stringify(correction.items, null, 2) +
+        "\\n\\nKeluarkan JSON array lengkap yang benar sekarang.";
     try {
       fillEditor(editor, prompt);
       const watch = armResponseWatch(
