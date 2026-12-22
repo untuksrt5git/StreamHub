@@ -340,7 +340,7 @@
     }
   }
 
-  function prepareCorrection(correction, editablePrompt) {
+  async function prepareCorrection(correction, editablePrompt) {
     if (!correction || !correction.taskId || !Array.isArray(correction.items) || !correction.items.length)
       return false;
     const editor = findEditor();
@@ -367,7 +367,13 @@
       const watch = armResponseWatch(
         { taskId: String(correction.taskId) }, editor, prompt, previousAnswer
       );
-      const send = findSendButton();
+      const sendDeadline = Date.now() + 20000;
+      let send = null;
+      while (Date.now() < sendDeadline) {
+        send = findSendButton();
+        if (send) break;
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
       if (send) {
         send.click();
         watch.markSubmitted("streamhub_automatic_correction_send");
