@@ -392,7 +392,7 @@ final class NuvioRepos {
     static JSONObject fetchManifest(String address) throws Exception {
         HttpURLConnection c=null;
         try{
-            c=openSafeGet(new URL(address),java.net.Proxy.NO_PROXY,"StreamHub/1.0 NuvioRepository","application/json");
+            c=openSafeGetWithWarpFallback(new URL(address),"StreamHub/1.0 NuvioRepository","application/json");
             // openSafeGet has already connected to verify the final redirect response;
             // changing request headers/timeouts after that point throws on HttpURLConnection.
             int code=c.getResponseCode();
@@ -427,25 +427,11 @@ final class NuvioRepos {
         URL u=new URL(address);
         if(!"http".equalsIgnoreCase(u.getProtocol()) && !"https".equalsIgnoreCase(u.getProtocol()))
             throw new Exception("URL scraper harus HTTP atau HTTPS.");
-        java.net.Proxy warpProxy=Warp.providerProxyFor(u.getHost());
         HttpURLConnection c=null;
         try{
-            try {
-                c=openScriptConnection(u,java.net.Proxy.NO_PROXY);
-                int code=c.getResponseCode();
-                if(code==403 && warpProxy!=null && warpProxy.type()!=java.net.Proxy.Type.DIRECT) {
-                    c.disconnect();
-                    c=openScriptConnection(u,warpProxy);
-                    code=c.getResponseCode();
-                }
-                if(code<200||code>=300)throw new Exception("HTTP "+code+" saat mengunduh scraper ("+u.getHost()+").");
-            } catch(java.io.IOException directError) {
-                if(warpProxy==null || warpProxy.type()==java.net.Proxy.Type.DIRECT) throw directError;
-                if(c!=null)c.disconnect();
-                c=openScriptConnection(u,warpProxy);
-                int code=c.getResponseCode();
-                if(code<200||code>=300)throw new Exception("HTTP "+code+" saat mengunduh scraper via WARP ("+u.getHost()+").");
-            }
+            c=openSafeGetWithWarpFallback(u,"StreamHub/1.0 NuvioPluginRuntime","application/javascript,text/javascript,*/*");
+            int code=c.getResponseCode();
+            if(code<200||code>=300)throw new Exception("HTTP "+code+" saat mengunduh scraper ("+u.getHost()+").");
             long declared=c.getContentLengthLong();
             if(declared>maxBytes)throw new Exception("File scraper melebihi batas ukuran.");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -460,11 +446,38 @@ final class NuvioRepos {
         return openSafeGet(u,proxy,"StreamHub/1.0 NuvioPluginRuntime","application/javascript,text/javascript,*/*");
     }
 
+    /** Direct-first fetch with a route-aware WARP retry for DNS failures and HTTP 403 responses. */
+    private static HttpURLConnection openSafeGetWithWarpFallback(URL start,String userAgent,String accept) throws Exception {
+        java.net.Proxy warpProxy=Warp.providerProxyFor(start.getHost());
+        HttpURLConnection connection=null;
+        try {
+            connection=openSafeGet(start,java.net.Proxy.NO_PROXY,userAgent,accept);
+            if(connection.getResponseCode()==403 && warpProxy!=null
+                    && warpProxy.type()!=java.net.Proxy.Type.DIRECT) {
+                connection.disconnect();
+                connection=null;
+                NuvioNetworkGuard.validateForProxy(start,warpProxy);
+                connection=openSafeGet(start,warpProxy,userAgent,accept);
+            }
+            return connection;
+        } catch(Exception directFailure) {
+            if(connection!=null)connection.disconnect();
+            if(warpProxy==null || warpProxy.type()==java.net.Proxy.Type.DIRECT)throw directFailure;
+            try {
+                NuvioNetworkGuard.validateForProxy(start,warpProxy);
+                return openSafeGet(start,warpProxy,userAgent,accept);
+            } catch(Exception warpFailure) {
+                warpFailure.addSuppressed(directFailure);
+                throw warpFailure;
+            }
+        }
+    }
+
     /** Follow only a small number of redirects, validating every destination before connecting. */
     private static HttpURLConnection openSafeGet(URL start,java.net.Proxy proxy,String userAgent,String accept) throws Exception {
         URL current=start;
         for(int hop=0;hop<=5;hop++){
-            NuvioNetworkGuard.validate(current);
+            NuvioNetworkGuard.validateForProxy(current,proxy);
             HttpURLConnection c=(HttpURLConnection)current.openConnection(proxy);
             c.setConnectTimeout(7000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent",userAgent);

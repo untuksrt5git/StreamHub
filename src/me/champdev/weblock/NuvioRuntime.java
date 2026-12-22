@@ -709,7 +709,7 @@ final class NuvioRuntime {
                         // Provider output is untrusted just like provider fetch() requests.
                         // Validate every playable URL before handing it to Media3/native networking.
                         try {
-                            NuvioNetworkGuard.validate(new URL(url));
+                            validateProviderRoute(new URL(url));
                         } catch (Exception blockedDestination) {
                             providerConsoleLog = (providerConsoleLog + " | stream URL blocked: "
                                     + safeHost(url) + " (" + blockedDestination.getClass().getSimpleName() + ")");
@@ -848,6 +848,22 @@ final class NuvioRuntime {
         return c;
     }
 
+    /** Prefer direct networking when its DNS answer is valid; use tunnel DNS only when direct resolution fails. */
+    private java.net.Proxy validateProviderRoute(URL target) throws Exception {
+        java.net.Proxy warpProxy = Warp.providerProxyFor(target.getHost());
+        try {
+            NuvioNetworkGuard.validate(target);
+            return java.net.Proxy.NO_PROXY;
+        } catch (SecurityException directValidationFailure) {
+            if (warpProxy == null || warpProxy.type() == java.net.Proxy.Type.DIRECT)
+                throw directValidationFailure;
+            // This still rejects private/reserved answers when device DNS resolves them.
+            // Only an unresolved public hostname may be delegated to the WARP tunnel resolver.
+            NuvioNetworkGuard.validateForProxy(target, warpProxy);
+            return warpProxy;
+        }
+    }
+
     private String fetchJson(String address, String method, String headersJson, String body, String redirect) throws Exception {
         if (address == null || address.length() > MAX_REQUEST_URL || address.trim().isEmpty())
             throw new SecurityException("Scraper request URL is missing or too long");
@@ -861,7 +877,7 @@ final class NuvioRuntime {
         if (redirect != null && !redirect.trim().isEmpty()
                 && !"manual".equalsIgnoreCase(redirect) && !"follow".equalsIgnoreCase(redirect))
             throw new SecurityException("Unsupported scraper redirect mode");
-        URL original = NuvioNetworkGuard.validate(new URL(address));
+        URL original = new URL(address);
         URL current = original;
         String requestBody = body;
         boolean followRedirects = !"manual".equalsIgnoreCase(redirect);
@@ -870,21 +886,29 @@ final class NuvioRuntime {
         int status = 0;
         try {
             for (int hop = 0; hop <= 5; hop++) {
-                NuvioNetworkGuard.validate(current);
                 java.net.Proxy warpProxy = Warp.providerProxyFor(current.getHost());
-                try {
-                    c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", java.net.Proxy.NO_PROXY);
+                java.net.Proxy selectedProxy = validateProviderRoute(current);
+                viaWarp = selectedProxy != null && selectedProxy.type() != java.net.Proxy.Type.DIRECT;
+                if (viaWarp) {
+                    c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", selectedProxy);
                     status = c.getResponseCode();
-                } catch (java.io.IOException directError) {
-                    if (c != null) c.disconnect();
-                    if (warpProxy == null || warpProxy.type() == java.net.Proxy.Type.DIRECT) throw directError;
-                    c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", warpProxy);
-                    viaWarp = true;
-                    status = c.getResponseCode();
+                } else {
+                    try {
+                        c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", java.net.Proxy.NO_PROXY);
+                        status = c.getResponseCode();
+                    } catch (java.io.IOException directError) {
+                        if (c != null) c.disconnect();
+                        if (warpProxy == null || warpProxy.type() == java.net.Proxy.Type.DIRECT) throw directError;
+                        NuvioNetworkGuard.validateForProxy(current, warpProxy);
+                        c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", warpProxy);
+                        viaWarp = true;
+                        status = c.getResponseCode();
+                    }
                 }
                 if (status == 403 && !viaWarp && warpProxy != null
                         && warpProxy.type() != java.net.Proxy.Type.DIRECT) {
                     c.disconnect();
+                    NuvioNetworkGuard.validateForProxy(current, warpProxy);
                     c = openFetchConnection(current, requestMethod, headersForHop(headersJson, original, current), requestBody, "manual", warpProxy);
                     viaWarp = true;
                     status = c.getResponseCode();
@@ -905,7 +929,7 @@ final class NuvioRuntime {
                     requestMethod = "GET";
                     requestBody = "";
                 }
-                current = NuvioNetworkGuard.validate(next);
+                current = next;
                 viaWarp = false;
             }
             if (status >= 400) {
