@@ -811,6 +811,7 @@ public class WebActivity extends Activity {
                     return;
                 }
                 processPageFinished(v, url, expectedNavigation, episodeRequestGeneration);
+                injectSubtitleCatOriginalLinks(v, url, expectedNavigation);
             }
 
             // The page the app is driving did not load (no network, timed out, no route): say so now, not after 40 seconds. An abort is not an error (a redirect).
@@ -2982,6 +2983,21 @@ public class WebActivity extends Activity {
 
     TextView urlBar;   // null unless Settings, Address bar is on
     TextView subtitleCatAction; // SubtitleCat page/detail actions, only in the player subtitle hand-off flow
+
+    /** Add a direct Original SRT link beside each release on SubtitleCat search results. */
+    private void injectSubtitleCatOriginalLinks(WebView expectedWeb, String pageUrl, int expectedNavigation) {
+        if (!subtitleReturnMode() || !"SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))
+                || expectedWeb == null || !webCallbackActive(expectedWeb) || !pageUrl.startsWith("https://www.subtitlecat.com/")
+                || !pageUrl.contains("index.php?search=")) return;
+        final String script = "(function(){try{"
+            + "document.querySelectorAll('a[href*=\"/subs/\"]').forEach(function(a){"
+            + "var u=new URL(a.href,location.href);if(!/\\.html$/i.test(u.pathname)||a.dataset.streamhubOrig)return;"
+            + "a.dataset.streamhubOrig='1';var p=u.pathname.replace(/\\.html$/i,'-orig.srt');"
+            + "var b=document.createElement('a');b.href=u.origin+p;b.textContent='Download Original SRT';"
+            + "b.style.cssText='display:inline-block;margin:4px 8px;padding:5px 9px;border-radius:5px;background:#164b6e;color:white;font-size:12px;text-decoration:none';"
+            + "a.insertAdjacentElement('afterend',b);});}catch(e){}})();";
+        expectedWeb.evaluateJavascript(script, null);
+    }
 
     /** SubtitleCat keeps the selected release page available for language downloads and exposes its original SRT. */
     private boolean isSubtitleCatPage(String url) {
