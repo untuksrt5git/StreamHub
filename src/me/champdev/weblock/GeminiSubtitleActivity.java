@@ -54,6 +54,7 @@ public final class GeminiSubtitleActivity extends Activity {
     static final String EXTRA_LABEL = "gemini_subtitle_label";
     static final String RESULT_FILE = "gemini_translated_file";
     static final int BATCH_SIZE = 200;
+    private int adaptiveBatchSize = BATCH_SIZE;
     static final int MAX_AUTOMATIC_CORRECTIONS = 2;
     static final String GEMINI_URL = "https://gemini.google.com/app";
 
@@ -500,10 +501,10 @@ public final class GeminiSubtitleActivity extends Activity {
     private void dispatchBatch() {
         if (finished || taskSent) return;
         activeBatchIndexes.clear();
-        while (!retryCueIndexes.isEmpty() && activeBatchIndexes.size() < BATCH_SIZE)
+        while (!retryCueIndexes.isEmpty() && activeBatchIndexes.size() < adaptiveBatchSize)
             activeBatchIndexes.add(retryCueIndexes.remove(0));
         if (activeBatchIndexes.isEmpty()) {
-            while (nextCueIndex < cues.size() && activeBatchIndexes.size() < BATCH_SIZE)
+            while (nextCueIndex < cues.size() && activeBatchIndexes.size() < adaptiveBatchSize)
                 activeBatchIndexes.add(nextCueIndex++);
         }
         if (activeBatchIndexes.isEmpty()) {
@@ -691,6 +692,24 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
 
+    private boolean isGeminiContentRefusal(String answer) {
+        if (answer == null || answer.trim().isEmpty()) return false;
+        String value = answer.toLowerCase(java.util.Locale.ROOT)
+            .replace('’', '\'').replace('“', '"').replace('”', '"');
+        return value.contains("mengandung konten eksplisit secara seksual")
+            || value.contains("konten seksual eksplisit")
+            || value.contains("tidak dapat diterjemahkan secara langsung")
+            || value.contains("tidak bisa menerjemahkan")
+            || value.contains("tidak dapat membantu menerjemahkan")
+            || value.contains("i can't help with that")
+            || value.contains("i cannot help with that")
+            || value.contains("i can't assist with")
+            || value.contains("i cannot assist with")
+            || value.contains("explicit sexual content")
+            || value.contains("sexually explicit content")
+            || value.contains("can't translate this content");
+    }
+
     private void acceptGeminiAnswer(String taskId, String rawAnswer) {
         if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) {
             Log.w("StreamHubGeminiFlow", "stage=answer_ignored taskId=" + taskId
@@ -698,6 +717,30 @@ public final class GeminiSubtitleActivity extends Activity {
             return;
         }
         if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+        boolean contentRefusal = isGeminiContentRefusal(rawAnswer);
+        if (contentRefusal && activeBatchIndexes.size() <= 1) {
+            lastInvalidAnswer = rawAnswer == null ? "" : rawAnswer;
+            lastValidationError = "Gemini menolak dialog ini karena klasifikasi konten. Ukuran batch sudah minimum (1 dialog); tidak akan dikirim ulang otomatis.";
+            taskSent = false;
+            activeTaskId = null;
+            if (status != null) status.setText(lastValidationError + " Periksa prompt atau tangani dialog ini secara manual.");
+            if (correctionButton != null) {
+                correctionButton.setText("Buka editor prompt untuk dialog ini");
+                correctionButton.setEnabled(true);
+                correctionButton.setVisibility(View.VISIBLE);
+            }
+            Log.w("StreamHubGeminiFlow", "stage=content_refusal_minimum_batch batchSize=1 cueId="
+                + (activeBatchIndexes.isEmpty() ? -1 : activeBatchIndexes.get(0) + 1));
+            return;
+        }
+        if (contentRefusal) {
+            int previousLimit = adaptiveBatchSize;
+            adaptiveBatchSize = Math.max(1, Math.min(adaptiveBatchSize, activeBatchIndexes.size() / 2));
+            Log.w("StreamHubGeminiFlow", "stage=content_refusal_batch_reduced taskId=" + taskId
+                + " rejectedBatch=" + activeBatchIndexes.size()
+                + " previousLimit=" + previousLimit
+                + " nextBatchLimit=" + adaptiveBatchSize);
+        }
         List<JSONObject> objects = parseRecoverableAnswerObjects(rawAnswer);
         int acceptedThisRound = 0;
         for (JSONObject item : objects) {
@@ -749,7 +792,9 @@ public final class GeminiSubtitleActivity extends Activity {
         if (missing > 0) {
             if (status != null) status.setText(completed + "/" + cues.size()
                 + " dialog valid. " + missing
-                + " dialog belum valid; hanya ID tersebut dikirim ulang otomatis…");
+                + (contentRefusal
+                    ? " dialog ditolak Gemini; ukuran batch otomatis diturunkan menjadi maksimal " + adaptiveBatchSize + " dan dicoba ulang…"
+                    : " dialog belum valid; hanya ID tersebut dikirim ulang otomatis…"));
             Log.w("StreamHubGeminiFlow", "stage=partial_retry_queued count=" + missing
                 + " totalValid=" + completed);
             main.postDelayed(this::dispatchBatch, 1200);
