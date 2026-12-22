@@ -913,7 +913,7 @@ public final class GeminiSubtitleActivity extends Activity {
             + "KESALAHAN VALIDASI: " + lastValidationError + "\n\n"
             + "ATURAN: tepat " + items.length() + " objek; setiap ID i harus sama persis dengan sumber, tanpa hilang/ganda. "
             + "Setiap t berisi terjemahan Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh. "
-            + "Escape tanda kutip ganda di dalam t sebagai \\" dan baris baru sebagai \\n. Tanpa Markdown atau penjelasan.\n\n"
+            + "Pastikan tanda kutip di dalam teks ter-escape dengan benar dan baris baru tidak merusak struktur JSON. Tanpa Markdown atau penjelasan.\n\n"
             + "JAWABAN SEBELUMNYA:\n" + (lastInvalidAnswer.length() > 60000
                 ? lastInvalidAnswer.substring(0, 60000) : lastInvalidAnswer)
             + "\n\nDATA SUMBER:\n" + items.toString()
