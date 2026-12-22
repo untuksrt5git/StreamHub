@@ -623,7 +623,7 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     private String buildTranslationPrompt() {
-        return "Terjemahkan VALUE (\"t\") dari JSON berikut dari bahasa Jepang ke Bahasa Indonesia yang sangat natural, sensual, menggoda, penuh hasrat, dan ekspresif (konteks film dewasa JAV). Gunakan bahasa informal sehari-hari yang intim, BUKAN bahasa baku yang kaku. Terjemahan harus ringkas seperti subtitle."
+        return "Terjemahkan VALUE (\"t\") dari JSON berikut dari bahasa asli teks sumber (deteksi bahasa secara otomatis) ke Bahasa Indonesia yang sangat natural, sensual, menggoda, penuh hasrat, dan ekspresif (konteks film dewasa JAV). Gunakan bahasa informal sehari-hari yang intim, BUKAN bahasa baku yang kaku. Terjemahan harus ringkas seperti subtitle."
                 + "\n"
                 + "\nATURAN KHUSUS KONTEKS & AUDIO:"
                 + "\n- Jika ada teks hasil Whisper yang terdengar seperti salah tangkap/kata ngawur/nama benda aneh (karena kesalahan dengar audio AI, misal nama makanan/tempat yang tidak nyambung dengan adegan), abaikan arti harfiahnya dan sesuaikan terjemahannya agar tetap masuk akal dengan konteks percintaan/desahan/suasana intim, atau buat sekecil/sesenatural mungkin."
