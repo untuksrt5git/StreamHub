@@ -769,11 +769,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 if (escaped) escaped = false;
                 else if (ch == '\\') escaped = true;
                 else if (ch == '"') {
-                    int next = i + 1;
-                    while (next < candidate.length() && Character.isWhitespace(candidate.charAt(next))) next++;
-                    if (next >= candidate.length() || candidate.charAt(next) == ',' ||
-                            candidate.charAt(next) == '}' || candidate.charAt(next) == ']' ||
-                            candidate.charAt(next) == ':') inString = false;
+                    if (isJsonStringTerminator(candidate, i)) inString = false;
                 }
                 continue;
             }
@@ -794,20 +790,32 @@ public final class GeminiSubtitleActivity extends Activity {
         return recovered;
     }
 
+    private boolean isJsonStringTerminator(String value, int quoteIndex) {
+        int next = quoteIndex + 1;
+        while (next < value.length() && Character.isWhitespace(value.charAt(next))) next++;
+        if (next >= value.length()) return true;
+        char after = value.charAt(next);
+        if (after == '}' || after == ']' || after == ':') return true;
+        if (after != ',') return false;
+        next++;
+        while (next < value.length() && Character.isWhitespace(value.charAt(next))) next++;
+        if (next >= value.length() || value.charAt(next) != '"') return false;
+        int keyEnd = value.indexOf('"', next + 1);
+        if (keyEnd < 0) return false;
+        keyEnd++;
+        while (keyEnd < value.length() && Character.isWhitespace(value.charAt(keyEnd))) keyEnd++;
+        return keyEnd < value.length() && value.charAt(keyEnd) == ':';
+    }
+
     private String repairUnescapedJsonQuotes(String input) {
         StringBuilder out = new StringBuilder(input.length() + 16);
         boolean inString = false, escaped = false;
         for (int i = 0; i < input.length(); i++) {
             char ch = input.charAt(i);
             if (ch == '"' && inString && !escaped) {
-                int next = i + 1;
-                while (next < input.length() && Character.isWhitespace(input.charAt(next))) next++;
-                if (next < input.length()) {
-                    char after = input.charAt(next);
-                    if (after != ',' && after != '}' && after != ']' && after != ':') {
-                        out.append('\\').append('"');
-                        continue;
-                    }
+                if (!isJsonStringTerminator(input, i)) {
+                    out.append('\\').append('"');
+                    continue;
                 }
                 out.append(ch);
                 inString = false;
