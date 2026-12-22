@@ -67,10 +67,15 @@
       }
       element.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    const actual = editorText(element);
-    if (actual !== value.trim()) {
-      throw new Error("Prompt gagal masuk utuh ke kolom Gemini (terisi " +
-        actual.length + "/" + value.trim().length + " karakter).");
+    // Gemini may replace the contenteditable node during its framework update.
+    // Verify the live editor, not a detached element reference captured before insertion.
+    const liveEditor = findEditor() || (element.isConnected ? element : null);
+    const actual = editorText(liveEditor);
+    const expected = value.trim().replace(/\\r\\n?/g, "\\n").replace(/\\u00a0/g, " ");
+    const normalizedActual = actual.replace(/\\r\\n?/g, "\\n").replace(/\\u00a0/g, " ");
+    if (!liveEditor || normalizedActual !== expected) {
+      throw new Error("Prompt gagal diverifikasi pada kolom Gemini (terbaca " +
+        actual.length + "/" + expected.length + " karakter).");
     }
   }
 
