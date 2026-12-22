@@ -527,6 +527,24 @@ public class WebActivity extends Activity {
             wl.topMargin = h;
         }
         root.addView(web, wl);
+        if (subtitleReturnMode() && "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))) {
+            subtitleCatAction = new TextView(this);
+            subtitleCatAction.setText("SubtitleCat  ⋮");
+            subtitleCatAction.setTextColor(Color.WHITE);
+            subtitleCatAction.setTextSize(12);
+            subtitleCatAction.setGravity(Gravity.CENTER);
+            subtitleCatAction.setPadding(Home.dp(this, 12), Home.dp(this, 7), Home.dp(this, 12), Home.dp(this, 7));
+            android.graphics.drawable.GradientDrawable subtitleCatBg = new android.graphics.drawable.GradientDrawable();
+            subtitleCatBg.setColor(Color.rgb(20, 75, 110));
+            subtitleCatBg.setCornerRadius(Home.dp(this, 18));
+            subtitleCatAction.setBackground(subtitleCatBg);
+            subtitleCatAction.setElevation(Home.dp(this, 6));
+            subtitleCatAction.setOnClickListener(v -> showSubtitleCatActions());
+            FrameLayout.LayoutParams subtitleCatLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+            subtitleCatLp.topMargin = Home.dp(this, App.prefs.getBoolean("urlbar", false) ? 36 : 10);
+            subtitleCatLp.rightMargin = Home.dp(this, 10);
+            root.addView(subtitleCatAction, subtitleCatLp);
+        }
         // Keep a compact icon-only fallback action. The in-page chip already carries
         // the player label; a wide text banner covered site controls and video content.
         nativePlayButton = new TextView(this);
@@ -2963,6 +2981,54 @@ public class WebActivity extends Activity {
     }
 
     TextView urlBar;   // null unless Settings, Address bar is on
+    TextView subtitleCatAction; // SubtitleCat page/detail actions, only in the player subtitle hand-off flow
+
+    /** SubtitleCat keeps the selected release page available for language downloads and exposes its original SRT. */
+    private boolean isSubtitleCatPage(String url) {
+        if (url == null) return false;
+        try {
+            java.net.URL parsed = new java.net.URL(url);
+            return "www.subtitlecat.com".equalsIgnoreCase(parsed.getHost())
+                && parsed.getPath().matches("(?i).+\\.html$");
+        } catch (Exception ignored) { return false; }
+    }
+
+    private String subtitleCatOriginalUrl(String pageUrl) {
+        if (!isSubtitleCatPage(pageUrl)) return null;
+        try {
+            java.net.URL parsed = new java.net.URL(pageUrl);
+            String path = parsed.getPath();
+            path = path.substring(0, path.length() - 5) + "-orig.srt";
+            return new java.net.URL(parsed.getProtocol(), parsed.getHost(), parsed.getPort(), path).toString();
+        } catch (Exception ignored) { return null; }
+    }
+
+    private void showSubtitleCatActions() {
+        if (!webCallbackActive(web) || !resumed) return;
+        String currentUrl = web.getUrl();
+        boolean detail = isSubtitleCatPage(currentUrl);
+        ArrayList<String> choices = new ArrayList<>();
+        ArrayList<Runnable> actions = new ArrayList<>();
+        choices.add(detail ? "Buka halaman subtitle / pilih bahasa" : "Buka hasil pencarian SubtitleCat");
+        actions.add(() -> { /* Keep the current page open; language downloads use its own Download controls. */ });
+        if (detail) {
+            choices.add("Download Original SRT");
+            actions.add(() -> {
+                String original = subtitleCatOriginalUrl(web.getUrl());
+                if (original == null) { toast("URL Original SRT tidak valid"); return; }
+                download(original, web.getSettings().getUserAgentString(), "", "application/x-subrip", -1L);
+            });
+        }
+        choices.add("Ubah / masukkan URL SubtitleCat");
+        actions.add(this::editAddress);
+        final PendingPageDialog[] pending = new PendingPageDialog[1];
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("SubtitleCat")
+            .setItems(choices.toArray(new String[0]), (d, which) -> {
+                if (pending[0] != null && pending[0].resolve()) actions.get(which).run();
+            }).create();
+        pending[0] = newPageDialog(web, currentUrl, () -> { }, dialog);
+        if (pending[0] != null) pending[0].show();
+    }
 
     /** Type an address (or words to search for) and go there. */
     void editAddress() {
