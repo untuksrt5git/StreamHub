@@ -472,7 +472,8 @@ public final class GeminiSubtitleActivity extends Activity {
             if (saved == null || saved.length() != cues.size()) return;
             int restored = 0;
             for (int i = 0; i < saved.length(); i++) {
-                String value = saved.optString(i, "");
+                Object savedValue = saved.opt(i);
+                String value = savedValue instanceof String ? (String) savedValue : "";
                 if (!value.trim().isEmpty()) {
                     translatedTexts[i] = value;
                     restored++;
