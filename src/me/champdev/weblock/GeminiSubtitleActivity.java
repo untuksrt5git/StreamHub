@@ -1208,12 +1208,12 @@ public final class GeminiSubtitleActivity extends Activity {
         File directory = getTranslatedDirectory(this);
         if (!directory.isDirectory() && !directory.mkdirs())
             throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
-        String baseName = sourceFileName == null ? "subtitle" : sourceFileName;
-        int dot = baseName.lastIndexOf('.');
-        if (dot > 0) baseName = baseName.substring(0, dot);
-        baseName = baseName.replaceAll("[^A-Za-z0-9._-]", "_");
+        String originalName = sourceFileName == null || sourceFileName.trim().isEmpty()
+            ? "subtitle.srt" : new File(sourceFileName).getName();
+        int dot = originalName.lastIndexOf('.');
+        String baseName = dot > 0 ? originalName.substring(0, dot) : originalName;
+        // Keep the source basename exactly (including Unicode); add only the target-language suffix.
         File output = new File(directory, baseName + ".id.srt");
-        if (output.exists()) output = new File(directory, baseName + "_" + System.currentTimeMillis() + ".id.srt");
         File temporary = new File(directory, output.getName() + ".tmp");
         try (java.io.FileOutputStream stream = new java.io.FileOutputStream(temporary)) {
             stream.write(srt.toString().getBytes(StandardCharsets.UTF_8));
