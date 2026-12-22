@@ -58,6 +58,9 @@ public final class GeminiSubtitleActivity extends Activity {
     private Button correctionButton;
     private File inputFile;
     private int batchStart, batchEnd;
+    private int nextCueIndex;
+    private final List<Integer> retryCueIndexes = new ArrayList<>();
+    private final List<Integer> activeBatchIndexes = new ArrayList<>();
     private String activeTaskId;
     private String lastInvalidAnswer = "";
     private String lastValidationError = "";
@@ -399,36 +402,60 @@ public final class GeminiSubtitleActivity extends Activity {
         });
     }
 
+
     private void dispatchBatch() {
         if (finished || taskSent) return;
-        int end = Math.min(cues.size(), batchStart + BATCH_SIZE);
+        activeBatchIndexes.clear();
+        while (!retryCueIndexes.isEmpty() && activeBatchIndexes.size() < BATCH_SIZE)
+            activeBatchIndexes.add(retryCueIndexes.remove(0));
+        if (activeBatchIndexes.isEmpty()) {
+            while (nextCueIndex < cues.size() && activeBatchIndexes.size() < BATCH_SIZE)
+                activeBatchIndexes.add(nextCueIndex++);
+        }
+        if (activeBatchIndexes.isEmpty()) {
+            try { writeTranslatedSrt(); }
+            catch (Exception e) { fail(e.getMessage() == null ? "Gagal menyimpan subtitle hasil." : e.getMessage()); }
+            return;
+        }
+
+        batchStart = activeBatchIndexes.get(0);
+        batchEnd = batchStart + 1;
         JSONArray items = new JSONArray();
-        for (int i = batchStart; i < end; i++) {
+        for (int index : activeBatchIndexes) {
+            batchStart = Math.min(batchStart, index);
+            batchEnd = Math.max(batchEnd, index + 1);
             JSONObject item = new JSONObject();
-            try { item.put("i", i + 1); item.put("t", cues.get(i).text); items.put(item); }
+            try { item.put("i", index + 1); item.put("t", cues.get(index).text); items.put(item); }
             catch (Exception ignored) { }
         }
         JSONObject task = new JSONObject();
         String taskId = "streamhub-subtitle-" + java.util.UUID.randomUUID().toString();
         try {
             task.put("taskId", taskId);
-            task.put("prompt", "Terjemahkan semua dialog subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. Pertahankan nama tokoh, makna, konteks, dan gaya percakapan. Jangan menambah atau menghapus dialog. Balas HANYA JSON array valid dengan format [{\"i\":1,\"t\":\"hasil terjemahan\"}]. Nilai i wajib sama persis dengan ID input. Jangan sertakan Markdown atau penjelasan.");
+            task.put("prompt", "Terjemahkan semua dialog subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. Pertahankan nama tokoh, makna, konteks, dan gaya percakapan. Jangan menambah atau menghapus dialog. Balas HANYA JSON array valid dengan format [{\"i\":1,\"t\":\"hasil terjemahan\"}]. Nilai i wajib sama persis dengan ID input. Jangan sertakan Markdown atau penjelasan. Escape tanda kutip di dalam nilai t sesuai aturan JSON.");
             task.put("items", items);
         } catch (Exception e) { fail("Tidak dapat membuat prompt terjemahan."); return; }
         taskSent = true;
-        batchEnd = end;
         activeTaskId = taskId;
         correctionAttempts = 0;
-        Log.i("StreamHubGeminiFlow", "stage=automatic_batch_prepare start=" + batchStart + " end=" + end
+        Log.i("StreamHubGeminiFlow", "stage=automatic_batch_prepare start=" + batchStart + " end=" + batchEnd
+            + " count=" + activeBatchIndexes.size() + " retryQueue=" + retryCueIndexes.size()
             + " taskId=" + activeTaskId);
-        status.setText("Menyiapkan dan mengirim batch " + (batchStart + 1) + "–" + end
-            + " secara otomatis ke Gemini…");
-        Log.i("StreamHubGeminiFlow", "stage=automatic_prompt_call start=" + batchStart + " end=" + end);
+        if (status != null) status.setText("Menyiapkan dan mengirim " + activeBatchIndexes.size()
+            + " dialog (" + translatedCount() + "/" + cues.size() + " sudah valid) secara otomatis ke Gemini…");
+        Log.i("StreamHubGeminiFlow", "stage=automatic_prompt_call start=" + batchStart + " end=" + batchEnd);
         web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", value -> {
             Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result="
                 + (value == null ? "null" : value));
             diagnoseGeminiEditor("after_prompt_prepare");
         });
+    }
+
+    private int translatedCount() {
+        int count = 0;
+        if (translatedTexts != null) for (String value : translatedTexts)
+            if (value != null && !value.trim().isEmpty()) count++;
+        return count;
     }
 
     private String safeResourceLocation(Uri uri) {
@@ -561,95 +588,162 @@ public final class GeminiSubtitleActivity extends Activity {
         }
     }
 
+
     private void acceptGeminiAnswer(String taskId, String rawAnswer) {
         if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) {
             Log.w("StreamHubGeminiFlow", "stage=answer_ignored taskId=" + taskId
                 + " activeTaskId=" + activeTaskId + " taskSent=" + taskSent);
             return;
         }
-        try {
-            if (correctionButton != null) correctionButton.setVisibility(View.GONE);
-            String json = extractCompleteJsonArray(rawAnswer);
-            if (json == null) throw new IllegalArgumentException("Gemini tidak mengembalikan JSON array lengkap.");
-            JSONArray result = new JSONArray(json);
-            int expectedCount = batchEnd - batchStart;
-            if (expectedCount <= 0 || result.length() != expectedCount)
-                throw new IllegalArgumentException("Jumlah dialog hasil tidak sesuai. Diharapkan "
-                    + expectedCount + ", diterima " + result.length() + ".");
-
-            String[] batchValues = new String[expectedCount];
-            boolean[] seen = new boolean[expectedCount];
-            for (int i = 0; i < result.length(); i++) {
-                JSONObject item = result.optJSONObject(i);
-                if (item == null) throw new IllegalArgumentException("Item hasil ke-" + (i + 1) + " bukan objek JSON.");
-                int id = item.optInt("i", -1);
-                if (id < batchStart + 1 || id > batchEnd)
-                    throw new IllegalArgumentException("ID dialog di luar batch: " + id + ".");
-                int slot = id - batchStart - 1;
-                if (seen[slot]) throw new IllegalArgumentException("ID dialog duplikat: " + id + ".");
-                String value = item.optString("t", "").trim();
-                if (value.isEmpty()) throw new IllegalArgumentException("Terjemahan dialog " + id + " kosong.");
-                seen[slot] = true;
-                batchValues[slot] = value;
-            }
-            for (int i = 0; i < expectedCount; i++) {
-                if (!seen[i]) throw new IllegalArgumentException("Terjemahan dialog "
-                    + (batchStart + i + 1) + " tidak ditemukan.");
-            }
-
-            System.arraycopy(batchValues, 0, translatedTexts, batchStart, expectedCount);
-            lastInvalidAnswer = "";
-            lastValidationError = "";
-            correctionAttempts = 0;
-            if (correctionButton != null) correctionButton.setVisibility(View.GONE);
-            int completed = batchEnd;
-            if (progress != null) {
-                progress.setIndeterminate(false);
-                progress.setMax(cues.size());
-                progress.setProgress(completed);
-            }
-            Log.i("StreamHubGeminiFlow", "stage=answer_validated taskId=" + taskId
-                + " start=" + batchStart + " end=" + batchEnd + " count=" + expectedCount);
-
-            if (batchEnd < cues.size()) {
-                batchStart = batchEnd;
-                taskSent = false;
-                activeTaskId = null;
-                status.setText("Batch valid: " + completed + "/" + cues.size()
-                    + " dialog. Mengirim batch berikutnya secara otomatis…");
-                main.postDelayed(this::dispatchBatch, 700);
-                return;
-            }
-            writeTranslatedSrt();
-        } catch (Exception e) {
-            lastInvalidAnswer = rawAnswer == null ? "" : rawAnswer;
-            lastValidationError = e.getMessage() == null ? "Format jawaban tidak dikenali." : e.getMessage();
-            Log.e("StreamHubGeminiFlow", "stage=answer_rejected taskId=" + taskId
-                + " message=" + lastValidationError);
-            if (correctionAttempts < MAX_AUTOMATIC_CORRECTIONS) {
-                correctionAttempts++;
-                if (correctionButton != null) correctionButton.setVisibility(View.GONE);
-                if (status != null) status.setText("Jawaban batch " + (batchStart + 1) + "–" + batchEnd
-                    + " belum valid: " + lastValidationError
-                    + "\\nMeminta Gemini memperbaiki otomatis (" + correctionAttempts + "/"
-                    + MAX_AUTOMATIC_CORRECTIONS + "). Batch tidak dilewati.");
-                Log.w("StreamHubGeminiFlow", "stage=automatic_correction_retry attempt="
-                    + correctionAttempts + " taskId=" + taskId);
-                main.postDelayed(this::prepareCorrectionPrompt, 700);
-            } else {
-                if (status != null) status.setText("Gemini masih menghasilkan format yang tidak valid setelah "
-                    + MAX_AUTOMATIC_CORRECTIONS + " perbaikan otomatis: " + lastValidationError
-                    + "\\nBatch ini ditahan. Tekan tombol di bawah untuk mencoba perbaikan lagi; "
-                    + "tidak ada dialog yang dilewati.");
-                if (correctionButton != null) {
-                    correctionButton.setEnabled(true);
-                    correctionButton.setText("Coba ulangi/perbaiki batch ini");
-                    correctionButton.setVisibility(View.VISIBLE);
-                }
-                Toast.makeText(this, "Perbaikan otomatis belum berhasil. Batch dipertahankan untuk dicoba lagi.",
-                    Toast.LENGTH_LONG).show();
+        if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+        List<JSONObject> objects = parseRecoverableAnswerObjects(rawAnswer);
+        int acceptedThisRound = 0;
+        for (JSONObject item : objects) {
+            if (item == null) continue;
+            int index = item.optInt("i", -1) - 1;
+            if (index < 0 || index >= cues.size() || !activeBatchIndexes.contains(index)) continue;
+            String value = item.optString("t", "").trim();
+            if (value.isEmpty()) continue;
+            if (translatedTexts[index] == null || translatedTexts[index].trim().isEmpty()) {
+                translatedTexts[index] = value;
+                acceptedThisRound++;
             }
         }
+
+        int missing = 0;
+        List<Integer> missingIds = new ArrayList<>();
+        for (int index : activeBatchIndexes) {
+            if (translatedTexts[index] == null || translatedTexts[index].trim().isEmpty()) {
+                missing++;
+                missingIds.add(index + 1);
+                if (!retryCueIndexes.contains(index)) retryCueIndexes.add(index);
+            }
+        }
+
+        lastInvalidAnswer = "";
+        lastValidationError = "";
+        correctionAttempts = 0;
+        taskSent = false;
+        activeTaskId = null;
+        activeBatchIndexes.clear();
+        int completed = translatedCount();
+        if (progress != null) {
+            progress.setIndeterminate(false);
+            progress.setMax(cues.size());
+            progress.setProgress(completed);
+        }
+        Log.i("StreamHubGeminiFlow", "stage=answer_partially_validated taskId=" + taskId
+            + " receivedObjects=" + objects.size()
+            + " accepted=" + acceptedThisRound
+            + " missing=" + missing
+            + " totalValid=" + completed
+            + " retryIds=" + missingIds);
+
+        if (missing > 0) {
+            if (status != null) status.setText(completed + "/" + cues.size()
+                + " dialog valid. " + missing
+                + " dialog belum valid; hanya ID tersebut dikirim ulang otomatis…");
+            Log.w("StreamHubGeminiFlow", "stage=partial_retry_queued count=" + missing
+                + " totalValid=" + completed);
+            main.postDelayed(this::dispatchBatch, 1200);
+            return;
+        }
+
+        if (completed >= cues.size()) {
+            try { writeTranslatedSrt(); }
+            catch (Exception e) { fail(e.getMessage() == null ? "Gagal menyimpan subtitle hasil." : e.getMessage()); }
+            return;
+        }
+        if (status != null) status.setText("Batch valid. " + completed + "/" + cues.size()
+            + " dialog selesai. Mengirim batch berikutnya secara otomatis…");
+        main.postDelayed(this::dispatchBatch, 700);
+    }
+
+    private List<JSONObject> parseRecoverableAnswerObjects(String rawAnswer) {
+        List<JSONObject> recovered = new ArrayList<>();
+        if (rawAnswer == null || rawAnswer.trim().isEmpty()) return recovered;
+        String candidate = extractCompleteJsonArray(rawAnswer);
+        if (candidate == null) {
+            int first = rawAnswer.indexOf('[');
+            int last = rawAnswer.lastIndexOf(']');
+            if (first >= 0 && last > first) candidate = rawAnswer.substring(first, last + 1);
+        }
+        if (candidate == null) return recovered;
+
+        String repaired = repairUnescapedJsonQuotes(candidate);
+        try {
+            JSONArray array = new JSONArray(repaired);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject item = array.optJSONObject(i);
+                if (item != null) recovered.add(item);
+            }
+            return recovered;
+        } catch (Exception ignored) {
+            Log.w("StreamHubGeminiFlow", "stage=json_array_recovery_fallback");
+        }
+
+        int objectStart = -1, depth = 0;
+        boolean inString = false, escaped = false;
+        for (int i = 0; i < candidate.length(); i++) {
+            char ch = candidate.charAt(i);
+            if (objectStart < 0) {
+                if (ch == '{') { objectStart = i; depth = 1; inString = false; escaped = false; }
+                continue;
+            }
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (ch == '\\') escaped = true;
+                else if (ch == '"') {
+                    int next = i + 1;
+                    while (next < candidate.length() && Character.isWhitespace(candidate.charAt(next))) next++;
+                    if (next >= candidate.length() || candidate.charAt(next) == ',' ||
+                            candidate.charAt(next) == '}' || candidate.charAt(next) == ']' ||
+                            candidate.charAt(next) == ':') inString = false;
+                }
+                continue;
+            }
+            if (ch == '"') inString = true;
+            else if (ch == '{') depth++;
+            else if (ch == '}') {
+                depth--;
+                if (depth == 0) {
+                    String rawObject = candidate.substring(objectStart, i + 1);
+                    try { recovered.add(new JSONObject(repairUnescapedJsonQuotes(rawObject))); }
+                    catch (Exception badObject) {
+                        Log.w("StreamHubGeminiFlow", "stage=json_object_skipped offset=" + objectStart);
+                    }
+                    objectStart = -1;
+                }
+            }
+        }
+        return recovered;
+    }
+
+    private String repairUnescapedJsonQuotes(String input) {
+        StringBuilder out = new StringBuilder(input.length() + 16);
+        boolean inString = false, escaped = false;
+        for (int i = 0; i < input.length(); i++) {
+            char ch = input.charAt(i);
+            if (ch == '"' && inString && !escaped) {
+                int next = i + 1;
+                while (next < input.length() && Character.isWhitespace(input.charAt(next))) next++;
+                if (next < input.length()) {
+                    char after = input.charAt(next);
+                    if (after != ',' && after != '}' && after != ']' && after != ':') {
+                        out.append('\\').append('"');
+                        continue;
+                    }
+                }
+                out.append(ch);
+                inString = false;
+                continue;
+            }
+            out.append(ch);
+            if (ch == '"' && !escaped) inString = !inString;
+            if (ch == '\\' && inString) escaped = !escaped;
+            else escaped = false;
+        }
+        return out.toString();
     }
 
     private void handleGeminiTimeout(String taskId, String reason) {
@@ -676,7 +770,7 @@ public final class GeminiSubtitleActivity extends Activity {
             return;
         }
         JSONArray items = new JSONArray();
-        for (int i = batchStart; i < batchEnd; i++) {
+        for (int i : activeBatchIndexes) {
             JSONObject item = new JSONObject();
             try {
                 item.put("i", i + 1);
