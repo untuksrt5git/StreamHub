@@ -12,7 +12,6 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.ArrayAdapter;
 import android.widget.Switch;
-import android.widget.FrameLayout;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
@@ -172,14 +171,14 @@ public final class NuvioActivity extends Activity {
                 controls.put(key,input);
             }else if("select".equals(type)){
                 JSONArray options=field.optJSONArray("options");
-                List<String> labels=new ArrayList<>(),values=new ArrayList<>();
+                List<String> labels=new ArrayList<>();
                 int selected=0;
                 String currentValue=current==null?"":String.valueOf(current);
                 if(options!=null)for(int j=0;j<options.length();j++){
                     JSONObject option=options.optJSONObject(j);if(option==null)continue;
                     String optionLabel=option.optString("label",option.optString("value",""));
                     String optionValue=option.optString("value","");
-                    labels.add(optionLabel);values.add(optionValue);
+                    labels.add(optionLabel);
                     if(optionValue.equals(currentValue))selected=labels.size()-1;
                 }
                 Spinner spinner=new Spinner(this);
