@@ -71,11 +71,16 @@
     // Verify the live editor, not a detached element reference captured before insertion.
     const liveEditor = findEditor() || (element.isConnected ? element : null);
     const actual = editorText(liveEditor);
-    const expected = value.trim().replace(/\\r\\n?/g, "\\n").replace(/\\u00a0/g, " ");
-    const normalizedActual = actual.replace(/\\r\\n?/g, "\\n").replace(/\\u00a0/g, " ");
-    if (!liveEditor || normalizedActual !== expected) {
+    const expected = value.trim();
+    const canonical = text => String(text || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+    // Gemini may serialize line breaks as extra contenteditable block separators.
+    // This verifies every non-whitespace character in order without accepting truncation.
+    if (!liveEditor || canonical(actual) !== canonical(expected)) {
+      const a = canonical(actual), e = canonical(expected);
+      let mismatch = 0;
+      while (mismatch < a.length && mismatch < e.length && a[mismatch] === e[mismatch]) mismatch++;
       throw new Error("Prompt gagal diverifikasi pada kolom Gemini (terbaca " +
-        actual.length + "/" + expected.length + " karakter).");
+        actual.length + "/" + expected.length + " karakter; mismatch=" + mismatch + ").");
     }
   }
 
@@ -306,7 +311,7 @@
     try {
       fillEditor(editor, prompt);
       const watch = armResponseWatch(task, editor, prompt, previousAnswer);
-      const sendDeadline = Date.now() + 5000;
+      const sendDeadline = Date.now() + 20000;
       let send = null;
       while (Date.now() < sendDeadline) {
         send = findSendButton();
@@ -322,12 +327,15 @@
         return true;
       }
 
-      status("Prompt sudah disiapkan, tetapi tombol Kirim otomatis tidak ditemukan. Anda dapat menekan Kirim secara manual; StreamHub tetap akan membaca jawabannya.");
-      sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Tombol Kirim tidak ditemukan. Tekan Kirim manual; pemantauan jawaban tetap aktif." });
+      stopResponseWatch(watch);
+      const reason = "Tombol Kirim Gemini tidak muncul setelah menunggu otomatis.";
+      status("Gemini belum menampilkan tombol Kirim. Batch akan dicoba kembali otomatis; tidak perlu menekan tombol manual.");
+      sendBridgeMessage({ type: "send_failed", taskId: String(task.taskId), message: reason });
       return false;
     } catch (error) {
-      status("Gagal menyiapkan batch: " + (error && error.message || String(error)));
-      sendBridgeMessage({ type: "status", taskId: String(task.taskId), message: "Gagal menyiapkan batch: " + (error && error.message || String(error)) });
+      const reason = error && error.message || String(error);
+      status("Persiapan batch gagal. StreamHub akan mencoba kembali otomatis.");
+      sendBridgeMessage({ type: "send_failed", taskId: String(task.taskId), message: reason });
       return false;
     }
   }
@@ -367,11 +375,14 @@
         status("Permintaan perbaikan dikirim otomatis. Menunggu jawaban Gemini…");
         return true;
       }
-      status("Instruksi perbaikan sudah diisi. Tombol Kirim tidak ditemukan; tekan Kirim manual agar StreamHub dapat memvalidasi ulang.");
-      sendBridgeMessage({ type: "status", taskId: String(correction.taskId), message: "Instruksi perbaikan siap; tombol Kirim tidak ditemukan. Tekan Kirim manual." });
+      stopResponseWatch(watch);
+      sendBridgeMessage({ type: "send_failed", taskId: String(correction.taskId), message: "Tombol Kirim Gemini belum tersedia untuk prompt perbaikan." });
+      status("Gemini belum siap mengirim perbaikan. StreamHub akan mencoba kembali otomatis.");
       return false;
     } catch (error) {
-      status("Gagal menyiapkan perbaikan otomatis: " + (error && error.message || String(error)));
+      const reason = error && error.message || String(error);
+      sendBridgeMessage({ type: "send_failed", taskId: String(correction.taskId), message: reason });
+      status("Persiapan perbaikan gagal. StreamHub akan mencoba kembali otomatis.");
       console.error("[StreamHubGemini] correction_send_failed", error);
       return false;
     }
