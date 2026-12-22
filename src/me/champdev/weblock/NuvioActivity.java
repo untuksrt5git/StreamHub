@@ -204,8 +204,9 @@ public final class NuvioActivity extends Activity {
                 .setView(scroll).setNegativeButton("Batal",null)
                 .setPositiveButton("Simpan",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            JSONObject saved=new JSONObject();
+            JSONObject saved;
             try{
+                saved=provider.settings==null?new JSONObject():new JSONObject(provider.settings.toString());
                 for(Map.Entry<String,View> entry:controls.entrySet()){
                     String key=entry.getKey();View control=entry.getValue();JSONObject field=definitions.get(key);
                     if(control instanceof EditText)saved.put(key,((EditText)control).getText().toString());
