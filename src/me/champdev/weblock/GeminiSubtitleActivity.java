@@ -973,7 +973,7 @@ public final class GeminiSubtitleActivity extends Activity {
         }
 
         String editablePrompt = buildTranslationPrompt()
-            + "\n\nDATA JSON (" + items.length() + " dialog):\n" + items.toString(2);
+            + "\n\nDATA JSON (" + items.length() + " dialog):\n" + items.toString();
         if (correctionButton != null) correctionButton.setVisibility(View.GONE);
         showPromptEditor("Prompt perbaikan · " + items.length() + " dialog", editablePrompt, edited -> {
             String script = "window.StreamHubGeminiTranslation&&window.StreamHubGeminiTranslation.prepareCorrection("
