@@ -488,7 +488,9 @@ public final class GeminiSubtitleActivity extends Activity {
         }
         cancel.setOnClickListener(v -> {
             d.dismiss(); if (promptDialog == d) promptDialog = null;
-            if (status != null) status.setText("Konfigurasi belum dimulai. Batch tetap menunggu; buka ulang proses jika ingin melanjutkan.");
+            finished = true;
+            setResult(RESULT_CANCELED);
+            finish();
         });
         start.setOnClickListener(v -> {
             String translated = translationEdit.getText() == null ? "" : translationEdit.getText().toString().trim();
@@ -1144,19 +1146,12 @@ public final class GeminiSubtitleActivity extends Activity {
         String script = "window.StreamHubGeminiTranslation&&window.StreamHubGeminiTranslation.prepareCorrection("
             + correction.toString() + "," + JSONObject.quote(correctionRequest) + ")";
         web.evaluateJavascript(script, value -> {
-            boolean prepared = "true".equals(value);
-            if (correctionButton != null) {
-                correctionButton.setEnabled(true);
-                correctionButton.setText("Coba perbaiki batch ini lagi");
-            }
-            if (prepared) {
-                Log.i("StreamHubGeminiFlow", "stage=correction_prompt_prepared taskId=" + activeTaskId);
-                if (status != null) status.setText("Perbaikan dikirim otomatis. Menunggu jawaban Gemini…");
-            } else {
-                Log.e("StreamHubGeminiFlow", "stage=correction_prompt_prepare_failed result=" + value);
-                if (correctionButton != null) correctionButton.setVisibility(View.VISIBLE);
-                if (status != null) status.setText("Gemini belum siap menerima prompt perbaikan.");
-            }
+            // prepareCorrection is asynchronous: its JS return value only confirms
+            // dispatch, not that Gemini's send control has appeared or been clicked.
+            Log.i("StreamHubGeminiFlow", "stage=correction_prompt_dispatched taskId="
+                + activeTaskId + " jsResult=" + value);
+            if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+            if (status != null) status.setText("Instruksi perbaikan disiapkan. StreamHub menunggu pengiriman otomatis…");
         });
     }
 
