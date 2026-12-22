@@ -57,6 +57,7 @@ public final class GeminiSubtitleActivity extends Activity {
     private ProgressBar progress;
     private Button correctionButton;
     private File inputFile;
+    private File progressFile;
     private int batchStart, batchEnd;
     private int nextCueIndex;
     private final List<Integer> retryCueIndexes = new ArrayList<>();
@@ -141,6 +142,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 inputFile = parsedFile;
                 cues.addAll(parsedCues);
                 translatedTexts = new String[cues.size()];
+                prepareProgressCheckpoint(parsedFile);
                 if (progress != null) {
                     progress.setIndeterminate(false);
                     progress.setMax(cues.size());
@@ -451,6 +453,72 @@ public final class GeminiSubtitleActivity extends Activity {
         });
     }
 
+
+    private void prepareProgressCheckpoint(File source) {
+        String identity = source.getAbsolutePath() + ":" + source.length() + ":" + source.lastModified();
+        String safeId = Integer.toHexString(identity.hashCode());
+        progressFile = new File(getFilesDir(), "gemini_translation_" + safeId + ".json");
+        if (!progressFile.isFile()) return;
+        try (FileInputStream in = new FileInputStream(progressFile);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            JSONObject checkpoint = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+            if (!source.getAbsolutePath().equals(checkpoint.optString("source", ""))
+                    || source.length() != checkpoint.optLong("length", -1)
+                    || source.lastModified() != checkpoint.optLong("modified", -1)) return;
+            JSONArray saved = checkpoint.optJSONArray("translations");
+            if (saved == null || saved.length() != cues.size()) return;
+            int restored = 0;
+            for (int i = 0; i < saved.length(); i++) {
+                String value = saved.optString(i, "");
+                if (!value.trim().isEmpty()) {
+                    translatedTexts[i] = value;
+                    restored++;
+                }
+            }
+            if (restored > 0) {
+                nextCueIndex = cues.size();
+                for (int i = 0; i < translatedTexts.length; i++)
+                    if (translatedTexts[i] == null || translatedTexts[i].trim().isEmpty())
+                        retryCueIndexes.add(i);
+                Log.i("StreamHubGeminiFlow", "stage=progress_checkpoint_restored valid="
+                    + restored + " missing=" + retryCueIndexes.size());
+            }
+        } catch (Exception e) {
+            Log.w("StreamHubGeminiFlow", "stage=progress_checkpoint_restore_failed", e);
+        }
+    }
+
+    private void saveProgressCheckpoint() {
+        if (progressFile == null || translatedTexts == null) return;
+        JSONArray values = new JSONArray();
+        for (String value : translatedTexts) values.put(value == null ? JSONObject.NULL : value);
+        JSONObject checkpoint = new JSONObject();
+        try {
+            checkpoint.put("source", inputFile.getAbsolutePath());
+            checkpoint.put("length", inputFile.length());
+            checkpoint.put("modified", inputFile.lastModified());
+            checkpoint.put("translations", values);
+            File temporary = new File(progressFile.getParentFile(), progressFile.getName() + ".tmp");
+            try (java.io.FileOutputStream stream = new java.io.FileOutputStream(temporary)) {
+                stream.write(checkpoint.toString().getBytes(StandardCharsets.UTF_8));
+                stream.flush();
+                stream.getFD().sync();
+            }
+            if (!temporary.renameTo(progressFile)) {
+                temporary.delete();
+                Log.w("StreamHubGeminiFlow", "stage=progress_checkpoint_save_failed reason=rename");
+            } else {
+                Log.i("StreamHubGeminiFlow", "stage=progress_checkpoint_saved valid=" + translatedCount()
+                    + " total=" + cues.size());
+            }
+        } catch (Exception e) {
+            Log.w("StreamHubGeminiFlow", "stage=progress_checkpoint_save_failed", e);
+        }
+    }
+
     private int translatedCount() {
         int count = 0;
         if (translatedTexts != null) for (String value : translatedTexts)
@@ -600,9 +668,14 @@ public final class GeminiSubtitleActivity extends Activity {
         int acceptedThisRound = 0;
         for (JSONObject item : objects) {
             if (item == null) continue;
-            int index = item.optInt("i", -1) - 1;
+            Object rawId = item.opt("i");
+            Object rawText = item.opt("t");
+            if (!(rawId instanceof Number) || !(rawText instanceof String)) continue;
+            double numericId = ((Number) rawId).doubleValue();
+            if (numericId != Math.rint(numericId)) continue;
+            int index = (int) numericId - 1;
             if (index < 0 || index >= cues.size() || !activeBatchIndexes.contains(index)) continue;
-            String value = item.optString("t", "").trim();
+            String value = ((String) rawText).trim();
             if (value.isEmpty()) continue;
             if (translatedTexts[index] == null || translatedTexts[index].trim().isEmpty()) {
                 translatedTexts[index] = value;
@@ -627,6 +700,7 @@ public final class GeminiSubtitleActivity extends Activity {
         activeTaskId = null;
         activeBatchIndexes.clear();
         int completed = translatedCount();
+        if (acceptedThisRound > 0) saveProgressCheckpoint();
         if (progress != null) {
             progress.setIndeterminate(false);
             progress.setMax(cues.size());
@@ -900,6 +974,8 @@ public final class GeminiSubtitleActivity extends Activity {
         }
 
         finished = true;
+        if (progressFile != null && progressFile.exists() && !progressFile.delete())
+            Log.w("StreamHubGeminiFlow", "stage=progress_checkpoint_cleanup_failed");
         setResult(RESULT_OK, new android.content.Intent().putExtra(RESULT_FILE, output.getAbsolutePath()));
         if (progress != null) progress.setProgress(cues.size());
         if (status != null) status.setText("Terjemahan selesai: " + cues.size()
