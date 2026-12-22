@@ -1186,11 +1186,8 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     static File getTranslatedDirectory(android.content.Context context) {
-        File documents = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS);
-        File base = documents != null
-            ? new File(documents, "StreamHub/Translated")
-            : new File(context.getFilesDir(), "translated-subtitles");
-        return base;
+        // Keep translated subtitles beside the app's downloaded subtitle files.
+        return new File(Downloads.root(), Downloads.folder() + "/Subtitles");
     }
 
     private void writeTranslatedSrt() throws Exception {
