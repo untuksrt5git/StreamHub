@@ -1,6 +1,11 @@
 package me.champdev.weblock;
 
 import android.app.Activity;
+import android.app.Dialog;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.Window;
+import android.view.WindowManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,6 +23,8 @@ import android.webkit.ConsoleMessage;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -56,6 +63,8 @@ public final class GeminiSubtitleActivity extends Activity {
     private TextView status;
     private ProgressBar progress;
     private Button correctionButton;
+    private Dialog promptDialog;
+    private interface PromptSendListener { void onSend(String value); }
     private int batchStart, batchEnd;
     private int nextCueIndex;
     private final List<Integer> retryCueIndexes = new ArrayList<>();
@@ -401,6 +410,83 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
 
+    private int promptDp(float v) {
+        return (int)(v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void showPromptEditor(String title, String initial, PromptSendListener listener) {
+        if (isFinishing() || isDestroyed()) return;
+        if (promptDialog != null && promptDialog.isShowing()) promptDialog.dismiss();
+        Dialog d = new Dialog(this);
+        promptDialog = d;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(promptDp(10), promptDp(8), promptDp(10), promptDp(8));
+        panel.setBackgroundColor(0xF21B2632);
+        TextView handle = new TextView(this);
+        handle.setText("⠿  GESER PANEL  ·  " + title);
+        handle.setTextColor(-1); handle.setTextSize(14);
+        handle.setTypeface(null, android.graphics.Typeface.BOLD);
+        handle.setPadding(promptDp(8), promptDp(12), promptDp(8), promptDp(12));
+        handle.setBackgroundColor(0xFF34495E);
+        panel.addView(handle, new LinearLayout.LayoutParams(-1, -2));
+        TextView note = new TextView(this);
+        note.setText("Prompt dapat diedit. Geser bilah judul agar tidak menutupi halaman Gemini.");
+        note.setTextColor(0xFFDCE4EA); note.setTextSize(11);
+        panel.addView(note, new LinearLayout.LayoutParams(-1, -2));
+        EditText edit = new EditText(this);
+        edit.setText(initial); edit.setTextColor(-1); edit.setTextSize(13);
+        edit.setGravity(Gravity.TOP | Gravity.START);
+        edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        edit.setBackgroundColor(0xFF263442);
+        ScrollView sc = new ScrollView(this); sc.addView(edit);
+        panel.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setGravity(Gravity.END);
+        Button cancel = new Button(this); cancel.setText("Batal"); cancel.setAllCaps(false);
+        Button send = new Button(this); send.setText("Kirim ke Gemini"); send.setAllCaps(false);
+        buttons.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1f));
+        buttons.addView(send, new LinearLayout.LayoutParams(0, -2, 1f));
+        panel.addView(buttons);
+        d.setContentView(panel); d.setCancelable(false); d.setCanceledOnTouchOutside(false);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawableResource(android.R.color.transparent);
+            WindowManager.LayoutParams p = w.getAttributes();
+            p.width = (int)(getResources().getDisplayMetrics().widthPixels * .92f);
+            p.height = (int)(getResources().getDisplayMetrics().heightPixels * .70f);
+            p.gravity = Gravity.CENTER; p.dimAmount = .12f;
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); w.setAttributes(p);
+        }
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            float rx, ry; int sx, sy;
+            public boolean onTouch(View v, MotionEvent e) {
+                Window win = d.getWindow(); if (win == null) return false;
+                WindowManager.LayoutParams p = win.getAttributes();
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    rx=e.getRawX(); ry=e.getRawY(); sx=p.x; sy=p.y; return true;
+                }
+                if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                    p.x=sx+(int)(e.getRawX()-rx); p.y=sy+(int)(e.getRawY()-ry);
+                    p.gravity=Gravity.CENTER; win.setAttributes(p); return true;
+                }
+                return e.getAction()==MotionEvent.ACTION_UP || e.getAction()==MotionEvent.ACTION_CANCEL;
+            }
+        });
+        cancel.setOnClickListener(v -> {
+            d.dismiss(); if (promptDialog==d) promptDialog=null;
+            if (status!=null) status.setText("Prompt belum dikirim. Batch masih menunggu; buka ulang melalui tombol perbaikan.");
+            if (correctionButton!=null) { correctionButton.setText("Buka editor prompt"); correctionButton.setVisibility(View.VISIBLE); }
+        });
+        send.setOnClickListener(v -> {
+            String value=edit.getText()==null ? "" : edit.getText().toString();
+            if (value.trim().isEmpty()) { edit.setError("Prompt tidak boleh kosong"); return; }
+            send.setEnabled(false); d.dismiss(); if (promptDialog==d) promptDialog=null;
+            listener.onSend(value);
+        });
+    }
+
     private void dispatchBatch() {
         if (finished || taskSent) return;
         activeBatchIndexes.clear();
@@ -433,19 +519,26 @@ public final class GeminiSubtitleActivity extends Activity {
             task.put("prompt", "Terjemahkan semua dialog subtitle berikut ke Bahasa Indonesia yang alami dan ringkas. Pertahankan nama tokoh, makna, konteks, dan gaya percakapan. Jangan menambah atau menghapus dialog. Balas HANYA JSON array valid dengan format [{\"i\":1,\"t\":\"hasil terjemahan\"}]. Nilai i wajib sama persis dengan ID input. Jangan sertakan Markdown atau penjelasan. Escape tanda kutip di dalam nilai t sesuai aturan JSON.");
             task.put("items", items);
         } catch (Exception e) { fail("Tidak dapat membuat prompt terjemahan."); return; }
-        taskSent = true;
+        taskSent = false;
         activeTaskId = taskId;
         correctionAttempts = 0;
-        Log.i("StreamHubGeminiFlow", "stage=automatic_batch_prepare start=" + batchStart + " end=" + batchEnd
-            + " count=" + activeBatchIndexes.size() + " retryQueue=" + retryCueIndexes.size()
-            + " taskId=" + activeTaskId);
-        if (status != null) status.setText("Menyiapkan dan mengirim " + activeBatchIndexes.size()
-            + " dialog (" + translatedCount() + "/" + cues.size() + " sudah valid) secara otomatis ke Gemini…");
-        Log.i("StreamHubGeminiFlow", "stage=automatic_prompt_call start=" + batchStart + " end=" + batchEnd);
-        web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare(" + task.toString() + ")", value -> {
-            Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result="
-                + (value == null ? "null" : value));
-            diagnoseGeminiEditor("after_prompt_prepare");
+        String editablePrompt;
+        try {
+            editablePrompt = task.getString("prompt") + "\n\nDATA JSON (" + items.length()
+                + " dialog):\n" + items.toString(2);
+        } catch (Exception e) { fail("Tidak dapat menyiapkan editor prompt."); return; }
+        Log.i("StreamHubGeminiFlow", "stage=prompt_editor_open start=" + batchStart + " end=" + batchEnd);
+        showPromptEditor("Prompt terjemahan · " + activeBatchIndexes.size() + " dialog", editablePrompt, edited -> {
+            try {
+                JSONObject sendTask = new JSONObject(task.toString());
+                sendTask.put("prompt", "");
+                taskSent = true;
+                web.evaluateJavascript("window.StreamHubGeminiTranslation.prepare("
+                    + sendTask.toString() + "," + JSONObject.quote(edited) + ")", value -> {
+                    Log.i("StreamHubGeminiFlow", "stage=prompt_prepare_callback result=" + value);
+                    diagnoseGeminiEditor("after_prompt_prepare");
+                });
+            } catch (Exception e) { taskSent = false; fail("Tidak dapat mengirim prompt yang diedit."); }
         });
     }
 
@@ -806,32 +899,32 @@ public final class GeminiSubtitleActivity extends Activity {
             return;
         }
 
-        if (correctionButton != null) {
-            correctionButton.setEnabled(false);
-            correctionButton.setVisibility(View.GONE);
-        }
-        status.setText("Mengirim instruksi perbaikan otomatis untuk batch " + (batchStart + 1)
-            + "–" + batchEnd + "…");
-        String script = "window.StreamHubGeminiTranslation"
-            + "&&window.StreamHubGeminiTranslation.prepareCorrection("
-            + correction.toString() + ")";
-        web.evaluateJavascript(script, value -> {
-            boolean prepared = "true".equals(value);
-            if (correctionButton != null) {
-                correctionButton.setEnabled(true);
-                correctionButton.setText("Coba perbaiki batch ini lagi");
-            }
-            if (prepared) {
-                Log.i("StreamHubGeminiFlow", "stage=correction_prompt_auto_sent taskId=" + activeTaskId
-                    + " attempt=" + correctionAttempts);
-                if (status != null) status.setText("Gemini sedang memperbaiki jawaban batch "
-                    + (batchStart + 1) + "–" + batchEnd + ". Menunggu hasil otomatis…");
-            } else {
-                Log.e("StreamHubGeminiFlow", "stage=correction_prompt_auto_send_failed result=" + value);
-                if (correctionButton != null) correctionButton.setVisibility(View.VISIBLE);
-                if (status != null) status.setText("StreamHub tidak dapat mengirim permintaan perbaikan otomatis. "
-                    + "Pastikan kolom Gemini siap, lalu tekan tombol perbaikan batch.");
-            }
+        String editablePrompt = "PERBAIKI JAWABAN TERJEMAHAN SEBELUMNYA. Kembalikan HANYA satu JSON array valid.\\n\\n"
+            + "KESALAHAN VALIDASI: " + lastValidationError + "\\n\\n"
+            + "ATURAN: tepat " + items.length() + " objek; setiap ID i harus sama persis dengan sumber, tanpa hilang/ganda. "
+            + "Setiap t berisi terjemahan Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh. "
+            + "Escape tanda kutip ganda di dalam t sebagai \\\\" dan baris baru sebagai \\\\n. Tanpa Markdown atau penjelasan.\\n\\n"
+            + "JAWABAN SEBELUMNYA:\\n" + answerExcerpt + "\\n\\nDATA SUMBER:\\n" + items.toString(2)
+            + "\\n\\nKeluarkan JSON array lengkap yang benar sekarang.";
+        if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+        showPromptEditor("Prompt perbaikan · " + items.length() + " dialog", editablePrompt, edited -> {
+            String script = "window.StreamHubGeminiTranslation&&window.StreamHubGeminiTranslation.prepareCorrection("
+                + correction.toString() + "," + JSONObject.quote(edited) + ")";
+            web.evaluateJavascript(script, value -> {
+                boolean prepared = "true".equals(value);
+                if (correctionButton != null) {
+                    correctionButton.setEnabled(true);
+                    correctionButton.setText("Coba perbaiki batch ini lagi");
+                }
+                if (prepared) {
+                    Log.i("StreamHubGeminiFlow", "stage=correction_prompt_prepared taskId=" + activeTaskId);
+                    if (status != null) status.setText("Prompt perbaikan disiapkan. Menunggu jawaban Gemini…");
+                } else {
+                    Log.e("StreamHubGeminiFlow", "stage=correction_prompt_prepare_failed result=" + value);
+                    if (correctionButton != null) correctionButton.setVisibility(View.VISIBLE);
+                    if (status != null) status.setText("Gemini belum siap menerima prompt perbaikan.");
+                }
+            });
         });
     }
 
