@@ -33,6 +33,7 @@ import java.util.zip.InflaterInputStream;
  */
 final class NuvioRuntime {
     interface Callback { void onComplete(List<JSONObject> streams, String summary, int nextOffset, int totalProviders); default void onProgress(List<JSONObject> streams, String provider, int completed, int total) {} default void onCheckpoint(List<JSONObject> streams, String provider, int nextOffset, int totalProviders) {} }
+    interface SettingsCallback { void onComplete(JSONArray layout, String error); }
     private static final int MAX_SCRIPT = 5 * 1024 * 1024;
     private static final int MAX_BODY = 1024 * 1024;
     private static final int MAX_RESULT_JSON = 512 * 1024;
@@ -62,6 +63,8 @@ final class NuvioRuntime {
     private volatile String lastHttpFailure = "";
     private volatile String providerConsoleLog = "";
     private boolean done, waiting;
+    private boolean settingsMode;
+    private SettingsCallback settingsCallback;
 
     static void search(Activity activity, ViewGroup parent, String tmdbId, String mediaType,
                        int season, int episode, int offset, Callback callback) {
@@ -89,6 +92,132 @@ final class NuvioRuntime {
                          int s, int e, int offset, Callback cb) {
         activity=a; parent=p; imdbId=isValidImdbId(id) ? id : ""; tmdbId=secondaryId != null && secondaryId.matches("\\d+") ? secondaryId : (id != null && id.matches("\\d+") ? id : ""); mediaType=type; this.title=title == null ? "" : title;
         this.year=year == null ? "" : year; season=s; episode=e; requestedOffset=Math.max(0,offset); callback=cb;
+    }
+
+    static void loadSettings(Activity activity, NuvioRepos.Provider provider, SettingsCallback callback) {
+        if (activity == null || provider == null || callback == null) return;
+        View content = activity.findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) {
+            callback.onComplete(new JSONArray(), "Tampilan pengaturan tidak tersedia.");
+            return;
+        }
+        NuvioRuntime runner = new NuvioRuntime(activity, (ViewGroup) content, "", "", "movie",
+                "", "", 0, 0, 0, null);
+        runner.settingsMode = true;
+        runner.settingsCallback = callback;
+        runner.activeProvider = provider;
+        runner.activeReturned = new boolean[]{false};
+        runner.activeRunId = ++runner.runSerial;
+        runner.waiting = true;
+        runner.startSettings();
+    }
+
+    /** Run the provider's optional onSettings() in the same restricted WebView/network sandbox. */
+    private void startSettings() {
+        host = new FrameLayout(activity);
+        host.setBackgroundColor(Color.TRANSPARENT);
+        web = new WebView(activity);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setBlockNetworkLoads(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        web.setBackgroundColor(Color.TRANSPARENT);
+        web.setWebChromeClient(new WebChromeClient());
+        web.addJavascriptInterface(new Bridge(), "StreamHubNative");
+        host.addView(web, new FrameLayout.LayoutParams(1, 1));
+        parent.addView(host, new ViewGroup.LayoutParams(1, 1));
+        web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) { downloadSettingsScript(); }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return true; }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) { return true; }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
+                String scheme = request.getUrl().getScheme();
+                if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    return new android.webkit.WebResourceResponse("text/plain", "UTF-8",
+                            new java.io.ByteArrayInputStream(new byte[0]));
+                return null;
+            }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+                try {
+                    String scheme = new URL(url).getProtocol();
+                    if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                        return new android.webkit.WebResourceResponse("text/plain", "UTF-8",
+                                new java.io.ByteArrayInputStream(new byte[0]));
+                } catch (Exception ignored) {}
+                return null;
+            }
+        });
+        web.loadDataWithBaseURL("https://streamhub.invalid/",
+                "<!doctype html><html><head><meta charset=utf-8></head><body></body></html>",
+                "text/html", "UTF-8", null);
+        main.postDelayed(() -> {
+            if (settingsMode && !done && !activeReturned[0])
+                finishSettings(new JSONArray(), "Provider tidak merespons onSettings() dalam batas waktu.");
+        }, 30000L);
+    }
+
+    private void downloadSettingsScript() {
+        if (!settingsMode || done || activeProvider == null) return;
+        final NuvioRepos.Provider provider = activeProvider;
+        App.io.execute(() -> {
+            String code = null, error = null;
+            try { code = NuvioRepos.downloadScript(provider.scriptUrl, MAX_SCRIPT); }
+            catch (Exception e) { error = e.getMessage(); }
+            final String source = code;
+            final String failure = error;
+            main.post(() -> {
+                if (!settingsMode || done || web == null || activeProvider != provider) return;
+                if (failure != null || source == null || source.isEmpty()) {
+                    finishSettings(new JSONArray(), failure == null ? "Skrip provider kosong." : failure);
+                    return;
+                }
+                evaluateSettings(source);
+            });
+        });
+    }
+
+    private void evaluateSettings(String code) {
+        final int runId = activeRunId;
+        String id = JSONObject.quote(activeProvider.id);
+        String settingsJson = activeProvider.settings == null ? "{}" : activeProvider.settings.toString();
+        String wrapper = "(function(){try{" +
+                "window.global=window;window.self=window;window.__streamhubRunToken=" + runId + ";" +
+                "window.SCRAPER_ID=" + id + ";window.SCRAPER_SETTINGS=" + settingsJson + ";" +
+                "window.console={log:function(){try{StreamHubNative.log(" + id + ",Array.prototype.join.call(arguments,' '));}catch(e){}},warn:function(){try{StreamHubNative.log(" + id + ",Array.prototype.join.call(arguments,' '));}catch(e){}},error:function(){try{StreamHubNative.log(" + id + ",Array.prototype.join.call(arguments,' '));}catch(e){}}};" +
+                "var __module={exports:{}};var __exports=__module.exports;" +
+                "var __require=function(n){if(n==='cheerio'||n==='cheerio-without-node-native'||n==='react-native-cheerio')return window.__streamhubCheerio;if(n==='axios')return window.__streamhubAxios;if(n==='node-fetch')return window.fetch;if(n==='crypto-js'){if(!window.CryptoJS){var cr=JSON.parse(StreamHubNative.fetch('https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js','GET','{}','','follow'));if(!cr.ok)throw new Error('Gagal memuat crypto-js');(0,eval)(cr.body);}return window.CryptoJS;}throw new Error('Module '+n+' tidak tersedia di StreamHub');};" +
+                "var __code=" + JSONObject.quote(code) + ";" +
+                "var __globalSettings=(new Function('module','exports','require',__code+';return typeof onSettings===\\'function\\'?onSettings:null;'))(__module,__exports,__require);" +
+                "var __exp=__module.exports;var __fn=__exp&&__exp.onSettings?__exp.onSettings:__globalSettings||window.onSettings;" +
+                "if(typeof __fn!=='function'){StreamHubNative.settingsComplete(" + id + ",'[]'," + runId + ");return;}" +
+                "Promise.resolve(__fn()).then(function(v){StreamHubNative.settingsComplete(" + id + ",JSON.stringify(v||[])," + runId + ");}).catch(function(e){StreamHubNative.settingsFail(" + id + ",String(e&&e.message||e)," + runId + ");});" +
+                "}catch(e){StreamHubNative.settingsFail(" + id + ",String(e&&e.message||e)," + runId + ");}})();";
+        web.evaluateJavascript(bootstrapJs() + wrapper, null);
+    }
+
+    private void finishSettings(JSONArray layout, String error) {
+        if (!settingsMode || done) return;
+        done = true;
+        settingsMode = false;
+        if (web != null) {
+            web.stopLoading();
+            web.removeJavascriptInterface("StreamHubNative");
+            web.destroy();
+            web = null;
+        }
+        if (host != null && host.getParent() instanceof ViewGroup)
+            ((ViewGroup) host.getParent()).removeView(host);
+        SettingsCallback callback = settingsCallback;
+        settingsCallback = null;
+        if (callback != null) callback.onComplete(layout == null ? new JSONArray() : layout, error);
     }
 
     private void start() {
@@ -680,6 +809,45 @@ final class NuvioRuntime {
         private String safeHost(String address) {
             try { return new URL(address).getHost(); }
             catch (Exception ignored) { return "unknown-host"; }
+        }
+        @JavascriptInterface public void settingsComplete(String id, String json, int runId) {
+            if (id == null || json == null || json.length() > 64 * 1024) return;
+            main.post(() -> {
+                if (!settingsMode || done || runId != activeRunId || activeProvider == null
+                        || !activeProvider.id.equals(id) || activeReturned == null || activeReturned[0]) return;
+                activeReturned[0] = true;
+                JSONArray layout;
+                try {
+                    Object parsed = new org.json.JSONTokener(json).nextValue();
+                    layout = parsed instanceof JSONArray ? (JSONArray) parsed : new JSONArray();
+                    JSONArray safe = new JSONArray();
+                    for (int i = 0; i < layout.length() && i < 80; i++) {
+                        JSONObject field = layout.optJSONObject(i);
+                        if (field == null) continue;
+                        String type = field.optString("type", "info");
+                        if (!("header".equals(type) || "info".equals(type) || "text".equals(type)
+                                || "select".equals(type) || "toggle".equals(type))) continue;
+                        String key = field.optString("key", "");
+                        if (key.length() > 96 || field.optString("label", "").length() > 240) continue;
+                        safe.put(field);
+                    }
+                    layout = safe;
+                } catch (Exception e) {
+                    finishSettings(new JSONArray(), "Format pengaturan provider tidak valid.");
+                    return;
+                }
+                finishSettings(layout, null);
+            });
+        }
+        @JavascriptInterface public void settingsFail(String id, String message, int runId) {
+            if (id == null || id.length() > 128) return;
+            final String detail = message == null ? "onSettings gagal." :
+                    (message.length() > 240 ? message.substring(0, 240) : message);
+            main.post(() -> {
+                if (!settingsMode || done || runId != activeRunId || activeProvider == null
+                        || !activeProvider.id.equals(id)) return;
+                finishSettings(new JSONArray(), detail);
+            });
         }
         @JavascriptInterface public void complete(String id, String json, int runId) {
             if (id == null || id.length() > 128) return;

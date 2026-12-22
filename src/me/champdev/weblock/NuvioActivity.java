@@ -9,6 +9,14 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
+import android.widget.Switch;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.List;
@@ -86,19 +94,141 @@ public final class NuvioActivity extends Activity {
             String types=p.types.length==0?"":android.text.TextUtils.join(", ",p.types);
             boolean keyless="xpass".equalsIgnoreCase(p.id)||"yflix".equalsIgnoreCase(p.id);
             String status=p.requiresSetup?"⚠ "+(hint.isEmpty()?"Memerlukan konfigurasi tambahan":hint):(keyless?"✓ Tidak meminta API key/login pengguna":"");
+            LinearLayout rowBox=new LinearLayout(this);
+            rowBox.setOrientation(LinearLayout.HORIZONTAL);
+            rowBox.setBackgroundColor(CARD);
             TextView row=text((p.enabled?"● ":"○ ")+p.name+"  ·  v"+p.version+"\n"+p.description+"\n"+types+" · "+p.repository+(status.isEmpty()?"":"\n"+status),12,p.enabled?0xFF8DE0B0:MUTED,false);
-            row.setBackgroundColor(CARD);row.setFocusable(true);
+            row.setFocusable(true);
             row.setOnClickListener(v->{
                 if(p.requiresSetup){toast(p.setupHint==null||p.setupHint.isEmpty()?"Provider ini memerlukan kredensial tambahan dan tidak diaktifkan.":p.setupHint);return;}
-                // Preserve the exact repository URL because provider IDs may repeat across repositories.
                 NuvioRepos.setEnabled(p.id,findRepositoryUrl(p),!p.enabled);
-                toast(p.name+(p.enabled?" dinonaktifkan":" diaktifkan")+" (status konfigurasi disimpan)");
+                toast(p.name+(p.enabled?" dinonaktifkan":" diaktifkan"));
                 render();
             });
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);list.addView(row,start++,lp);shown++;
+            rowBox.addView(row,new LinearLayout.LayoutParams(0,-2,1f));
+            if(p.hasSettings){
+                TextView settingsButton=text("⚙",18,ACCENT,true);
+                settingsButton.setGravity(Gravity.CENTER);
+                settingsButton.setBackgroundColor(0xFF1A2B40);
+                settingsButton.setContentDescription("Pengaturan "+p.name);
+                settingsButton.setOnClickListener(v->openProviderSettings(p));
+                rowBox.addView(settingsButton,new LinearLayout.LayoutParams(dp(52),-1));
+            }
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);list.addView(rowBox,start++,lp);shown++;
         }
         if(shown==0)list.addView(text(providers.isEmpty()?"Belum ada scraper. Tekan Sinkronkan Repository.":"Tidak ada scraper yang cocok.",12,MUTED,false));
     }
+    private void openProviderSettings(NuvioRepos.Provider provider){
+        if(provider==null||!provider.hasSettings){toast("Provider ini tidak menyediakan pengaturan.");return;}
+        toast("Memuat pengaturan "+provider.name+"…");
+        NuvioRuntime.loadSettings(this,provider,(layout,error)->{
+            if(isFinishing())return;
+            if(error!=null&&!error.trim().isEmpty()){
+                toast("Pengaturan gagal dimuat: "+error);
+                return;
+            }
+            if(layout==null||layout.length()==0){
+                toast("Provider menandai hasSettings, tetapi tidak menyediakan fungsi onSettings() atau tidak memiliki pengaturan yang dapat ditampilkan.");
+                return;
+            }
+            showProviderSettings(provider,layout);
+        });
+    }
+
+    private void showProviderSettings(NuvioRepos.Provider provider,JSONArray layout){
+        LinearLayout fields=new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(16),dp(8),dp(16),dp(8));
+        Map<String,View> controls=new HashMap<>();
+        Map<String,JSONObject> definitions=new HashMap<>();
+        for(int i=0;i<layout.length();i++){
+            JSONObject field=layout.optJSONObject(i);if(field==null)continue;
+            String type=field.optString("type","info");
+            String key=field.optString("key","").trim();
+            String label=field.optString("label","");
+            String description=field.optString("description","");
+            if("header".equals(type)||"info".equals(type)){
+                TextView heading=text(label,"header".equals(type)?15:12,"header".equals(type)?ACCENT:MUTED,"header".equals(type));
+                fields.addView(heading);
+                continue;
+            }
+            if(key.isEmpty()||key.length()>96)continue;
+            definitions.put(key,field);
+            Object current=provider.settings==null?null:provider.settings.opt(key);
+            if(current==null||current==JSONObject.NULL)current=field.opt("defaultValue");
+            TextView labelView=text(label,13,TEXT,true);
+            fields.addView(labelView);
+            if("text".equals(type)){
+                EditText input=new EditText(this);
+                input.setSingleLine(true);
+                input.setTextColor(TEXT);
+                input.setHintTextColor(MUTED);
+                input.setHint(field.optString("placeholder",""));
+                input.setText(current==null||current==JSONObject.NULL?"":String.valueOf(current));
+                if(field.optBoolean("isPassword",false))
+                    input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                fields.addView(input);
+                controls.put(key,input);
+            }else if("select".equals(type)){
+                JSONArray options=field.optJSONArray("options");
+                List<String> labels=new ArrayList<>();
+                int selected=0;
+                String currentValue=current==null?"":String.valueOf(current);
+                if(options!=null)for(int j=0;j<options.length();j++){
+                    JSONObject option=options.optJSONObject(j);if(option==null)continue;
+                    String optionLabel=option.optString("label",option.optString("value",""));
+                    String optionValue=option.optString("value","");
+                    labels.add(optionLabel);
+                    if(optionValue.equals(currentValue))selected=labels.size()-1;
+                }
+                Spinner spinner=new Spinner(this);
+                ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
+                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                spinner.setAdapter(adapter);
+                if(!labels.isEmpty())spinner.setSelection(selected);
+                fields.addView(spinner);
+                controls.put(key,spinner);
+            }else if("toggle".equals(type)){
+                Switch toggle=new Switch(this);
+                boolean checked=current instanceof Boolean?(Boolean)current:field.optBoolean("defaultValue",false);
+                toggle.setChecked(checked);
+                fields.addView(toggle);
+                controls.put(key,toggle);
+            }else{
+                continue;
+            }
+            if(!description.isEmpty())fields.addView(text(description,11,MUTED,false));
+        }
+        ScrollView scroll=new ScrollView(this);scroll.addView(fields);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(provider.name+" · Pengaturan")
+                .setView(scroll).setNegativeButton("Batal",null)
+                .setPositiveButton("Simpan",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            JSONObject saved;
+            try{
+                saved=provider.settings==null?new JSONObject():new JSONObject(provider.settings.toString());
+                for(Map.Entry<String,View> entry:controls.entrySet()){
+                    String key=entry.getKey();View control=entry.getValue();JSONObject field=definitions.get(key);
+                    if(control instanceof EditText)saved.put(key,((EditText)control).getText().toString());
+                    else if(control instanceof Switch)saved.put(key,((Switch)control).isChecked());
+                    else if(control instanceof Spinner){
+                        Spinner spinner=(Spinner)control;
+                        JSONArray options=field.optJSONArray("options");
+                        int position=spinner.getSelectedItemPosition();
+                        if(options!=null&&position>=0&&position<options.length()){
+                            JSONObject selected=options.optJSONObject(position);
+                            if(selected!=null)saved.put(key,selected.opt("value"));
+                        }
+                    }
+                }
+                NuvioRepos.saveProviderSettings(provider.id,findRepositoryUrl(provider),saved);
+                toast("Pengaturan "+provider.name+" disimpan.");
+                dialog.dismiss();
+            }catch(Exception e){toast("Gagal menyimpan pengaturan: "+e.getMessage());}
+        }));
+        dialog.show();
+    }
+
     private String findRepositoryUrl(NuvioRepos.Provider p){
         if(p!=null && p.repositoryUrl!=null && !p.repositoryUrl.isEmpty())return p.repositoryUrl;
         for(NuvioRepos.Repository r:NuvioRepos.repositories())if(r.name.equals(p.repository))return r.manifestUrl;
