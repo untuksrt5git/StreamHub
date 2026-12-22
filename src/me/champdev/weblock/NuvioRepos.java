@@ -285,17 +285,20 @@ final class NuvioRepos {
         String key=(id+" "+raw.optString("name","")+" "+raw.optString("title","")).toLowerCase(java.util.Locale.ROOT);
         if (key.contains("showbox") || key.contains("moviebox") || key.contains("torrent")
                 || key.contains("debrid") || key.contains("torbox") || key.contains("premiumize")) return true;
+        // A provider with an onSettings() UI can collect ordinary required fields itself.
+        // Keep the conservative manual-setup gate only when no settings UI is declared.
+        boolean hasSettingsUi=raw.optBoolean("hasSettings",false);
         JSONArray required=raw.optJSONArray("requiredSettings");
-        if(required!=null&&required.length()>0)return true;
+        if(!hasSettingsUi&&required!=null&&required.length()>0)return true;
         JSONArray settingsList=raw.optJSONArray("settings");
-        if(settingsList!=null){
+        if(!hasSettingsUi&&settingsList!=null){
             for(int i=0;i<settingsList.length();i++){
                 JSONObject setting=settingsList.optJSONObject(i);
                 if(setting!=null&&(setting.optBoolean("required",false)||setting.optBoolean("requiresUserInput",false)))return true;
             }
         }
         JSONObject settings=raw.optJSONObject("settings");
-        if(settings!=null){
+        if(!hasSettingsUi&&settings!=null){
             Iterator<String> keys=settings.keys();
             while(keys.hasNext()){
                 JSONObject setting=settings.optJSONObject(keys.next());
