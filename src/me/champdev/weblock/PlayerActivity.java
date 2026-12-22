@@ -2979,12 +2979,12 @@ public class PlayerActivity extends Activity {
         return getIntent().hasExtra("pageTitle") && player != null && !player.isCurrentMediaItemLive();
     }
 
-    /** Pick the built-in subtitle index or open the additional Zimubaba web search. */
+    /** Pick the native subtitle index or one of the web subtitle catalogs. */
     void searchSubs() {
         if (!playerUiActive()) return;
         final ExoPlayer expectedPlayer = player;
         final int expectedGeneration = playbackGeneration;
-        sheet("Sumber pencarian subtitle", new String[]{"OpenSubtitles", "Zimubaba.xyz"}, (d, source) -> {
+        sheet("Sumber pencarian subtitle", new String[]{"OpenSubtitles", "Zimubaba.xyz", "SubtitleCat"}, (d, source) -> {
             if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
             if (source == 1) {
                 String root = "https://zimubaba.xyz/";
@@ -2993,9 +2993,28 @@ public class PlayerActivity extends Activity {
                     .putExtra("subtitle_download_return", true), REQ_ZIMUBABA);
                 return;
             }
+            if (source == 2) {
+                openSubtitleCatSearch(expectedGeneration);
+                return;
+            }
             if (source != 0) return;
             searchOpenSubtitlesLanguage(expectedPlayer, expectedGeneration);
         });
+    }
+
+    /** Open SubtitleCat with the current movie/episode already entered in its search box. */
+    private void openSubtitleCatSearch(int expectedGeneration) {
+        if (!playerUiActive() || playbackGeneration != expectedGeneration) return;
+        String title = History.cleanTitle(String.valueOf(getIntent().getStringExtra("pageTitle")),
+            String.valueOf(getIntent().getStringExtra("site")));
+        int[] episode = pageEpisode();
+        if (episode != null && episode[0] > 0 && episode[1] > 0) {
+            title += String.format(Locale.ROOT, " S%02dE%02d", episode[0], episode[1]);
+        }
+        String url = "https://www.subtitlecat.com/index.php?search=" + Uri.encode(title.trim());
+        zimubabaGeneration = expectedGeneration;
+        startActivityForResult(WebActivity.open(this, "SubtitleCat", url, "https://www.subtitlecat.com/")
+            .putExtra("subtitle_download_return", true), REQ_ZIMUBABA);
     }
 
     /** Existing native search: choose language, then a matching subtitle release. */
@@ -3933,8 +3952,8 @@ public class PlayerActivity extends Activity {
                         String allowed = allowedDir.getCanonicalPath() + java.io.File.separator;
                         if (downloaded.isFile() && downloaded.getCanonicalPath().startsWith(allowed))
                             installLocalSubtitle(Uri.fromFile(downloaded));
-                        else say("Subtitle Zimubaba tidak valid");
-                    } catch (IOException e) { say("Subtitle Zimubaba tidak valid"); }
+                        else say("Subtitle web tidak valid");
+                    } catch (IOException e) { say("Subtitle web tidak valid"); }
                 }
             }
             return;
