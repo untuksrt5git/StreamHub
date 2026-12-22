@@ -117,8 +117,12 @@ public final class GeminiSubtitleActivity extends Activity {
         correctionButton.setVisibility(View.GONE);
         correctionButton.setOnClickListener(v -> {
             correctionButton.setVisibility(View.GONE);
-            correctionAttempts = 0;
-            prepareCorrectionPrompt();
+            if (!promptConfigured && pendingPromptListener != null && pendingPromptText != null) {
+                showPromptEditor(pendingPromptTitle, pendingPromptText, pendingPromptListener);
+            } else {
+                correctionAttempts = 0;
+                prepareCorrectionPrompt();
+            }
         });
         statusPanel.addView(correctionButton, new LinearLayout.LayoutParams(-1, -2));
         android.widget.FrameLayout.LayoutParams statusParams =
