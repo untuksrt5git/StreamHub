@@ -674,6 +674,7 @@ public class PlayerActivity extends Activity {
         speedRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         speedRow.setPadding(0, dp(2), dp(4), dp(2));
         for (int i = 0; i < QUICK_SPEEDS.length; i++) {
+            final int speedIndex = i;
             final float speed = QUICK_SPEEDS[i];
             TextView button = new TextView(this);
             button.setText(speedLabel(speed));
@@ -692,7 +693,7 @@ public class PlayerActivity extends Activity {
                     refreshSpeedButtons();
                 }
             });
-            button.setOnFocusChangeListener((v, focused) -> styleSpeedButton(i));
+            button.setOnFocusChangeListener((v, focused) -> styleSpeedButton(speedIndex));
             speedButtons[i] = button;
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
             bp.leftMargin = dp(4);
