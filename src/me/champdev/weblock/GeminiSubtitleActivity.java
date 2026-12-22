@@ -513,7 +513,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 + "\n6. HANYA JSON SAJA: Di dalam blok kode, berikan hanya array JSON hasil akhir. Dilarang menyisipkan teks lain, penjelasan, atau catatan."
                 + "\n7. PANJANG BARIS: Jaga agar tiap baris maksimal sekitar 40 karakter dan maksimal 2 baris. Jika perlu 2 baris, pisahkan dengan \\n di dalam nilai \"t\"."
                 + "\n8. KONTEKS: Dialog film, pembicara bisa laki-laki atau perempuan."
-                + "\n9. TANDA BACA: Jika teks hanya berupa tanda baca/simbol murni, pertahankan apa adanya.");
+                + "\n9. TANDA BACA: Jika teks hanya berupa tanda baca/simbol murni, pertahankan apa adanya.";
     }
 
     private void dispatchBatch() {
