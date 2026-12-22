@@ -22,6 +22,7 @@ final class NuvioRepos {
     static final String KASSRA_PROVIDERS_MANIFEST = "https://raw.githubusercontent.com/ahmedelkassrawy/nuvio-providers/refs/heads/main/manifest.json";
     private static final String PREF_REPOS = "nuvio_repositories_v1";
     private static final String PREF_PROVIDERS = "nuvio_providers_v1";
+    private static final String PREF_PROVIDER_SETTINGS = "nuvio_provider_settings_v1";
     private static final int MAX_BYTES = 1024 * 1024;
     private static final int MAX_REPOSITORIES = 20;
     private static final int MAX_PROVIDERS_PER_REPOSITORY = 300;
@@ -35,7 +36,7 @@ final class NuvioRepos {
     static final class Provider {
         String id, name, description, version, author, filename, scriptUrl, repository, repositoryUrl;
         String idType;
-        boolean enabled, requiresSetup;
+        boolean enabled, requiresSetup, hasSettings;
         String setupHint;
         JSONObject settings;
         String[] types;
@@ -333,7 +334,16 @@ final class NuvioRepos {
             p.enabled=o.optBoolean("enabled",true);
             p.requiresSetup=o.optBoolean("requiresSetup",false);
             p.setupHint=o.optString("setupHint","");
+            p.hasSettings=o.optBoolean("hasSettings",false);
             p.settings=providerSettings(o.opt("settings"));
+            JSONObject saved=readProviderSettings(p.id,p.repositoryUrl);
+            if(saved!=null){
+                Iterator<String> savedKeys=saved.keys();
+                while(savedKeys.hasNext()){
+                    String key=savedKeys.next();
+                    try{p.settings.put(key,saved.opt(key));}catch(Exception ignored){}
+                }
+            }
             JSONArray types=o.optJSONArray("supportedTypes");
             if(types==null)types=o.optJSONArray("types");
             if(types==null)types=o.optJSONArray("mediaTypes");
@@ -376,6 +386,27 @@ final class NuvioRepos {
             }
         } catch (Exception ignored) {}
         return values;
+    }
+
+    private static String providerSettingsKey(String id,String repositoryUrl) {
+        return (repositoryUrl==null?"":repositoryUrl) + "\n" + (id==null?"":id);
+    }
+
+    private static JSONObject readProviderSettings(String id,String repositoryUrl) {
+        try {
+            JSONObject all=new JSONObject(App.prefs.getString(PREF_PROVIDER_SETTINGS,"{}"));
+            JSONObject value=all.optJSONObject(providerSettingsKey(id,repositoryUrl));
+            return value==null?null:new JSONObject(value.toString());
+        } catch(Exception ignored) { return null; }
+    }
+
+    static void saveProviderSettings(String id,String repositoryUrl,JSONObject values) {
+        if(id==null||id.trim().isEmpty()||repositoryUrl==null||repositoryUrl.trim().isEmpty()||values==null)return;
+        try {
+            JSONObject all=new JSONObject(App.prefs.getString(PREF_PROVIDER_SETTINGS,"{}"));
+            all.put(providerSettingsKey(id,repositoryUrl),new JSONObject(values.toString()));
+            App.prefs.edit().putString(PREF_PROVIDER_SETTINGS,all.toString()).apply();
+        } catch(Exception ignored) {}
     }
 
     static void setEnabled(String id,String repositoryUrl,boolean enabled) {
