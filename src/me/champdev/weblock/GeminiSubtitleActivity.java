@@ -80,6 +80,7 @@ public final class GeminiSubtitleActivity extends Activity {
     private String lastInvalidAnswer = "";
     private String lastValidationError = "";
     private int correctionAttempts;
+    private int automaticSendFailures;
     private String[] translatedTexts;
     private boolean taskSent, finished, bridgeInstalled, bridgePollStarted;
 
@@ -833,6 +834,10 @@ public final class GeminiSubtitleActivity extends Activity {
                 String taskId = message.optString("taskId", "");
                 String reason = message.optString("message", "Gemini tidak mengembalikan jawaban.");
                 runOnUiThread(() -> handleGeminiTimeout(taskId, reason));
+            } else if ("send_failed".equals(type)) {
+                String taskId = message.optString("taskId", "");
+                String reason = message.optString("message", "Tombol Kirim Gemini belum tersedia.");
+                runOnUiThread(() -> handleAutomaticSendFailure(taskId, reason));
             }
         } catch (Exception e) {
             Log.e("StreamHubGeminiFlow", "stage=bridge_message_invalid", e);
@@ -921,6 +926,7 @@ public final class GeminiSubtitleActivity extends Activity {
         lastInvalidAnswer = "";
         lastValidationError = "";
         correctionAttempts = 0;
+        automaticSendFailures = 0;
         taskSent = false;
         activeTaskId = null;
         activeBatchIndexes.clear();
@@ -1048,6 +1054,30 @@ public final class GeminiSubtitleActivity extends Activity {
             else escaped = false;
         }
         return out.toString();
+    }
+
+    private void handleAutomaticSendFailure(String taskId, String reason) {
+        if (finished || activeTaskId == null || !activeTaskId.equals(taskId)) return;
+        automaticSendFailures++;
+        Log.w("StreamHubGeminiFlow", "stage=automatic_send_retry taskId=" + taskId
+            + " attempt=" + automaticSendFailures + " reason=" + reason);
+        if (automaticSendFailures > 5) {
+            fail("Gemini belum menyediakan tombol Kirim setelah 5 percobaan otomatis. Batch tidak dilewati; periksa halaman Gemini lalu mulai ulang penerjemahan.");
+            return;
+        }
+        if (!lastInvalidAnswer.isEmpty() || !lastValidationError.isEmpty()) {
+            main.postDelayed(this::prepareCorrectionPrompt, Math.min(10000L, 1500L * automaticSendFailures));
+            return;
+        }
+        taskSent = false;
+        activeTaskId = null;
+        for (int i = activeBatchIndexes.size() - 1; i >= 0; i--) {
+            int cueIndex = activeBatchIndexes.get(i);
+            if (!retryCueIndexes.contains(cueIndex)) retryCueIndexes.add(0, cueIndex);
+        }
+        activeBatchIndexes.clear();
+        if (status != null) status.setText("Gemini belum siap mengirim. StreamHub mencoba batch yang sama kembali otomatis…");
+        main.postDelayed(this::dispatchBatch, Math.min(10000L, 1500L * automaticSendFailures));
     }
 
     private void handleGeminiTimeout(String taskId, String reason) {
