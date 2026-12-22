@@ -74,7 +74,7 @@ public class PlayerActivity extends Activity {
     static long carryMs, carryAt;
     static String carryIdentity = "";
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
-    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9;
+    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9, REQ_GEMINI_TRANSLATE = 10;
     String casting;                  // the TV this video was sent to, while the phone is its remote
     static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f};
     static final int GESTURE_BAR_DP = 140;
@@ -114,6 +114,9 @@ public class PlayerActivity extends Activity {
     TextView skipBtn;           // Skip intro / Skip recap / Next episode, over the picture
     TextView tip;               // the name of the button the remote is on (icons only otherwise)
     View tipFor;                // the button the label above is showing the name of
+    LinearLayout speedRow;
+    final TextView[] speedButtons = new TextView[4];
+    static final float[] QUICK_SPEEDS = {1f, 1.5f, 2f, 3f};
     final SpeechMeter meter = new SpeechMeter();   // how loud the dialogue is, every 0.1 s (subtitle auto-sync)
     List<long[]> syncCues;      // the downloaded subtitle file's lines, to line up with the speech
     int syncTries;
@@ -142,6 +145,16 @@ public class PlayerActivity extends Activity {
     boolean subsTried;   // the remembered or automatic subtitles were looked at for this video
     MediaItem.Builder mediaItem;   // kept so an OpenSubtitles pick can be added to the playing stream
     List<MediaItem.SubtitleConfiguration> subList;
+    java.io.File activeSubtitleFile;   // last local subtitle downloaded or selected; original is retained when Gemini adds a translated track
+    String activeSubtitleLabel = "";
+    boolean geminiCaptureActive;
+    long geminiCaptureStartMs = -1;
+    String geminiCaptureText = "";
+    final List<EmbeddedGeminiCue> geminiCapturedCues = new ArrayList<>();
+    private static final class EmbeddedGeminiCue {
+        final long startMs, endMs; final String text;
+        EmbeddedGeminiCue(long startMs,long endMs,String text){this.startMs=startMs;this.endMs=endMs;this.text=text;}
+    }
 
     private float shownFps;
 
@@ -655,7 +668,42 @@ public class PlayerActivity extends Activity {
         chipCast = chip(R.drawable.ic_p_cast, () -> { if (casting != null) openRemote(); else pickTv(); });
         chipRotate = chip(R.drawable.ic_p_fullscreen, () -> setRequestedOrientation(landscape()
             ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
+        // Quick playback speeds sit directly above the main control buttons for easy thumb access.
+        speedRow = new LinearLayout(this);
+        speedRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        speedRow.setPadding(0, dp(2), dp(4), dp(2));
+        for (int i = 0; i < QUICK_SPEEDS.length; i++) {
+            final int speedIndex = i;
+            final float speed = QUICK_SPEEDS[i];
+            TextView button = new TextView(this);
+            button.setText(speedLabel(speed));
+            button.setTextSize(13);
+            button.setGravity(Gravity.CENTER);
+            button.setMinWidth(dp(52));
+            button.setMinHeight(dp(48));
+            button.setPadding(dp(11), dp(10), dp(11), dp(10));
+            button.setFocusable(App.tv);
+            button.setFocusableInTouchMode(false);
+            button.setClickable(true);
+            button.setContentDescription("Kecepatan " + speedLabel(speed));
+            button.setOnClickListener(v -> {
+                if (playerUiActive()) {
+                    player.setPlaybackSpeed(speed);
+                    showControls();
+                    refreshSpeedButtons();
+                }
+            });
+            button.setOnFocusChangeListener((v, focused) -> styleSpeedButton(speedIndex));
+            speedButtons[i] = button;
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
+            bp.leftMargin = dp(4);
+            speedRow.addView(button, bp);
+        }
+        LinearLayout.LayoutParams speedRowParams = new LinearLayout.LayoutParams(-1, -2);
+        speedRowParams.bottomMargin = dp(4);
+        bar.addView(speedRow, speedRowParams);
         bar.addView(chipRow, new LinearLayout.LayoutParams(-1, -2));
+        refreshSpeedButtons();
         overlay.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         controls = overlay;
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
@@ -1212,6 +1260,7 @@ public class PlayerActivity extends Activity {
         String off = App.t(R.string.player_off);
         show(chipSubs, text > 0 || canSearchSubs(), App.t(R.string.player_subs_now, subsOn ? textNow : off));
         float sp = player.getPlaybackParameters().speed;
+        refreshSpeedButtons();
         show(chipDownload, canDownload(), App.t(R.string.player_download));
         show(chipMore, true, App.t(R.string.player_more));
         int[] next = episodeStep(1), prev = episodeStep(-1);
@@ -1245,6 +1294,24 @@ public class PlayerActivity extends Activity {
         ((ImageView) chipRotate.getChildAt(0)).setImageResource(landscape() ? R.drawable.ic_p_fullscreen_exit : R.drawable.ic_p_fullscreen);
         show(chipRotate, !App.tv, App.t(landscape() ? R.string.player_portrait : R.string.player_full_screen));
         fitChips();
+    }
+
+    private void styleSpeedButton(int index) {
+        if (index < 0 || index >= speedButtons.length || speedButtons[index] == null) return;
+        TextView button = speedButtons[index];
+        boolean selected = player != null && Math.abs(player.getPlaybackParameters().speed - QUICK_SPEEDS[index]) < 0.001f;
+        boolean focused = button.hasFocus();
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(9));
+        bg.setColor(selected ? Home.ACCENT : 0xB31B1822);
+        bg.setStroke(dp(focused ? 2 : 1), focused ? Color.WHITE : selected ? Home.ACCENT : 0x66888888);
+        button.setBackground(bg);
+        button.setTextColor(selected ? Color.BLACK : Color.WHITE);
+        button.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+    }
+
+    private void refreshSpeedButtons() {
+        for (int i = 0; i < speedButtons.length; i++) styleSpeedButton(i);
     }
 
     // One compact centred row of icon buttons; on a narrow screen they shrink to fit, never wrapping.
@@ -1631,6 +1698,7 @@ public class PlayerActivity extends Activity {
 
             @Override public void onCues(CueGroup group) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                captureGeminiEmbeddedCues(group);
                 showCues(group);
             }
 
@@ -2365,6 +2433,7 @@ public class PlayerActivity extends Activity {
         List<String> labels = new ArrayList<>(), plain = new ArrayList<>(), langs = new ArrayList<>();   // plain, langs: the same rows without the check mark, for remembering the pick
         List<Integer> nums = new ArrayList<>();
         List<TrackSelectionOverride> picks = new ArrayList<>();
+        boolean embeddedTrackSelected = false;
         if (canOff) { labels.add(App.t(R.string.player_off)); picks.add(null); plain.add(""); langs.add(""); nums.add(0); }
         int n = 0;
         for (Tracks.Group g : tracks.getGroups()) {
@@ -2373,6 +2442,8 @@ public class PlayerActivity extends Activity {
             for (int t = 0; t < g.length; t++) {
                 if (!g.isTrackSupported(t)) continue;
                 androidx.media3.common.Format f = g.getTrackFormat(t);
+                if (type == C.TRACK_TYPE_TEXT && g.isTrackSelected(t) && !isAppSubtitleFormat(f))
+                    embeddedTrackSelected = true;
                 ++n;
                 String label = labelOf(f, type == C.TRACK_TYPE_TEXT ? R.string.player_subs_n : R.string.player_audio_n, n);
                 labels.add(label + (g.isTrackSelected(t) ? "  ✓" : ""));
@@ -2385,6 +2456,13 @@ public class PlayerActivity extends Activity {
         boolean upload = type == C.TRACK_TYPE_TEXT;
         int uploadAt = upload ? labels.size() : -1;
         if (upload) labels.add("Pilih file subtitle dari perangkat");
+        String activeSubtitleName = activeSubtitleFile == null ? "" : activeSubtitleFile.getName().toLowerCase(Locale.ROOT);
+        boolean geminiFormatSupported = activeSubtitleName.endsWith(".srt") || activeSubtitleName.endsWith(".vtt");
+        int translateAt = type == C.TRACK_TYPE_TEXT && geminiFormatSupported && activeSubtitleFile.isFile() ? labels.size() : -1;
+        if (translateAt >= 0) labels.add("Terjemahkan otomatis ke Bahasa Indonesia (Gemini tamu)");
+        int embeddedCaptureAt = type == C.TRACK_TYPE_TEXT && embeddedTrackSelected ? labels.size() : -1;
+        if (embeddedCaptureAt >= 0) labels.add(geminiCaptureActive
+            ? "Selesaikan rekaman subtitle bawaan & terjemahkan" : "Rekam subtitle bawaan untuk Gemini");
         boolean search = type == C.TRACK_TYPE_TEXT && canSearchSubs();
         if (labels.isEmpty() || (canOff && labels.size() == 1 && !upload)) { say(App.t(type == C.TRACK_TYPE_TEXT ? R.string.player_no_subs : R.string.player_no_audio)); return; }
         int searchAt = search ? labels.size() : -1;
@@ -2394,6 +2472,8 @@ public class PlayerActivity extends Activity {
         sheet(name, labels.toArray(new String[0]), (d, i) -> {
             if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
             if (i == uploadAt) { subtitleRequest++; subtitleRequestGeneration = playbackGeneration; chooseSubtitleFile(); return; }
+            if (i == translateAt) { startGeminiSubtitleTranslation(expectedPlayer, expectedGeneration); return; }
+            if (i == embeddedCaptureAt) { toggleGeminiEmbeddedCapture(expectedPlayer, expectedGeneration); return; }
             if (i == searchAt) { searchSubs(); return; }
             if (i == positionAt) { subtitleStyle(); return; }
             if (i < 0 || i >= picks.size()) return;
@@ -3320,6 +3400,8 @@ public class PlayerActivity extends Activity {
     }
 
     void showSubtitle(Subs.Sub sub, SubFetch.Fetched f) {
+        activeSubtitleFile = f.file;
+        activeSubtitleLabel = sub.release == null ? "Subtitle" : sub.release;
         String mime = f.ext.equals("vtt") ? MimeTypes.TEXT_VTT : f.ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
         subList.removeIf(c -> "opensubtitles".equals(c.id));
         subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f.file)).setId("opensubtitles").setMimeType(mime)
@@ -3715,6 +3797,8 @@ public class PlayerActivity extends Activity {
                     String mime = ext.equals("vtt") ? MimeTypes.TEXT_VTT
                         : ext.equals("srt") ? MimeTypes.APPLICATION_SUBRIP : MimeTypes.TEXT_SSA;
                     subList.removeIf(sc -> "local-upload".equals(sc.id) || "opensubtitles".equals(sc.id));
+                    activeSubtitleFile = ready;
+                    activeSubtitleLabel = label;
                     subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(ready))
                         .setId("local-upload").setMimeType(mime).setLanguage(Locale.getDefault().getISO3Language())
                         .setLabel(label).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build());
@@ -3741,6 +3825,99 @@ public class PlayerActivity extends Activity {
         });
     }
 
+
+    private boolean isAppSubtitleFormat(androidx.media3.common.Format f) {
+        String id=f==null?null:f.id; if(id==null)return false;
+        String v=id.toLowerCase(Locale.ROOT);
+        return v.contains("local-upload")||v.contains("opensubtitles")||v.contains("gemini-translated");
+    }
+    private void captureGeminiEmbeddedCues(CueGroup group) {
+        if(!geminiCaptureActive||group==null)return;
+        long at=group.presentationTimeUs==C.TIME_UNSET?(player==null?-1:player.getCurrentPosition()):group.presentationTimeUs/1000L;
+        if(at<0)return;
+        StringBuilder b=new StringBuilder();
+        for(Cue cue:group.cues){if(cue==null||cue.text==null)continue;String v=cue.text.toString().trim();if(v.isEmpty())continue;if(b.length()>0)b.append('\n');b.append(v);}
+        String next=b.toString().trim();if(next.equals(geminiCaptureText))return;
+        closeGeminiEmbeddedCue(at);geminiCaptureText=next;geminiCaptureStartMs=next.isEmpty()?-1:at;
+    }
+    private void closeGeminiEmbeddedCue(long end) {
+        if(geminiCaptureStartMs<0||geminiCaptureText.isEmpty())return;
+        if(end>geminiCaptureStartMs)geminiCapturedCues.add(new EmbeddedGeminiCue(geminiCaptureStartMs,end,geminiCaptureText));
+        geminiCaptureStartMs=-1;geminiCaptureText="";
+    }
+    private void toggleGeminiEmbeddedCapture(ExoPlayer expected,int generation) {
+        if(!currentPlayerUi(expected)||playbackGeneration!=generation)return;
+        if(!geminiCaptureActive){geminiCapturedCues.clear();geminiCaptureActive=true;geminiCaptureStartMs=-1;geminiCaptureText="";
+            captureGeminiEmbeddedCues(expected.getCurrentCues());
+            say("Perekaman subtitle bawaan dimulai. Putar dari awal agar semua dialog tertangkap.");return;}
+        geminiCaptureActive=false;closeGeminiEmbeddedCue(expected.getCurrentPosition());
+        if(geminiCapturedCues.isEmpty()){say("Belum ada dialog tertangkap. Pastikan track subtitle bawaan aktif.");return;}
+        try{
+            Collections.sort(geminiCapturedCues,(a,b)->Long.compare(a.startMs,b.startMs));
+            StringBuilder srt=new StringBuilder();int index=0;long previous=-1;
+            for(EmbeddedGeminiCue cue:geminiCapturedCues){if(cue.startMs==previous)continue;previous=cue.startMs;if(index>0)srt.append("\n\n");
+                long end=Math.max(cue.endMs,cue.startMs+250);
+                srt.append(++index).append('\n').append(geminiSrtTime(cue.startMs)).append(" --> ").append(geminiSrtTime(end)).append('\n').append(cue.text);}
+            java.io.File dir=new java.io.File(getCacheDir(),"external-subs");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Folder cache subtitle tidak dapat dibuat");
+            java.io.File captured=new java.io.File(dir,"embedded_"+System.currentTimeMillis()+".srt");
+            try(java.io.FileOutputStream out=new java.io.FileOutputStream(captured)){out.write(srt.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));out.flush();out.getFD().sync();}
+            activeSubtitleFile=captured;activeSubtitleLabel="Subtitle bawaan (hasil rekaman)";
+            Intent intent=new Intent(this,GeminiSubtitleActivity.class).putExtra(GeminiSubtitleActivity.EXTRA_FILE,captured.getAbsolutePath()).putExtra(GeminiSubtitleActivity.EXTRA_LABEL,activeSubtitleLabel);
+            startActivityForResult(intent,REQ_GEMINI_TRANSLATE);say("Rekaman "+index+" dialog siap diterjemahkan");
+        }catch(Exception e){say("Gagal menyiapkan rekaman subtitle: "+e.getMessage());}
+    }
+    private static String geminiSrtTime(long millis) {
+        long v=Math.max(0,millis);return String.format(Locale.ROOT,"%02d:%02d:%02d,%03d",v/3600000L,(v/60000L)%60L,(v/1000L)%60L,v%1000L);
+    }
+
+    private void startGeminiSubtitleTranslation(ExoPlayer expectedPlayer, int expectedGeneration) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+        java.io.File source = activeSubtitleFile;
+        if (source == null || !source.isFile()) { say("Pilih atau unduh subtitle terlebih dahulu"); return; }
+        android.util.Log.i("StreamHubGeminiFlow", "stage=player_launch file=" + source.getName()
+            + " bytes=" + source.length() + " generation=" + expectedGeneration);
+        Intent intent = new Intent(this, GeminiSubtitleActivity.class)
+            .putExtra(GeminiSubtitleActivity.EXTRA_FILE, source.getAbsolutePath())
+            .putExtra(GeminiSubtitleActivity.EXTRA_LABEL, activeSubtitleLabel);
+        try {
+            startActivityForResult(intent, REQ_GEMINI_TRANSLATE);
+            android.util.Log.i("StreamHubGeminiFlow", "stage=player_launch_ok");
+        } catch (Exception e) {
+            android.util.Log.e("StreamHubGeminiFlow", "stage=player_launch_failed", e);
+            say("Tidak dapat membuka penerjemah Gemini");
+        }
+    }
+
+    private void installGeminiTranslatedSubtitle(java.io.File translatedFile) {
+        if (translatedFile == null || !translatedFile.isFile() || !playerUiActive()) return;
+        try {
+            String allowed = GeminiSubtitleActivity.getTranslatedDirectory(this).getCanonicalPath()
+                + java.io.File.separator;
+            if (!translatedFile.getCanonicalPath().startsWith(allowed)
+                    || !translatedFile.getName().toLowerCase(Locale.ROOT).endsWith(".srt")) {
+                say("Hasil terjemahan Gemini tidak valid");
+                return;
+            }
+            subList.removeIf(sc -> "gemini-translated".equals(sc.id));
+            subList.add(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(translatedFile))
+                .setId("gemini-translated").setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                .setLanguage("ind").setLabel("Bahasa Indonesia · Gemini")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build());
+            mediaItem.setSubtitleConfigurations(subList);
+            long position = player.getCurrentPosition();
+            boolean playing = player.getPlayWhenReady();
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
+            playbackGeneration++;
+            player.setMediaItem(mediaItem.build(), position);
+            player.prepare();
+            player.setPlayWhenReady(playing);
+            syncCues = null;
+            App.main.removeCallbacks(syncCheck);
+            say("Subtitle Bahasa Indonesia siap · subtitle asli tetap tersedia");
+        } catch (Exception e) { say("Gagal memasang hasil terjemahan: " + e.getMessage()); }
+    }
+
     @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_ZIMUBABA) {
@@ -3764,6 +3941,14 @@ public class PlayerActivity extends Activity {
         }
         if (req == REQ_SUBTITLE) {
             if (res == RESULT_OK && data != null && data.getData() != null) installLocalSubtitle(data.getData());
+            return;
+        }
+        if (req == REQ_GEMINI_TRANSLATE) {
+            if (res == RESULT_OK && data != null) {
+                String path = data.getStringExtra(GeminiSubtitleActivity.RESULT_FILE);
+                if (path != null) installGeminiTranslatedSubtitle(new java.io.File(path));
+                else say("File hasil terjemahan tidak ditemukan");
+            }
             return;
         }
         if (req != REQ_CAST || !playerUiActive() || castRequest != remoteCastRequest
