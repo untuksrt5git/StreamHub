@@ -1624,6 +1624,7 @@ public class PlayerActivity extends Activity {
         player = new ExoPlayer.Builder(this, renderers.setEnableDecoderFallback(true).setMediaCodecSelector(PlayerActivity::decoders))
             .setMediaSourceFactory(mediaSourceFactory).setHandleAudioBecomingNoisy(true)
             .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder().setTargetBufferBytes(PlayerStats.bufferBytes(Runtime.getRuntime().maxMemory())).build()).build();
+        xdramaDiag("player-created generation=" + playbackGeneration);
         player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
         player.setVideoSurfaceView(surface);
@@ -1644,6 +1645,10 @@ public class PlayerActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                xdramaDiag("player-state state=" + playbackStateName(s)
+                    + " playWhenReady=" + listenerPlayer.getPlayWhenReady()
+                    + " isPlaying=" + listenerPlayer.isPlaying()
+                    + " generation=" + playbackGeneration);
                 final int eventGeneration = playbackGeneration;
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
                 if (spinner != null) spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
@@ -1662,11 +1667,16 @@ public class PlayerActivity extends Activity {
             // Play and pause by the user (not buffering) go to Simkl; leaving the player sends the stop
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                xdramaDiag("player-playWhenReady value=" + play + " reason=" + reason
+                    + " state=" + playbackStateName(listenerPlayer.getPlaybackState())
+                    + " generation=" + playbackGeneration);
                 if (scrobbled) scrobble(play ? "start" : "pause");
             }
 
             @Override public void onIsPlayingChanged(boolean playing) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                xdramaDiag("player-isPlaying value=" + playing + " state="
+                    + playbackStateName(listenerPlayer.getPlaybackState()) + " generation=" + playbackGeneration);
                 update();
                 updatePip();
                 if (playing) hideAt = System.currentTimeMillis() + 3500; else showControls();
@@ -1705,6 +1715,9 @@ public class PlayerActivity extends Activity {
 
             @Override public void onPlayerError(PlaybackException e) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                xdramaDiag("player-error code=" + e.getErrorCodeName()
+                    + " errorCode=" + e.errorCode + " state=" + playbackStateName(listenerPlayer.getPlaybackState())
+                    + " generation=" + playbackGeneration);
                 if (reconnect(e)) return;
                 // Some Nuvio providers expose an extension-labeled endpoint whose bytes are not
                 // a valid MP4/known container. Fall back once to StreamHub's embedded WebView
@@ -1937,8 +1950,11 @@ public class PlayerActivity extends Activity {
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
+        xdramaDiag("media-set source=initial hasPosition=" + (at != null && at > 10000)
+            + " generation=" + playbackGeneration);
         if (at != null && at > 10000) player.setMediaItem(item.build(), at);
         else player.setMediaItem(item.build());
+        xdramaDiag("player-prepare source=initial generation=" + playbackGeneration);
         player.prepare();
         player.play();
         // Establish this playback as the active history entry once, not on every progress tick.
@@ -2134,6 +2150,21 @@ public class PlayerActivity extends Activity {
         update();
     }
 
+    private void xdramaDiag(String detail) {
+        if (getIntent() != null && getIntent().getBooleanExtra("xdramaDiagnostic", false))
+            PublicMediaDataSource.recordXDramaDiagnostic("event=player " + detail);
+    }
+
+    private static String playbackStateName(int state) {
+        switch (state) {
+            case Player.STATE_IDLE: return "STATE_IDLE";
+            case Player.STATE_BUFFERING: return "STATE_BUFFERING";
+            case Player.STATE_READY: return "STATE_READY";
+            case Player.STATE_ENDED: return "STATE_ENDED";
+            default: return "STATE_" + state;
+        }
+    }
+
     void say(String s) {
         say(s, 1200);
     }
@@ -2166,8 +2197,14 @@ public class PlayerActivity extends Activity {
         App.main.postDelayed(() -> {
             if (isFinishing() || isDestroyed() || offScreen || player == null
                     || player != expectedPlayer || playbackGeneration != expectedGeneration) return;
+            xdramaDiag("player-retry attempt=" + retries + " behindLive=" + behind
+                + " generation=" + playbackGeneration);
             if (behind) player.seekToDefaultPosition();
-            else player.setMediaItem(mediaItem.build());
+            else {
+                xdramaDiag("media-set source=reconnect generation=" + playbackGeneration);
+                player.setMediaItem(mediaItem.build());
+            }
+            xdramaDiag("player-prepare source=reconnect generation=" + playbackGeneration);
             player.prepare();
             player.play();
         }, wait);
@@ -4021,7 +4058,11 @@ public class PlayerActivity extends Activity {
         App.main.removeCallbacks(hideNotice);
         if (booster != null) { booster.release(); booster = null; }
         if (voices != null) { voices.release(); voices = null; }
-        if (player != null) { player.release(); player = null; }
+        if (player != null) {
+            xdramaDiag("player-release generation=" + playbackGeneration);
+            player.release();
+            player = null;
+        }
         if (previousProxy != null) ProxySelector.setDefault(previousProxy);
         super.onDestroy();
     }
