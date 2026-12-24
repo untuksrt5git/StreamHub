@@ -9,7 +9,10 @@
     var events = [];
     var requests = [];
     var MAX_ITEMS = 16;
-    events.push({ type: 'probe-start', detail: 'AbyssPlayer frame instrumentation active' });
+    function eventTime() {
+      return { atEpochMs: Date.now(), frameElapsedMs: Math.round(performance.now()) };
+    }
+    events.push(Object.assign({ type: 'probe-start', detail: 'AbyssPlayer frame instrumentation active' }, eventTime()));
 
     function safeUrl(value) {
       try {
@@ -24,7 +27,7 @@
 
     function add(list, item) {
       if (list.length >= MAX_ITEMS) list.shift();
-      list.push(item);
+      list.push(Object.assign(eventTime(), item));
     }
 
     function noteEvent(type, detail) {
@@ -184,6 +187,8 @@
       try {
         var data = {
           delayMs: delay,
+          capturedAtEpochMs: Date.now(),
+          frameElapsedMs: Math.round(performance.now()),
           videoCount: document.querySelectorAll('video').length,
           mediaSourceAvailable: typeof MediaSource !== 'undefined',
           videos: videoSnapshot(),
