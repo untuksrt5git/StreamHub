@@ -202,6 +202,7 @@ public class WebActivity extends Activity {
     private volatile boolean xdramaDiagPage;
     private final Object xdramaDiagLock = new Object();
     private final StringBuilder xdramaDiagReport = new StringBuilder();
+    private String xdramaFrameLatest = "";
     private boolean xdramaDiagReportShown;
     volatile boolean resumed, destroying;
     volatile int episodeRequestGeneration, navigationGeneration;
@@ -741,6 +742,7 @@ public class WebActivity extends Activity {
                     xdramaDiagRequestCount = 0;
                     xdramaDiagReportShown = false;
                     xdramaDiagReport.setLength(0);
+                    xdramaFrameLatest = "";
                     if (xdramaDiagPage) xdramaDiagReport.append("StreamHub XDrama diagnostic report\nPage: ")
                         .append(xdramaSafePath(url)).append("\n\n");
                 }
@@ -1054,6 +1056,14 @@ public class WebActivity extends Activity {
                     || host.toLowerCase(java.util.Locale.ROOT).endsWith(".abyssplayer.com"))) return;
             JSONObject data = new JSONObject(payload);
             JSONArray videos = data.optJSONArray("videos");
+            if (data.optBoolean("heartbeat", false)) {
+                String latest = "capturedAtEpochMs=" + data.optLong("capturedAtEpochMs", 0)
+                    + " frameElapsedMs=" + data.optLong("frameElapsedMs", -1)
+                    + " videoCount=" + data.optInt("videoCount", -1)
+                    + " videos=" + (videos == null ? "[]" : videos.toString());
+                synchronized (xdramaDiagLock) { xdramaFrameLatest = latest; }
+                return;
+            }
             JSONArray events = data.optJSONArray("events");
             JSONArray requests = data.optJSONArray("requests");
             String line = "iframeProbe delayMs=" + data.optInt("delayMs", -1)
@@ -2964,6 +2974,12 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(capture);
         capture.run();
         super.onPause();
+        if (xdramaDiagPage) {
+            synchronized (xdramaDiagLock) {
+                if (!xdramaFrameLatest.isEmpty())
+                    appendXDramaReportLocked("iframeStatusAtHandoff " + xdramaFrameLatest);
+            }
+        }
         web.onPause();
         web.pauseTimers();       // a page that isn't on screen must not keep running its scripts and ads
         CookieManager.getInstance().flush();
