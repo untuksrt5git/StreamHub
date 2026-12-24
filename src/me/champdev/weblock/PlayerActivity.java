@@ -1643,6 +1643,19 @@ public class PlayerActivity extends Activity {
         player.addAnalyticsListener(stats);
         final ExoPlayer listenerPlayer = player;
         player.addListener(new Player.Listener() {
+            @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                if (!currentPlayerUi(listenerPlayer)) return;
+                String mediaHost = "unknown";
+                try {
+                    if (item != null && item.localConfiguration != null
+                            && item.localConfiguration.uri != null
+                            && item.localConfiguration.uri.getHost() != null)
+                        mediaHost = item.localConfiguration.uri.getHost().toLowerCase(Locale.ROOT);
+                } catch (Exception ignored) { }
+                xdramaDiag("media-transition host=" + mediaHost + " reason=" + reason
+                    + " generation=" + playbackGeneration);
+            }
+
             @Override public void onPlaybackStateChanged(int s) {
                 if (!currentPlayerUi(listenerPlayer)) return;
                 xdramaDiag("player-state state=" + playbackStateName(s)
@@ -3234,7 +3247,9 @@ public class PlayerActivity extends Activity {
                 player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
                 playbackGeneration++;
+                xdramaDiag("media-set source=addon-subtitle-reload generation=" + playbackGeneration);
                 player.setMediaItem(mediaItem.build(), position);
+                xdramaDiag("player-prepare source=addon-subtitle-reload generation=" + playbackGeneration);
                 player.prepare();
                 player.setPlayWhenReady(playing);
                 say("Subtitle berhasil dimuat: " + local.size() + (failed.isEmpty() ? "" : " · gagal " + failed.size()));
@@ -3449,7 +3464,9 @@ public class PlayerActivity extends Activity {
         boolean playing = player.getPlayWhenReady();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
         playbackGeneration++;
+        xdramaDiag("media-set source=subtitle-install generation=" + playbackGeneration);
         player.setMediaItem(mediaItem.build(), pos);
+        xdramaDiag("player-prepare source=subtitle-install generation=" + playbackGeneration);
         player.prepare();
         player.setPlayWhenReady(playing);
         say(App.t(R.string.player_subs_lang, Subs.language(sub.lang)));
@@ -3846,7 +3863,9 @@ public class PlayerActivity extends Activity {
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
                     playbackGeneration++;
+                    xdramaDiag("media-set source=local-subtitle generation=" + playbackGeneration);
                     player.setMediaItem(mediaItem.build(), pos);
+                    xdramaDiag("player-prepare source=local-subtitle generation=" + playbackGeneration);
                     player.prepare();
                     player.setPlayWhenReady(playing);
                     syncCues = null;
@@ -3947,7 +3966,9 @@ public class PlayerActivity extends Activity {
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
             playbackGeneration++;
+            xdramaDiag("media-set source=translated-subtitle generation=" + playbackGeneration);
             player.setMediaItem(mediaItem.build(), position);
+            xdramaDiag("player-prepare source=translated-subtitle generation=" + playbackGeneration);
             player.prepare();
             player.setPlayWhenReady(playing);
             syncCues = null;
