@@ -1758,7 +1758,7 @@ public class WebActivity extends Activity {
                         headers.put("Origin", page.getScheme() + "://" + page.getAuthority());
                     } catch (Exception ignored) { }
                 }
-                source = new PublicMediaDataSource.Factory(WebActivity.this, request.ua, headers).createDataSource();
+                source = new PublicMediaDataSource.Factory(WebActivity.this, request.ua, headers, false).createDataSource();
                 androidx.media3.datasource.DataSpec spec = new androidx.media3.datasource.DataSpec.Builder()
                     .setUri(Uri.parse(request.url)).setHttpRequestHeaders(headers).build();
                 source.open(spec);
