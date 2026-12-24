@@ -33,6 +33,10 @@ final class PublicMediaDataSource implements DataSource {
     private long bytesRemaining = C.LENGTH_UNSET;
     private static final String TAG = "StreamHubMedia";
     private static final Object XDRAMA_DIAG_LOCK = new Object();
+    private static final java.util.concurrent.atomic.AtomicLong XDRAMA_DIAG_SEQ =
+        new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong XDRAMA_REQUEST_SEQ =
+        new java.util.concurrent.atomic.AtomicLong();
     private final boolean xdramaDiagnostic;
 
     PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers, boolean xdramaDiagnostic) {
@@ -69,6 +73,7 @@ final class PublicMediaDataSource implements DataSource {
             + " range=" + rangeLabel(spec));
         int method = spec.httpMethod;
         byte[] body = spec.httpBody;
+        final long xdramaRequestId = xdramaDiagnostic ? XDRAMA_REQUEST_SEQ.incrementAndGet() : 0;
         for (int hop = 0; ; hop++) {
             try {
                 java.net.Proxy mediaProxy = Warp.proxyFor(target.getHost());
@@ -107,7 +112,7 @@ final class PublicMediaDataSource implements DataSource {
                 // Record only whether browser-context headers reached the outgoing connection.
                 // Never log their values: Referer/Origin and other headers can carry session data.
                 if (xdramaDiagnostic) {
-                    recordXDramaDiagnostic("request method=" + connection.getRequestMethod()
+                    recordXDramaDiagnostic("requestId=" + xdramaRequestId + " event=request method=" + connection.getRequestMethod()
                         + " host=" + safeHost(target) + " path=" + safePath(target)
                         + " range=" + hasRequestHeader(connection, "Range")
                         + " position=" + spec.position
@@ -135,7 +140,7 @@ final class PublicMediaDataSource implements DataSource {
                 }
                 int status = connection.getResponseCode();
                 if (xdramaDiagnostic) {
-                    recordXDramaDiagnostic("response method=" + connection.getRequestMethod()
+                    recordXDramaDiagnostic("requestId=" + xdramaRequestId + " event=response method=" + connection.getRequestMethod()
                         + " host=" + safeHost(target) + " path=" + safePath(target)
                         + " status=" + status
                         + " contentType=" + safeHeader(connection.getHeaderField("Content-Type"))
@@ -212,13 +217,16 @@ final class PublicMediaDataSource implements DataSource {
         }
     }
 
-    private void recordXDramaDiagnostic(String line) {
+    static void recordXDramaDiagnostic(String line) {
+        long seq = XDRAMA_DIAG_SEQ.incrementAndGet();
+        String entry = "seq=" + seq + " wallMs=" + System.currentTimeMillis()
+            + " elapsedMs=" + android.os.SystemClock.elapsedRealtime() + " " + line;
         synchronized (XDRAMA_DIAG_LOCK) {
             String previous = App.prefs.getString("xdrama_native_diag", "");
             if (previous.length() > 7000) previous = previous.substring(previous.length() - 7000);
-            App.prefs.edit().putString("xdrama_native_diag", previous + line + "\n").apply();
+            App.prefs.edit().putString("xdrama_native_diag", previous + entry + "\n").apply();
         }
-        Log.i("XDramaDiag", "native " + line);
+        Log.i("XDramaDiag", entry);
     }
 
     private static String safePath(URL url) {
