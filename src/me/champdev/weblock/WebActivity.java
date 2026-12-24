@@ -2370,11 +2370,18 @@ public class WebActivity extends Activity {
         if (req == REQ_PLAY) {
             if (xdramaDiagPage) {
                 String nativeReport = App.prefs.getString("xdrama_native_diag", "");
+                boolean addedNativeReport = nativeReport != null && !nativeReport.trim().isEmpty();
                 synchronized (xdramaDiagLock) {
-                    if (nativeReport != null && !nativeReport.trim().isEmpty())
+                    if (addedNativeReport) {
                         appendXDramaReportLocked("nativePlayerRequests\n" + nativeReport);
-                    else appendXDramaReportLocked("nativePlayerRequests: no request diagnostics captured");
+                        // The first page-only report may already have been shown before handoff.
+                        // Reopen it once so the native 403 details are available to copy.
+                        xdramaDiagReportShown = false;
+                    } else {
+                        appendXDramaReportLocked("nativePlayerRequests: no request diagnostics captured");
+                    }
                 }
+                if (addedNativeReport) showXDramaDiagnosticReport();
             }
             if (!webCallbackActive(web) || !awaitingPlayerResult) return;
             pendingPlayerResult = true;
