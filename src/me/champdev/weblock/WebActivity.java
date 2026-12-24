@@ -198,6 +198,7 @@ public class WebActivity extends Activity {
     String spatnav;
     Pointer pointer;
     final Sniffer sniffer = new Sniffer(this::onSeen, this::onStream);
+    private int xdramaDiagNavigation = -1, xdramaDiagRequestCount;
     volatile boolean resumed, destroying;
     volatile int episodeRequestGeneration, navigationGeneration;
     String bridgeToken = "", bridgeUrl = "";
@@ -698,6 +699,7 @@ public class WebActivity extends Activity {
                 final int requestEpisode = episodeRequestGeneration;
                 final int requestSnifferGeneration = sniffer.generation();
                 String requestUrl = r.getUrl().toString();
+                logXDramaRequest(v, r);
                 String requestScheme = String.valueOf(r.getUrl().getScheme()).toLowerCase(java.util.Locale.ROOT);
                 if (requestScheme.equals("http") || requestScheme.equals("https")) {
                     try { NuvioNetworkGuard.validate(new java.net.URL(requestUrl)); }
@@ -729,6 +731,8 @@ public class WebActivity extends Activity {
                 handoffWaiting = false;
                 disposePopupProbes();
                 navigationGeneration++;
+                xdramaDiagNavigation = -1;
+                xdramaDiagRequestCount = 0;
                 pageReady = false;
                 deferredPageFinished = false;
                 deferredPageFinishedUrl = null;
@@ -953,6 +957,97 @@ public class WebActivity extends Activity {
     private void cancelPageActionCallbacks() {
         for (PageAction callback : new ArrayList<>(pageActionCallbacks)) callback.cancel();
         pageActionCallbacks.clear();
+    }
+
+
+    // XDrama-only observation. This deliberately records no query strings, cookies, authorization,
+    // request bodies, or response contents, and never changes the request/response path.
+    private static boolean isXDramaUrl(String value) {
+        try {
+            String host = Uri.parse(value).getHost();
+            return host != null && (host.equalsIgnoreCase("xdrama.stream")
+                || host.toLowerCase(java.util.Locale.ROOT).endsWith(".xdrama.stream"));
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static String xdramaSafePath(String value) {
+        try {
+            String path = Uri.parse(value).getEncodedPath();
+            if (path == null || path.isEmpty()) return "/";
+            String[] parts = path.split("/");
+            StringBuilder safe = new StringBuilder();
+            for (String part : parts) {
+                safe.append('/');
+                if (part.length() > 72 || part.matches("(?i)[a-f0-9]{24,}")
+                        || part.matches("[A-Za-z0-9_-]{48,}")) safe.append("{redacted}");
+                else safe.append(part);
+            }
+            return safe.length() > 240 ? safe.substring(0, 240) : safe.toString();
+        } catch (Exception ignored) { return "/"; }
+    }
+
+    private static String xdramaHeader(Map<String, String> headers, String name, int max) {
+        if (headers == null) return "";
+        String value = null;
+        for (Map.Entry<String, String> entry : headers.entrySet())
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) { value = entry.getValue(); break; }
+        if (value == null) return "";
+        value = value.replaceAll("[^A-Za-z0-9_.,; */=:+-]", "");
+        return value.length() > max ? value.substring(0, max) : value;
+    }
+
+    private void logXDramaRequest(WebView view, WebResourceRequest request) {
+        if (view == null || request == null || !isXDramaUrl(view.getUrl())) return;
+        int number = ++xdramaDiagRequestCount;
+        if (number > 160) return;
+        Uri uri = request.getUrl();
+        Map<String, String> headers = request.getRequestHeaders();
+        String refererHost = "";
+        try { refererHost = Uri.parse(xdramaHeader(headers, "Referer", 512)).getHost(); }
+        catch (Exception ignored) { }
+        android.util.Log.i("XDramaDiag", "request#" + number
+            + " method=" + request.getMethod()
+            + " mainFrame=" + request.isForMainFrame()
+            + " host=" + String.valueOf(uri.getHost())
+            + " path=" + xdramaSafePath(uri.toString())
+            + " accept=" + xdramaHeader(headers, "Accept", 120)
+            + " fetchDest=" + xdramaHeader(headers, "Sec-Fetch-Dest", 32)
+            + " range=" + (!xdramaHeader(headers, "Range", 80).isEmpty())
+            + " refererHost=" + String.valueOf(refererHost));
+    }
+
+    private static final String XDRAMA_SNAPSHOT =
+        "(function(){try{" +
+        "function clean(u){try{var x=new URL(u,location.href);var p=x.pathname.split('/').map(function(s){return s.length>72?'[redacted]':s}).join('/');return x.protocol+'//'+x.host+p}catch(e){return String(u||'').split(/[?#]/)[0].slice(0,180)}}" +
+        "var videos=[].slice.call(document.querySelectorAll('video')).slice(0,8).map(function(v){var o=v.srcObject;return{" +
+        "src:clean(v.getAttribute('src')||''),currentSrc:clean(v.currentSrc||''),srcScheme:(v.currentSrc||v.src||'').split(':')[0]," +
+        "srcObject:o?(o.constructor&&o.constructor.name||'object'):'none',readyState:v.readyState,networkState:v.networkState," +
+        "paused:v.paused,ended:v.ended,duration:isFinite(v.duration)?Math.round(v.duration):null," +
+        "width:v.videoWidth,height:v.videoHeight,error:v.error?v.error.code:0," +
+        "canHls:v.canPlayType('application/vnd.apple.mpegurl'),canDash:v.canPlayType('application/dash+xml'),canMp4:v.canPlayType('video/mp4')}" +
+        "});" +
+        "var frames=[].slice.call(document.querySelectorAll('iframe')).slice(0,12).map(function(f){return{src:clean(f.src||''),title:(f.title||'').slice(0,80),width:Math.round(f.getBoundingClientRect().width),height:Math.round(f.getBoundingClientRect().height)}});" +
+        "var resources=[];try{resources=performance.getEntriesByType('resource').filter(function(e){var p='';try{p=new URL(e.name).pathname}catch(x){}return /\\.(m3u8|mpd|mp4|m4s|ts|m4v|webm|flv)(?:$|\\/)/i.test(p)||/(stream|video|media|manifest|playlist|source|segment)/i.test(p)||e.initiatorType==='video'||e.initiatorType==='iframe'}).slice(-40).map(function(e){var status=typeof e.responseStatus==='number'?e.responseStatus:null;return{url:clean(e.name),initiator:e.initiatorType||'',duration:Math.round(e.duration||0),responseStatus:status}})}catch(x){}" +
+        "return JSON.stringify({page:clean(location.href),title:(document.title||'').slice(0,120),videoCount:document.querySelectorAll('video').length,iframeCount:document.querySelectorAll('iframe').length," +
+        "mediaSourceAvailable:typeof MediaSource!=='undefined',mediaSourceIsTypeSupported:typeof MediaSource!=='undefined'&&typeof MediaSource.isTypeSupported==='function'," +
+        "videos:videos,frames:frames,mediaResources:resources})" +
+        "}catch(e){return JSON.stringify({snapshotError:String(e).slice(0,160)})}})()";
+
+    private void scheduleXDramaDiagnostics(WebView expectedWeb, String url, int expectedNavigation, int expectedEpisode) {
+        if (!isXDramaUrl(url) || xdramaDiagNavigation == expectedNavigation) return;
+        xdramaDiagNavigation = expectedNavigation;
+        android.util.Log.i("XDramaDiag", "page host=" + Uri.parse(url).getHost()
+            + " path=" + xdramaSafePath(url) + " observation=started");
+        for (long delay : new long[]{2500L, 8000L, 20000L}) {
+            postPageAction(expectedWeb, expectedNavigation, expectedEpisode, url, delay, () -> {
+                expectedWeb.evaluateJavascript(XDRAMA_SNAPSHOT, result -> {
+                    if (!webCallbackActive(expectedWeb) || navigationGeneration != expectedNavigation
+                            || episodeRequestGeneration != expectedEpisode
+                            || !java.util.Objects.equals(url, expectedWeb.getUrl())) return;
+                    android.util.Log.i("XDramaDiag", "snapshot delayMs=" + delay + " data=" + result);
+                });
+            }, null);
+        }
     }
 
     // A stream started on the page: hand it to the native player unless the user turned that off
@@ -2587,6 +2682,7 @@ public class WebActivity extends Activity {
         if (!resumed || !webCallbackActive(expectedWeb) || !isCurrentPage(expectedWeb, url, expectedNavigation)
                 || episodeRequestGeneration != expectedEpisodeRequest) return;
         pageReady = true;
+        scheduleXDramaDiagnostics(expectedWeb, url, expectedNavigation, expectedEpisodeRequest);
         if (urlBar != null) urlBar.setText(url);
         if (pageError) { resumePendingEpisode(); return; }
         cloudflareCheck(expectedWeb);
