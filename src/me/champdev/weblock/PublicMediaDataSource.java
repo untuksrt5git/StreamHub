@@ -226,7 +226,7 @@ final class PublicMediaDataSource implements DataSource {
         StringBuilder out = new StringBuilder();
         for (String part : url.getPath().split("/")) {
             out.append('/');
-            if (part.length() > 72 || part.matches("(?i)[a-f0-9]{24,}") || part.matches("[A-Za-z0-9_-]{48,}"))
+            if (part.matches("\\d{10,}") || part.matches("[A-Za-z0-9_-]{8,}") || part.length() > 72)
                 out.append("{redacted}");
             else out.append(part.replaceAll("[^A-Za-z0-9._~-]", ""));
         }
