@@ -31,7 +31,36 @@
     }
 
     function noteEvent(type, detail) {
-      add(events, { type: String(type).slice(0, 48), detail: String(detail || '').slice(0, 180) });
+      add(events, { type: String(type).slice(0, 48), detail: String(detail || '').slice(0, 520) });
+    }
+
+    function isSettingsTarget(target) {
+      try {
+        var node = target;
+        for (var depth = 0; node && depth < 6; depth++, node = node.parentElement) {
+          var cls = typeof node.className === 'string' ? node.className : '';
+          var label = (node.getAttribute && (node.getAttribute('aria-label') || node.getAttribute('title'))) || '';
+          if (/vjs-settings-button/i.test(cls) || /settings/i.test(label)) return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    function syntheticOriginStack() {
+      try {
+        var raw = String((new Error()).stack || '');
+        var lines = raw.split('\\n').slice(1);
+        var useful = [];
+        for (var i = 0; i < lines.length && useful.length < 4; i++) {
+          var line = lines[i].trim();
+          if (!line || /syntheticOriginStack|document\\.addEventListener/.test(line)) continue;
+          line = line.replace(/https?:\\/\\/[^\\s)]+/g, function (url) {
+            return url.split(/[?#]/)[0];
+          });
+          useful.push(line.slice(0, 140));
+        }
+        return useful.length ? useful.join(' <- ').slice(0, 300) : 'stack unavailable';
+      } catch (e) { return 'stack unavailable'; }
     }
 
     function noteRequest(type, method, url) {
@@ -138,6 +167,13 @@
         var detail = 'trusted=' + !!event.isTrusted + ',' + targetLabel(event.target);
         if (event.pointerType) detail += ',pointer=' + String(event.pointerType).slice(0, 12);
         if (event.key) detail += ',key=' + String(event.key).slice(0, 16);
+        // Capture origin only for the synthetic Escape/Settings events under investigation.
+        // This observer never dispatches, cancels, or suppresses page events.
+        var relevantSynthetic = !event.isTrusted
+          && ((type === 'keydown' && String(event.key || '').toLowerCase() === 'escape')
+            || ((type === 'pointerdown' || type === 'pointerup' || type === 'click')
+              && isSettingsTarget(event.target)));
+        if (relevantSynthetic) detail += ',origin=' + syntheticOriginStack();
         noteEvent('ui-' + type, detail);
       }, true);
     });

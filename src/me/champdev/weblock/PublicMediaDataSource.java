@@ -37,6 +37,8 @@ final class PublicMediaDataSource implements DataSource {
         new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong XDRAMA_REQUEST_SEQ =
         new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong XDRAMA_LAST_OPEN_ELAPSED =
+        new java.util.concurrent.atomic.AtomicLong();
     private final boolean xdramaDiagnostic;
 
     PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers, boolean xdramaDiagnostic) {
@@ -74,6 +76,12 @@ final class PublicMediaDataSource implements DataSource {
         int method = spec.httpMethod;
         byte[] body = spec.httpBody;
         final long xdramaRequestId = xdramaDiagnostic ? XDRAMA_REQUEST_SEQ.incrementAndGet() : 0;
+        final long xdramaOpenElapsed = xdramaDiagnostic ? android.os.SystemClock.elapsedRealtime() : 0;
+        final long xdramaPreviousOpenElapsed = xdramaDiagnostic
+            ? XDRAMA_LAST_OPEN_ELAPSED.getAndSet(xdramaOpenElapsed) : 0;
+        final long xdramaRetryGapMs = !xdramaDiagnostic || xdramaPreviousOpenElapsed == 0
+            ? -1 : Math.max(0, xdramaOpenElapsed - xdramaPreviousOpenElapsed);
+        final String xdramaCaller = xdramaDiagnostic ? xdramaCallerSummary() : "";
         for (int hop = 0; ; hop++) {
             try {
                 java.net.Proxy mediaProxy = Warp.proxyFor(target.getHost());
@@ -112,7 +120,10 @@ final class PublicMediaDataSource implements DataSource {
                 // Record only whether browser-context headers reached the outgoing connection.
                 // Never log their values: Referer/Origin and other headers can carry session data.
                 if (xdramaDiagnostic) {
-                    recordXDramaDiagnostic("requestId=" + xdramaRequestId + " event=request method=" + connection.getRequestMethod()
+                    recordXDramaDiagnostic("requestId=" + xdramaRequestId + " event=request"
+                        + " dataSource=PublicMediaDataSource caller=" + xdramaCaller
+                        + " retryGapMs=" + xdramaRetryGapMs
+                        + " method=" + connection.getRequestMethod()
                         + " host=" + safeHost(target) + " path=" + safePath(target)
                         + " range=" + hasRequestHeader(connection, "Range")
                         + " position=" + spec.position
@@ -214,6 +225,29 @@ final class PublicMediaDataSource implements DataSource {
                 closeQuietly();
                 throw new IOException("Unable to open public media source", e);
             }
+        }
+    }
+
+    // Identify the Media3 load component that entered this data-source open. Class names only:
+    // no URLs, request values, headers, or credentials are taken from stack frames.
+    private static String xdramaCallerSummary() {
+        try {
+            StackTraceElement[] frames = Thread.currentThread().getStackTrace();
+            StringBuilder out = new StringBuilder();
+            int kept = 0;
+            for (StackTraceElement frame : frames) {
+                String name = frame.getClassName();
+                if (name == null || name.equals(Thread.class.getName())
+                        || name.equals(PublicMediaDataSource.class.getName())) continue;
+                if (!(name.startsWith("androidx.media3.")
+                        || name.startsWith("me.champdev.weblock."))) continue;
+                if (out.length() > 0) out.append(">");
+                out.append(name.replaceAll("[^A-Za-z0-9_.$]", ""));
+                if (++kept >= 5) break;
+            }
+            return out.length() == 0 ? "stack-unavailable" : out.toString();
+        } catch (Exception ignored) {
+            return "stack-unavailable";
         }
     }
 
