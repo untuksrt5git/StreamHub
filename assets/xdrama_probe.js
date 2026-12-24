@@ -204,6 +204,35 @@
       } catch (e) {}
     }
 
+    function sendHeartbeat() {
+      try {
+        var videos = videoSnapshot().map(function (v) {
+          return {
+            paused: v.paused,
+            ended: v.ended,
+            readyState: v.readyState,
+            networkState: v.networkState,
+            duration: v.duration,
+            error: v.error
+          };
+        });
+        var data = {
+          heartbeat: true,
+          capturedAtEpochMs: Date.now(),
+          frameElapsedMs: Math.round(performance.now()),
+          videoCount: document.querySelectorAll('video').length,
+          videos: videos
+        };
+        parent.postMessage({
+          __streamhubBridge: 1,
+          name: 'xdramaFrame',
+          args: [safeUrl(location.href), JSON.stringify(data)]
+        }, '*');
+      } catch (e) {}
+    }
+
+    sendHeartbeat();
+    setInterval(sendHeartbeat, 1000);
     setTimeout(function () { sendSnapshot(3000); }, 3000);
     setTimeout(function () { sendSnapshot(9000); }, 9000);
     setTimeout(function () { sendSnapshot(17000); }, 17000);
