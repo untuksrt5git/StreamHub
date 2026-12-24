@@ -73,12 +73,26 @@
     } catch (e) { noteEvent('mse-hook-error', e && e.name); }
 
     try {
+      if (window.SourceBuffer && SourceBuffer.prototype.appendBuffer) {
+        var originalAppendBuffer = SourceBuffer.prototype.appendBuffer;
+        SourceBuffer.prototype.appendBuffer = function (buffer) {
+          try { noteEvent('appendBuffer', 'bytes=' + (buffer && buffer.byteLength || 0)); } catch (e) {}
+          return originalAppendBuffer.apply(this, arguments);
+        };
+      }
+    } catch (e) { noteEvent('source-buffer-hook-error', e && e.name); }
+
+    try {
       if (window.URL && URL.createObjectURL) {
         var originalCreateObjectURL = URL.createObjectURL;
         URL.createObjectURL = function (object) {
           try {
-            if (window.MediaSource && object instanceof MediaSource)
+            if (window.MediaSource && object instanceof MediaSource) {
               noteEvent('createObjectURL', 'MediaSource -> blob:');
+              object.addEventListener('sourceopen', function () { noteEvent('mediaSource', 'sourceopen'); });
+              object.addEventListener('sourceended', function () { noteEvent('mediaSource', 'sourceended'); });
+              object.addEventListener('sourceclose', function () { noteEvent('mediaSource', 'sourceclose'); });
+            }
           } catch (e) {}
           return originalCreateObjectURL.apply(this, arguments);
         };
@@ -124,6 +138,22 @@
           noteRequest('resource:' + (entry.initiatorType || 'unknown'), '', entry.name);
         }
       });
+    } catch (e) {}
+
+    try {
+      if (window.PerformanceObserver) {
+        var observer = new PerformanceObserver(function (list) {
+          list.getEntries().forEach(function (entry) {
+            var path = '';
+            try { path = new URL(entry.name).pathname; } catch (e) {}
+            if (/\\.(m3u8|mpd|mp4|m4s|ts|m4v|webm|flv)(?:$|\\/)/i.test(path)
+                || /(stream|video|media|manifest|playlist|segment)/i.test(path)) {
+              noteRequest('resource:' + (entry.initiatorType || 'unknown'), '', entry.name);
+            }
+          });
+        });
+        observer.observe({ type: 'resource', buffered: true });
+      }
     } catch (e) {}
 
     var sent = {};
