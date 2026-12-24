@@ -1035,7 +1035,7 @@ public class WebActivity extends Activity {
     }
 
     private void appendXDramaReportLocked(String line) {
-        if (xdramaDiagReport.length() < 12000)
+        if (xdramaDiagReport.length() < 18000)
             xdramaDiagReport.append(line).append('\n');
     }
 
@@ -1056,7 +1056,8 @@ public class WebActivity extends Activity {
             JSONArray videos = data.optJSONArray("videos");
             JSONArray events = data.optJSONArray("events");
             JSONArray requests = data.optJSONArray("requests");
-            String line = "iframeProbe frame=" + xdramaSafePath(frameUrl)
+            String line = "iframeProbe delayMs=" + data.optInt("delayMs", -1)
+                + " frame=" + xdramaSafePath(frameUrl)
                 + " videoCount=" + data.optInt("videoCount", -1)
                 + " mediaSourceAvailable=" + data.optBoolean("mediaSourceAvailable", false)
                 + " videos=" + (videos == null ? "[]" : videos.toString())
@@ -2094,7 +2095,7 @@ public class WebActivity extends Activity {
                 case "poster": if (args.length() >= 1) bridge.poster(args.optString(0)); break;
                 case "videoPlaying": bridge.videoPlaying(); break;
                 case "xdramaFrame":
-                    if (args.length >= 2) appendXDramaFrameDiagnostic(args.optString(0), args.optString(1));
+                    if (args.length() >= 2) appendXDramaFrameDiagnostic(args.optString(0), args.optString(1));
                     break;
                 default: break;
             }

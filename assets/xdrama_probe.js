@@ -8,11 +8,13 @@
 
     var events = [];
     var requests = [];
-    var MAX_ITEMS = 24;
+    var MAX_ITEMS = 16;
+    events.push({ type: 'probe-start', detail: 'AbyssPlayer frame instrumentation active' });
 
     function safeUrl(value) {
       try {
         var u = new URL(String(value || ''), location.href);
+        if (u.protocol === 'blob:') return 'blob:';
         var path = u.pathname.split('/').map(function (part) {
           return part.length > 72 ? '[redacted]' : part;
         }).join('/');
