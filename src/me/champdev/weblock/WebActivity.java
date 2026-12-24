@@ -741,8 +741,8 @@ public class WebActivity extends Activity {
                     xdramaDiagRequestCount = 0;
                     xdramaDiagReportShown = false;
                     xdramaDiagReport.setLength(0);
-                    if (xdramaDiagPage) xdramaDiagReport.append("StreamHub XDrama diagnostic report\\nPage: ")
-                        .append(xdramaSafePath(url)).append("\\n\\n");
+                    if (xdramaDiagPage) xdramaDiagReport.append("StreamHub XDrama diagnostic report\nPage: ")
+                        .append(xdramaSafePath(url)).append("\n\n");
                 }
                 pageReady = false;
                 deferredPageFinished = false;
@@ -1035,7 +1035,7 @@ public class WebActivity extends Activity {
 
     private void appendXDramaReportLocked(String line) {
         if (xdramaDiagReport.length() < 12000)
-            xdramaDiagReport.append(line).append('\\n');
+            xdramaDiagReport.append(line).append('\n');
     }
 
     private void appendXDramaSnapshot(long delay, String result) {
