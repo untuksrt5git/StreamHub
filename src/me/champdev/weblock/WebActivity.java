@@ -1079,9 +1079,25 @@ public class WebActivity extends Activity {
         }
         runOnUiThread(() -> {
             if (isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+            TextView reportView = new TextView(WebActivity.this);
+            reportView.setText(report);
+            reportView.setTextIsSelectable(true);
+            reportView.setTextSize(12);
+            reportView.setPadding(
+                (int) (16 * getResources().getDisplayMetrics().density),
+                (int) (12 * getResources().getDisplayMetrics().density),
+                (int) (16 * getResources().getDisplayMetrics().density),
+                (int) (12 * getResources().getDisplayMetrics().density));
+            reportView.setHorizontallyScrolling(false);
+            reportView.setSingleLine(false);
+            android.widget.ScrollView reportScroll = new android.widget.ScrollView(WebActivity.this);
+            reportScroll.setFillViewport(true);
+            reportScroll.addView(reportView, new android.widget.ScrollView.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
             new AlertDialog.Builder(WebActivity.this)
                 .setTitle("Laporan diagnostik XDrama")
-                .setMessage(report)
+                .setView(reportScroll)
                 .setPositiveButton("Salin", (dialog, which) -> {
                     android.content.ClipboardManager clipboard =
                         (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
