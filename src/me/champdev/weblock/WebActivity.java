@@ -199,6 +199,10 @@ public class WebActivity extends Activity {
     Pointer pointer;
     final Sniffer sniffer = new Sniffer(this::onSeen, this::onStream);
     private int xdramaDiagNavigation = -1, xdramaDiagRequestCount;
+    private volatile boolean xdramaDiagPage;
+    private final Object xdramaDiagLock = new Object();
+    private final StringBuilder xdramaDiagReport = new StringBuilder();
+    private boolean xdramaDiagReportShown;
     volatile boolean resumed, destroying;
     volatile int episodeRequestGeneration, navigationGeneration;
     String bridgeToken = "", bridgeUrl = "";
@@ -699,7 +703,7 @@ public class WebActivity extends Activity {
                 final int requestEpisode = episodeRequestGeneration;
                 final int requestSnifferGeneration = sniffer.generation();
                 String requestUrl = r.getUrl().toString();
-                logXDramaRequest(v, r);
+                logXDramaRequest(r);
                 String requestScheme = String.valueOf(r.getUrl().getScheme()).toLowerCase(java.util.Locale.ROOT);
                 if (requestScheme.equals("http") || requestScheme.equals("https")) {
                     try { NuvioNetworkGuard.validate(new java.net.URL(requestUrl)); }
@@ -732,7 +736,14 @@ public class WebActivity extends Activity {
                 disposePopupProbes();
                 navigationGeneration++;
                 xdramaDiagNavigation = -1;
-                xdramaDiagRequestCount = 0;
+                xdramaDiagPage = isXDramaUrl(url);
+                synchronized (xdramaDiagLock) {
+                    xdramaDiagRequestCount = 0;
+                    xdramaDiagReportShown = false;
+                    xdramaDiagReport.setLength(0);
+                    if (xdramaDiagPage) xdramaDiagReport.append("StreamHub XDrama diagnostic report\\nPage: ")
+                        .append(xdramaSafePath(url)).append("\\n\\n");
+                }
                 pageReady = false;
                 deferredPageFinished = false;
                 deferredPageFinishedUrl = null;
@@ -996,24 +1007,72 @@ public class WebActivity extends Activity {
         return value.length() > max ? value.substring(0, max) : value;
     }
 
-    private void logXDramaRequest(WebView view, WebResourceRequest request) {
-        if (view == null || request == null || !isXDramaUrl(view.getUrl())) return;
-        int number = ++xdramaDiagRequestCount;
-        if (number > 160) return;
+    // Called by WebView's request thread: never read WebView state or mutate UI here.
+    private void logXDramaRequest(WebResourceRequest request) {
+        if (request == null || !xdramaDiagPage) return;
         Uri uri = request.getUrl();
         Map<String, String> headers = request.getRequestHeaders();
         String refererHost = "";
         try { refererHost = Uri.parse(xdramaHeader(headers, "Referer", 512)).getHost(); }
         catch (Exception ignored) { }
-        android.util.Log.i("XDramaDiag", "request#" + number
-            + " method=" + request.getMethod()
-            + " mainFrame=" + request.isForMainFrame()
-            + " host=" + String.valueOf(uri.getHost())
-            + " path=" + xdramaSafePath(uri.toString())
-            + " accept=" + xdramaHeader(headers, "Accept", 120)
-            + " fetchDest=" + xdramaHeader(headers, "Sec-Fetch-Dest", 32)
-            + " range=" + (!xdramaHeader(headers, "Range", 80).isEmpty())
-            + " refererHost=" + String.valueOf(refererHost));
+        String line;
+        synchronized (xdramaDiagLock) {
+            int number = ++xdramaDiagRequestCount;
+            if (number > 160) return;
+            line = "request#" + number
+                + " method=" + request.getMethod()
+                + " mainFrame=" + request.isForMainFrame()
+                + " host=" + String.valueOf(uri.getHost())
+                + " path=" + xdramaSafePath(uri.toString())
+                + " accept=" + xdramaHeader(headers, "Accept", 120)
+                + " fetchDest=" + xdramaHeader(headers, "Sec-Fetch-Dest", 32)
+                + " range=" + (!xdramaHeader(headers, "Range", 80).isEmpty())
+                + " refererHost=" + String.valueOf(refererHost);
+            appendXDramaReportLocked(line);
+        }
+        android.util.Log.i("XDramaDiag", line);
+    }
+
+    private void appendXDramaReportLocked(String line) {
+        if (xdramaDiagReport.length() < 12000)
+            xdramaDiagReport.append(line).append('\\n');
+    }
+
+    private void appendXDramaSnapshot(long delay, String result) {
+        synchronized (xdramaDiagLock) {
+            appendXDramaReportLocked("snapshot delayMs=" + delay + " data=" + String.valueOf(result));
+        }
+    }
+
+    private void showXDramaDiagnosticReport() {
+        final String report;
+        synchronized (xdramaDiagLock) {
+            if (xdramaDiagReportShown || !xdramaDiagPage) return;
+            xdramaDiagReportShown = true;
+            report = xdramaDiagReport.toString();
+        }
+        runOnUiThread(() -> {
+            if (isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+            new AlertDialog.Builder(WebActivity.this)
+                .setTitle("Laporan diagnostik XDrama")
+                .setMessage(report)
+                .setPositiveButton("Salin", (dialog, which) -> {
+                    android.content.ClipboardManager clipboard =
+                        (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("XDrama diagnostic report", report));
+                        toast("Laporan diagnostik disalin.");
+                    }
+                })
+                .setNeutralButton("Bagikan", (dialog, which) -> {
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("text/plain");
+                    share.putExtra(Intent.EXTRA_TEXT, report);
+                    startActivity(Intent.createChooser(share, "Bagikan laporan XDrama"));
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+        });
     }
 
     private static final String XDRAMA_SNAPSHOT =
@@ -1044,6 +1103,8 @@ public class WebActivity extends Activity {
                     if (!webCallbackActive(expectedWeb) || navigationGeneration != expectedNavigation
                             || episodeRequestGeneration != expectedEpisode
                             || !java.util.Objects.equals(url, expectedWeb.getUrl())) return;
+                    appendXDramaSnapshot(delay, result);
+                    if (delay == 20000L) showXDramaDiagnosticReport();
                     android.util.Log.i("XDramaDiag", "snapshot delayMs=" + delay + " data=" + result);
                 });
             }, null);
