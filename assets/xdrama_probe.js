@@ -146,7 +146,7 @@
           list.getEntries().forEach(function (entry) {
             var path = '';
             try { path = new URL(entry.name).pathname; } catch (e) {}
-            if (/\\.(m3u8|mpd|mp4|m4s|ts|m4v|webm|flv)(?:$|\\/)/i.test(path)
+            if (/\.(m3u8|mpd|mp4|m4s|ts|m4v|webm|flv)(?:$|\/)/i.test(path)
                 || /(stream|video|media|manifest|playlist|segment)/i.test(path)) {
               noteRequest('resource:' + (entry.initiatorType || 'unknown'), '', entry.name);
             }
