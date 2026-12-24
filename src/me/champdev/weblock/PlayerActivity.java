@@ -1503,6 +1503,9 @@ public class PlayerActivity extends Activity {
         for (String key : new ArrayList<>(headers.keySet())) {
             if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
         }
+        // Keep retry-gap timing scoped to this XDrama player session.
+        if (getIntent().getBooleanExtra("xdramaDiagnostic", false))
+            PublicMediaDataSource.resetXDramaDiagnosticClock();
         // StreamHub's public media transport validates each redirect before handing bytes to Media3.
         DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers,
             getIntent().getBooleanExtra("xdramaDiagnostic", false));

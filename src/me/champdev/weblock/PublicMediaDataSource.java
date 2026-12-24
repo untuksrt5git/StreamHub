@@ -251,6 +251,10 @@ final class PublicMediaDataSource implements DataSource {
         }
     }
 
+    static void resetXDramaDiagnosticClock() {
+        XDRAMA_LAST_OPEN_ELAPSED.set(0);
+    }
+
     static void recordXDramaDiagnostic(String line) {
         long seq = XDRAMA_DIAG_SEQ.incrementAndGet();
         String entry = "seq=" + seq + " wallMs=" + System.currentTimeMillis()

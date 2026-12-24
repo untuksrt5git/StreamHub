@@ -49,12 +49,12 @@
     function syntheticOriginStack() {
       try {
         var raw = String((new Error()).stack || '');
-        var lines = raw.split('\\n').slice(1);
+        var lines = raw.split('\n').slice(1);
         var useful = [];
         for (var i = 0; i < lines.length && useful.length < 4; i++) {
           var line = lines[i].trim();
-          if (!line || /syntheticOriginStack|document\\.addEventListener/.test(line)) continue;
-          line = line.replace(/https?:\\/\\/[^\\s)]+/g, function (url) {
+          if (!line || /syntheticOriginStack|document\.addEventListener/.test(line)) continue;
+          line = line.replace(/https?:\/\/[^\s)]+/g, function (url) {
             return url.split(/[?#]/)[0];
           });
           useful.push(line.slice(0, 140));
