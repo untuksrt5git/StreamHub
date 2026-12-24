@@ -866,8 +866,8 @@ public class WebActivity extends Activity {
         // metadata is disabled on that obsolete provider.
         try {
             String bridgeHook = secureBridge ? WEB_BRIDGE_HOOK : "window.AnantPlay=window.AnantPlay||{};";
-            String frameHook = bridgeHook + "\\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"))
-                + "\\n" + Sites.readAll(getAssets().open("xdrama_probe.js"));
+            String frameHook = bridgeHook + "\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"))
+                + "\n" + Sites.readAll(getAssets().open("xdrama_probe.js"));
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(web, frameHook, Collections.singleton("*"));
             if (subtitleReturnMode() && secureBridge
