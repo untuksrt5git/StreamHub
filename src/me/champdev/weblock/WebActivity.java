@@ -111,7 +111,7 @@ public class WebActivity extends Activity {
         "var bm={__streamhubBridge:1,name:'blobChunk',args:[m.id,m.index,m.total,m.chunk],token:window.__streamhubNativeToken||'',page:location.href};" +
         "try{if(bm.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(bm));}catch(x){}return;}" +
         "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
-        "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
+        "if(['stream','subtitle','html5','xdramaFrame'].indexOf(m.name)<0)return;" +
         "if(window!==top){try{parent.postMessage(m,'*');}catch(x){}return;}" +
         "m.token=window.__streamhubNativeToken||'';m.page=location.href;try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
         "},true);" +
@@ -866,7 +866,8 @@ public class WebActivity extends Activity {
         // metadata is disabled on that obsolete provider.
         try {
             String bridgeHook = secureBridge ? WEB_BRIDGE_HOOK : "window.AnantPlay=window.AnantPlay||{};";
-            String frameHook = bridgeHook + "\\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"));
+            String frameHook = bridgeHook + "\\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"))
+                + "\\n" + Sites.readAll(getAssets().open("xdrama_probe.js"));
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(web, frameHook, Collections.singleton("*"));
             if (subtitleReturnMode() && secureBridge
@@ -1043,6 +1044,30 @@ public class WebActivity extends Activity {
             appendXDramaReportLocked("snapshot delayMs=" + delay + " data=" + String.valueOf(result));
         }
     }
+
+    private void appendXDramaFrameDiagnostic(String frameUrl, String payload) {
+        if (!xdramaDiagPage || frameUrl == null || payload == null || payload.length() > 9000) return;
+        try {
+            Uri frame = Uri.parse(frameUrl);
+            String host = frame.getHost();
+            if (host == null || !(host.equalsIgnoreCase("abyssplayer.com")
+                    || host.toLowerCase(java.util.Locale.ROOT).endsWith(".abyssplayer.com"))) return;
+            JSONObject data = new JSONObject(payload);
+            JSONArray videos = data.optJSONArray("videos");
+            JSONArray events = data.optJSONArray("events");
+            JSONArray requests = data.optJSONArray("requests");
+            String line = "iframeProbe frame=" + xdramaSafePath(frameUrl)
+                + " videoCount=" + data.optInt("videoCount", -1)
+                + " mediaSourceAvailable=" + data.optBoolean("mediaSourceAvailable", false)
+                + " videos=" + (videos == null ? "[]" : videos.toString())
+                + " events=" + (events == null ? "[]" : events.toString())
+                + " requests=" + (requests == null ? "[]" : requests.toString());
+            synchronized (xdramaDiagLock) {
+                if (xdramaDiagPage) appendXDramaReportLocked(line);
+            }
+        } catch (Exception ignored) { }
+    }
+
 
     private void showXDramaDiagnosticReport() {
         final String report;
@@ -2068,6 +2093,9 @@ public class WebActivity extends Activity {
                 case "picked": bridge.picked(); break;
                 case "poster": if (args.length() >= 1) bridge.poster(args.optString(0)); break;
                 case "videoPlaying": bridge.videoPlaying(); break;
+                case "xdramaFrame":
+                    if (args.length >= 2) appendXDramaFrameDiagnostic(args.optString(0), args.optString(1));
+                    break;
                 default: break;
             }
         } catch (Exception ignored) { }

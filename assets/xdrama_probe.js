@@ -1,0 +1,153 @@
+(function () {
+  'use strict';
+  try {
+    var host = String(location.hostname || '').toLowerCase();
+    if (host !== 'abyssplayer.com' && !host.endsWith('.abyssplayer.com')) return;
+    if (window.__streamhubXDramaProbe) return;
+    window.__streamhubXDramaProbe = true;
+
+    var events = [];
+    var requests = [];
+    var MAX_ITEMS = 24;
+
+    function safeUrl(value) {
+      try {
+        var u = new URL(String(value || ''), location.href);
+        var path = u.pathname.split('/').map(function (part) {
+          return part.length > 72 ? '[redacted]' : part;
+        }).join('/');
+        return u.protocol + '//' + u.host + path;
+      } catch (e) { return String(value || '').split(/[?#]/)[0].slice(0, 180); }
+    }
+
+    function add(list, item) {
+      if (list.length >= MAX_ITEMS) list.shift();
+      list.push(item);
+    }
+
+    function noteEvent(type, detail) {
+      add(events, { type: String(type).slice(0, 48), detail: String(detail || '').slice(0, 180) });
+    }
+
+    function noteRequest(type, method, url) {
+      add(requests, { type: type, method: String(method || '').slice(0, 12), url: safeUrl(url) });
+    }
+
+    try {
+      if (typeof window.fetch === 'function') {
+        var originalFetch = window.fetch;
+        window.fetch = function () {
+          try {
+            var input = arguments[0];
+            noteRequest('fetch', arguments[1] && arguments[1].method || 'GET',
+              input && input.url ? input.url : input);
+          } catch (e) {}
+          return originalFetch.apply(this, arguments);
+        };
+      }
+    } catch (e) { noteEvent('fetch-hook-error', e && e.name); }
+
+    try {
+      if (window.XMLHttpRequest && XMLHttpRequest.prototype.open) {
+        var originalOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function (method, url) {
+          try { noteRequest('xhr', method, url); } catch (e) {}
+          return originalOpen.apply(this, arguments);
+        };
+      }
+    } catch (e) { noteEvent('xhr-hook-error', e && e.name); }
+
+    try {
+      if (window.MediaSource && MediaSource.prototype.addSourceBuffer) {
+        var originalAddSourceBuffer = MediaSource.prototype.addSourceBuffer;
+        MediaSource.prototype.addSourceBuffer = function (mime) {
+          noteEvent('addSourceBuffer', String(mime || '').slice(0, 140));
+          return originalAddSourceBuffer.apply(this, arguments);
+        };
+        noteEvent('mediaSource-api', 'available');
+      } else {
+        noteEvent('mediaSource-api', 'unavailable');
+      }
+    } catch (e) { noteEvent('mse-hook-error', e && e.name); }
+
+    try {
+      if (window.URL && URL.createObjectURL) {
+        var originalCreateObjectURL = URL.createObjectURL;
+        URL.createObjectURL = function (object) {
+          try {
+            if (window.MediaSource && object instanceof MediaSource)
+              noteEvent('createObjectURL', 'MediaSource -> blob:');
+          } catch (e) {}
+          return originalCreateObjectURL.apply(this, arguments);
+        };
+      }
+    } catch (e) { noteEvent('object-url-hook-error', e && e.name); }
+
+    function videoSnapshot() {
+      return Array.prototype.slice.call(document.querySelectorAll('video')).slice(0, 6).map(function (v) {
+        var src = v.currentSrc || v.getAttribute('src') || '';
+        return {
+          src: safeUrl(src),
+          srcScheme: String(src).split(':')[0].slice(0, 12),
+          readyState: v.readyState,
+          networkState: v.networkState,
+          paused: v.paused,
+          ended: v.ended,
+          duration: isFinite(v.duration) ? Math.round(v.duration) : null,
+          width: v.videoWidth,
+          height: v.videoHeight,
+          error: v.error ? v.error.code : 0,
+          srcObject: v.srcObject ? (v.srcObject.constructor && v.srcObject.constructor.name || 'object') : 'none'
+        };
+      });
+    }
+
+    ['play', 'playing', 'loadedmetadata', 'canplay', 'waiting', 'stalled', 'error', 'ended'].forEach(function (type) {
+      document.addEventListener(type, function (event) {
+        var target = event.target;
+        if (target && String(target.tagName || '').toLowerCase() === 'video') {
+          noteEvent('video-' + type, 'readyState=' + target.readyState
+            + ',networkState=' + target.networkState + ',error=' + (target.error ? target.error.code : 0));
+        }
+      }, true);
+    });
+
+    try {
+      var entries = performance.getEntriesByType('resource');
+      entries.slice(-80).forEach(function (entry) {
+        var path = '';
+        try { path = new URL(entry.name).pathname; } catch (e) {}
+        if (/\.(m3u8|mpd|mp4|m4s|ts|m4v|webm|flv)(?:$|\/)/i.test(path)
+            || /(stream|video|media|manifest|playlist|segment)/i.test(path)) {
+          noteRequest('resource:' + (entry.initiatorType || 'unknown'), '', entry.name);
+        }
+      });
+    } catch (e) {}
+
+    var sent = {};
+    function sendSnapshot(delay) {
+      if (sent[delay]) return;
+      sent[delay] = true;
+      try {
+        var data = {
+          delayMs: delay,
+          videoCount: document.querySelectorAll('video').length,
+          mediaSourceAvailable: typeof MediaSource !== 'undefined',
+          videos: videoSnapshot(),
+          events: events.slice(-MAX_ITEMS),
+          requests: requests.slice(-MAX_ITEMS)
+        };
+        var message = {
+          __streamhubBridge: 1,
+          name: 'xdramaFrame',
+          args: [safeUrl(location.href), JSON.stringify(data)]
+        };
+        parent.postMessage(message, '*');
+      } catch (e) {}
+    }
+
+    setTimeout(function () { sendSnapshot(3000); }, 3000);
+    setTimeout(function () { sendSnapshot(9000); }, 9000);
+    setTimeout(function () { sendSnapshot(17000); }, 17000);
+  } catch (e) {}
+})();
