@@ -32,24 +32,29 @@ final class PublicMediaDataSource implements DataSource {
     private Uri openedUri;
     private long bytesRemaining = C.LENGTH_UNSET;
     private static final String TAG = "StreamHubMedia";
+    private static final Object XDRAMA_DIAG_LOCK = new Object();
+    private final boolean xdramaDiagnostic;
 
-    PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers) {
+    PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers, boolean xdramaDiagnostic) {
         this.context = context.getApplicationContext();
         this.userAgent = userAgent == null ? "StreamHub/1.0" : userAgent;
         this.defaultHeaders = headers == null ? Collections.emptyMap() : new java.util.HashMap<>(headers);
+        this.xdramaDiagnostic = xdramaDiagnostic;
     }
 
     static final class Factory implements DataSource.Factory {
         private final Context context;
         private final String userAgent;
         private final Map<String, String> headers;
-        Factory(Context context, String userAgent, Map<String, String> headers) {
+        private final boolean xdramaDiagnostic;
+        Factory(Context context, String userAgent, Map<String, String> headers, boolean xdramaDiagnostic) {
             this.context = context.getApplicationContext();
             this.userAgent = userAgent;
             this.headers = headers == null ? Collections.emptyMap() : new java.util.HashMap<>(headers);
+            this.xdramaDiagnostic = xdramaDiagnostic;
         }
         @Override public DataSource createDataSource() {
-            return new PublicMediaDataSource(context, userAgent, headers);
+            return new PublicMediaDataSource(context, userAgent, headers, xdramaDiagnostic);
         }
     }
 
@@ -101,6 +106,17 @@ final class PublicMediaDataSource implements DataSource {
                 }
                 // Record only whether browser-context headers reached the outgoing connection.
                 // Never log their values: Referer/Origin and other headers can carry session data.
+                if (xdramaDiagnostic) {
+                    recordXDramaDiagnostic("request method=" + connection.getRequestMethod()
+                        + " host=" + safeHost(target) + " path=" + safePath(target)
+                        + " range=" + hasRequestHeader(connection, "Range")
+                        + " position=" + spec.position
+                        + " length=" + (spec.length == C.LENGTH_UNSET ? "unset" : Long.toString(spec.length))
+                        + " referer=" + hasRequestHeader(connection, "Referer")
+                        + " origin=" + hasRequestHeader(connection, "Origin")
+                        + " cookie=" + hasRequestHeader(connection, "Cookie")
+                        + " userAgent=" + hasRequestHeader(connection, "User-Agent"));
+                }
                 Log.d(TAG, "requestHeaders kind=" + requestKind
                     + " referer=" + hasRequestHeader(connection, "Referer")
                     + " origin=" + hasRequestHeader(connection, "Origin")
@@ -118,6 +134,15 @@ final class PublicMediaDataSource implements DataSource {
                     }
                 }
                 int status = connection.getResponseCode();
+                if (xdramaDiagnostic) {
+                    recordXDramaDiagnostic("response method=" + connection.getRequestMethod()
+                        + " host=" + safeHost(target) + " path=" + safePath(target)
+                        + " status=" + status
+                        + " contentType=" + safeHeader(connection.getHeaderField("Content-Type"))
+                        + " contentLength=" + connection.getHeaderFieldLong("Content-Length", -1)
+                        + " acceptRanges=" + safeHeader(connection.getHeaderField("Accept-Ranges"))
+                        + " rangeSent=" + hasRequestHeader(connection, "Range"));
+                }
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String location = connection.getHeaderField("Location");
                     URL nextForLog = location == null ? null : new URL(target, location);
@@ -185,6 +210,33 @@ final class PublicMediaDataSource implements DataSource {
                 throw new IOException("Unable to open public media source", e);
             }
         }
+    }
+
+    private void recordXDramaDiagnostic(String line) {
+        synchronized (XDRAMA_DIAG_LOCK) {
+            String previous = App.prefs.getString("xdrama_native_diag", "");
+            if (previous.length() > 7000) previous = previous.substring(previous.length() - 7000);
+            App.prefs.edit().putString("xdrama_native_diag", previous + line + "\n").apply();
+        }
+        Log.i("XDramaDiag", "native " + line);
+    }
+
+    private static String safePath(URL url) {
+        if (url == null || url.getPath() == null) return "/";
+        StringBuilder out = new StringBuilder();
+        for (String part : url.getPath().split("/")) {
+            out.append('/');
+            if (part.length() > 72 || part.matches("(?i)[a-f0-9]{24,}") || part.matches("[A-Za-z0-9_-]{48,}"))
+                out.append("{redacted}");
+            else out.append(part.replaceAll("[^A-Za-z0-9._~-]", ""));
+        }
+        return out.length() > 240 ? out.substring(0, 240) : out.toString();
+    }
+
+    private static String safeHeader(String value) {
+        if (value == null) return "absent";
+        String clean = value.replaceAll("[^A-Za-z0-9_.,; /+-]", "");
+        return clean.length() > 100 ? clean.substring(0, 100) : clean;
     }
 
     private static boolean hasRequestHeader(HttpURLConnection connection, String name) {

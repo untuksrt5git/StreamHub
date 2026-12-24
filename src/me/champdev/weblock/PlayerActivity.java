@@ -1504,7 +1504,8 @@ public class PlayerActivity extends Activity {
             if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
         }
         // StreamHub's public media transport validates each redirect before handing bytes to Media3.
-        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers);
+        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers,
+            getIntent().getBooleanExtra("xdramaDiagnostic", false));
         // Validate the effective response URI after every redirect, before bytes reach the decoder.
         DataSource.Factory guardedWeb = () -> new DataSource() {
             final DataSource upstream = web.createDataSource();

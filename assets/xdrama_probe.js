@@ -118,6 +118,27 @@
       });
     }
 
+    // isTrusted distinguishes actual browser input from script-triggered clicks.
+    function targetLabel(target) {
+      if (!target) return 'unknown';
+      var tag = String(target.tagName || 'node').toLowerCase().slice(0, 20);
+      var id = String(target.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
+      var cls = String(target.className && typeof target.className === 'string' ? target.className : '')
+        .replace(/[^A-Za-z0-9_ -]/g, '').trim().replace(/\s+/g, ' ').slice(0, 72);
+      var role = String(target.getAttribute && target.getAttribute('role') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+      var label = String(target.getAttribute && (target.getAttribute('aria-label') || target.getAttribute('title')) || '')
+        .replace(/[^A-Za-z0-9 _.,:-]/g, '').slice(0, 64);
+      return 'tag=' + tag + ',id=' + id + ',class=' + cls + ',role=' + role + ',label=' + label;
+    }
+    ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'dblclick', 'keydown', 'focusin', 'focusout'].forEach(function (type) {
+      document.addEventListener(type, function (event) {
+        var detail = 'trusted=' + !!event.isTrusted + ',' + targetLabel(event.target);
+        if (event.pointerType) detail += ',pointer=' + String(event.pointerType).slice(0, 12);
+        if (event.key) detail += ',key=' + String(event.key).slice(0, 16);
+        noteEvent('ui-' + type, detail);
+      }, true);
+    });
+
     ['play', 'playing', 'loadedmetadata', 'canplay', 'waiting', 'stalled', 'error', 'ended'].forEach(function (type) {
       document.addEventListener(type, function (event) {
         var target = event.target;

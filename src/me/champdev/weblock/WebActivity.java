@@ -1321,6 +1321,7 @@ public class WebActivity extends Activity {
         playerReturnUrl = web.getUrl();
         playerReturnSeason = in.getIntExtra("season", 0);
         playerReturnEpisode = in.getIntExtra("episode", 0);
+        if (xdramaDiagPage) App.prefs.edit().putString("xdrama_native_diag", "").apply();
         startActivityForResult(PlayerActivity.open(this, h.url, streamMime, hd, sniffer.subtitles(), String.valueOf(web.getTitle()))
             .putExtra("subLabels", new JSONObject(sniffer.subLabels).toString())
             .putExtra("subHeaders", new JSONObject(sniffer.subHeaders).toString())
@@ -1329,7 +1330,8 @@ public class WebActivity extends Activity {
             .putExtra("imdb", in.getStringExtra("imdb")).putExtra("tmdb", in.getStringExtra("tmdb"))
             .putExtra("historyCatalogId", in.getStringExtra("historyCatalogId"))
             .putExtra("series", in.getBooleanExtra("series", false))
-            .putExtra("season", in.getIntExtra("season", 0)).putExtra("episode", in.getIntExtra("episode", 0)), REQ_PLAY);
+            .putExtra("season", in.getIntExtra("season", 0)).putExtra("episode", in.getIntExtra("episode", 0))
+            .putExtra("xdramaDiagnostic", xdramaDiagPage), REQ_PLAY);
     }
 
     /** The Sub / Dub (or language) picked in the player's Servers list is remembered per site and used on the next pages. */
@@ -2366,6 +2368,14 @@ public class WebActivity extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_PLAY) {
+            if (xdramaDiagPage) {
+                String nativeReport = App.prefs.getString("xdrama_native_diag", "");
+                synchronized (xdramaDiagLock) {
+                    if (nativeReport != null && !nativeReport.trim().isEmpty())
+                        appendXDramaReportLocked("nativePlayerRequests\n" + nativeReport);
+                    else appendXDramaReportLocked("nativePlayerRequests: no request diagnostics captured");
+                }
+            }
             if (!webCallbackActive(web) || !awaitingPlayerResult) return;
             pendingPlayerResult = true;
             pendingPlayerResume = data != null && data.getBooleanExtra("streamhub_browser_resume", false);
