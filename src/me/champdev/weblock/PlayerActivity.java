@@ -79,6 +79,15 @@ public class PlayerActivity extends Activity {
     android.view.TextureView texture;   // Crop and Stretch draw here (see fit)
     boolean onTexture;
     TextView subtitle, title, time, timeTotal, notice;
+    TextView wallClock;   // device-local time, independent of the auto-hiding playback controls
+    final Runnable wallClockTick = new Runnable() {
+        @Override public void run() {
+            if (wallClock == null || isFinishing()) return;
+            wallClock.setText(new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(new java.util.Date()));
+            long untilNextMinute = 60000L - (System.currentTimeMillis() % 60000L);
+            App.main.postDelayed(this, Math.max(1000L, untilNextMinute));
+        }
+    };
     View spinner;
     ImageView playPause;
     SeekBar seek, miniSeek;
@@ -743,6 +752,21 @@ public class PlayerActivity extends Activity {
         debug.setVisibility(View.GONE);
         root.addView(debug, new FrameLayout.LayoutParams(-2, -1, Gravity.END));
 
+        // The local clock is outside the controls overlay, so it remains visible while controls fade.
+        wallClock = new TextView(this);
+        wallClock.setTextColor(Color.WHITE);
+        wallClock.setTextSize(14);
+        wallClock.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        wallClock.setGravity(Gravity.CENTER);
+        wallClock.setPadding(dp(10), dp(5), dp(10), dp(5));
+        wallClock.setBackground(Home.rounded(0x99000000, dp(8)));
+        wallClock.setClickable(false);
+        wallClock.setFocusable(false);
+        wallClock.setElevation(dp(8));
+        FrameLayout.LayoutParams clockParams = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        clockParams.setMargins(0, dp(12), dp(16), 0);
+        root.addView(wallClock, clockParams);
+
         if (android.os.Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         root.setOnApplyWindowInsetsListener((v, in) -> {
             int l = 0, t = 0, r = 0, bt = 0;
@@ -755,6 +779,9 @@ public class PlayerActivity extends Activity {
             cutTop = t;
             cutRight = r;
             debug.setPadding(dp(8), dp(10) + t, dp(8) + r, dp(10) + bt);   // clear of a camera cutout and the bottom edge
+            FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) wallClock.getLayoutParams();
+            cp.setMargins(0, dp(12) + t, dp(16) + r, 0);
+            wallClock.setLayoutParams(cp);
             int pad2 = dp(16);
             topBar.setPadding(dp(4) + l, dp(10) + t, pad2 + r, dp(26));
             bottomBar.setPadding(pad2 + l, dp(30), pad2 + r, dp(10) + bt);
@@ -3049,12 +3076,15 @@ public class PlayerActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         offScreen = false;
+        App.main.removeCallbacks(wallClockTick);
+        wallClockTick.run();
         if (debugOn && player != null) debugTick.run();
     }
 
     @Override protected void onStop() {
         super.onStop();
         offScreen = true;
+        App.main.removeCallbacks(wallClockTick);
         if (player == null) return;
         player.pause();
         savePosition();
@@ -3246,6 +3276,7 @@ public class PlayerActivity extends Activity {
         scrobble("stop");
         if (getIntent().hasExtra("mime")) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(wallClockTick);
         App.main.removeCallbacks(debugTick);
         App.main.removeCallbacks(hideNotice);
         if (booster != null) { booster.release(); booster = null; }

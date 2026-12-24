@@ -510,6 +510,9 @@ public class WebActivity extends Activity {
                 if (pageError) return;
                 cloudflareCheck(v);
                 v.evaluateJavascript(DL_HOOK, null);
+                // Install the StreamHub entry point on every loaded page, not only after a manifest is detected.
+                // This keeps it available for delayed/cross-origin iframe players; CHIP repositions itself as frames appear.
+                v.evaluateJavascript(CHIP, null);
                 if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) v.evaluateJavascript(spatnav, null);
                 if (pointer != null && pointer.on) v.evaluateJavascript("window.__fpClear&&__fpClear()", null);
                 String q = pendingQuery;
