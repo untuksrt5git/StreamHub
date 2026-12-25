@@ -80,7 +80,8 @@ jobs:
         run: |
           mkdir -p build/sniffer-test
           javac -d build/sniffer-test $(find test/stubs -name '*.java') \
-            src/me/champdev/weblock/Sniffer.java test/SnifferNetShortTest.java
+            src/me/champdev/weblock/Sniffer.java \
+            src/me/champdev/weblock/ResolvedStream.java test/SnifferNetShortTest.java
           java -cp build/sniffer-test me.champdev.weblock.SnifferNetShortTest
 
       - name: Test resolved stream foundation
