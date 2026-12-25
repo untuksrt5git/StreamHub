@@ -8,7 +8,7 @@
 
     var events = [];
     var requests = [];
-    var MAX_ITEMS = 24;
+    var MAX_ITEMS = 16;
     function eventTime() {
       return { atEpochMs: Date.now(), frameElapsedMs: Math.round(performance.now()) };
     }
@@ -238,27 +238,6 @@
         }
       }, true);
     });
-
-    try {
-      if (window.WebSocket) {
-        var OriginalWebSocket = window.WebSocket;
-        window.WebSocket = function (url, protocols) {
-          noteRequest('websocket', 'CONNECT', url);
-          return protocols === undefined ? new OriginalWebSocket(url) : new OriginalWebSocket(url, protocols);
-        };
-        window.WebSocket.prototype = OriginalWebSocket.prototype;
-      }
-    } catch (e) {}
-    try {
-      if (window.EventSource) {
-        var OriginalEventSource = window.EventSource;
-        window.EventSource = function (url, options) {
-          noteRequest('eventsource', 'CONNECT', url);
-          return new OriginalEventSource(url, options);
-        };
-        window.EventSource.prototype = OriginalEventSource.prototype;
-      }
-    } catch (e) {}
 
     try {
       var entries = performance.getEntriesByType('resource');
