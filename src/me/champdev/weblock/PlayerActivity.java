@@ -898,8 +898,13 @@ public class PlayerActivity extends Activity {
         root.setOnClickListener(v -> { if (panel != null) closePanel(); else if (controls.getVisibility() == View.VISIBLE) hideControls(); else showControls(); });
         root.setOnTouchListener(this::swipe);
         setContentView(root);
-        // Reassert the clock as the topmost player overlay after the root is attached.
-        wallClock.bringToFront();
+        // Start the clock only after buildUi() has created and attached it; onStart may have run earlier.
+        if (wallClock != null) {
+            wallClock.setVisibility(View.VISIBLE);
+            wallClock.setAlpha(1f);
+            wallClockTick.run();
+            wallClock.bringToFront();
+        }
         root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
@@ -3627,10 +3632,13 @@ public class PlayerActivity extends Activity {
         super.onStart();
         offScreen = false;
         App.main.removeCallbacks(wallClockTick);
-        wallClock.setVisibility(View.VISIBLE);
-        wallClock.setAlpha(1f);
-        wallClockTick.run();
-        wallClock.bringToFront();
+        // onStart can run before async URL validation has completed and buildUi() has created the clock.
+        if (wallClock != null) {
+            wallClock.setVisibility(View.VISIBLE);
+            wallClock.setAlpha(1f);
+            wallClockTick.run();
+            wallClock.bringToFront();
+        }
         // These UI/decoder sampling loops are only useful while the player is visible.
         // A stopped Activity may be retained (for example while another Activity is on top),
         // so restart them here rather than letting their Runnables keep the old Activity alive.
