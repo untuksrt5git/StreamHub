@@ -2608,6 +2608,15 @@ public class WebActivity extends Activity {
         pageReady = true;
         if (urlBar != null) urlBar.setText(url);
         injectSubtitleCatOriginalLinks(expectedWeb, url, expectedNavigation);
+        if (subtitleReturnMode() && "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))
+                && getIntent().getBooleanExtra("subtitlecat_auto_original", false)
+                && !subtitleCatAutoDownloadStarted && isSubtitleCatDetail(url)) {
+            String original = subtitleCatOriginalUrl(url);
+            if (original != null) {
+                subtitleCatAutoDownloadStarted = true;
+                download(original, expectedWeb.getSettings().getUserAgentString(), "", "application/x-subrip", -1L);
+            }
+        }
         if (pageError) { resumePendingEpisode(); return; }
         cloudflareCheck(expectedWeb);
         expectedWeb.evaluateJavascript(DL_HOOK, null);
@@ -2984,6 +2993,7 @@ public class WebActivity extends Activity {
 
     TextView urlBar;   // null unless Settings, Address bar is on
     TextView subtitleCatAction; // SubtitleCat actions, only in the Player subtitle hand-off flow
+    boolean subtitleCatAutoDownloadStarted;
 
     private boolean isSubtitleCatDetail(String address) {
         if (address == null) return false;
