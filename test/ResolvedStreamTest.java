@@ -36,13 +36,13 @@ public final class ResolvedStreamTest {
         }
 
         check("DASH", ResolvedStream.fromSnifferHit(
-            new Sniffer.Hit("https://cdn.example/manifest.mpd", true, null), null, null).protocol,
+            new Sniffer.Hit("https://cdn.example/manifest.mpd", true, null, false), null, null).protocol,
             ResolvedStream.Protocol.DASH);
         check("HLS", ResolvedStream.fromSnifferHit(
-            new Sniffer.Hit("https://cdn.example/master.m3u8", false, null), null, null).protocol,
+            new Sniffer.Hit("https://cdn.example/master.m3u8", false, null, false), null, null).protocol,
             ResolvedStream.Protocol.HLS);
         check("FLV", ResolvedStream.fromSnifferHit(
-            new Sniffer.Hit("https://cdn.example/video.flv", false, null), null, null).protocol,
+            new Sniffer.Hit("https://cdn.example/video.flv", false, null, false), null, null).protocol,
             ResolvedStream.Protocol.FLV);
 
         StreamFailure forbidden = StreamFailure.http(403, "provider denied access", null);
