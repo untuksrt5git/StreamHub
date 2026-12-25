@@ -544,6 +544,7 @@ public class WebActivity extends Activity {
             subtitleCatLp.topMargin = Home.dp(this, App.prefs.getBoolean("urlbar", false) ? 36 : 10);
             subtitleCatLp.rightMargin = Home.dp(this, 10);
             root.addView(subtitleCatAction, subtitleCatLp);
+            FloatingButtonDrag.attach(subtitleCatAction, root, "subtitlecat_action");
         }
         // Keep a compact icon-only fallback action. The in-page chip already carries
         // the player label; a wide text banner covered site controls and video content.
