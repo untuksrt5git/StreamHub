@@ -8,7 +8,7 @@
 
     var events = [];
     var requests = [];
-    var MAX_ITEMS = 16;
+    var MAX_ITEMS = 24;
     function eventTime() {
       return { atEpochMs: Date.now(), frameElapsedMs: Math.round(performance.now()) };
     }
@@ -67,16 +67,54 @@
       add(requests, { type: type, method: String(method || '').slice(0, 12), url: safeUrl(url) });
     }
 
+    // Inspect URL-shaped values only; never retain response text, tokens, or query strings.
+    function inspectResponseUrls(body, source) {
+      try {
+        if (!body || body.length > 131072) return;
+        var parsed = JSON.parse(body);
+        var seen = 0;
+        function walk(value, depth) {
+          if (seen++ > 1800 || depth > 8 || value == null) return;
+          if (typeof value === 'string') {
+            if (/^(https?:)?\/\//i.test(value) || /^blob:/i.test(value)) {
+              var path = '';
+              try { path = new URL(value, location.href).pathname; } catch (e) {}
+              if (/\.(m3u8|mpd|mp4|m4s|ts|m4v|webm|flv)(?:$|\/)/i.test(path)
+                  || /(stream|video|media|manifest|playlist|source|segment|master)/i.test(path))
+                noteRequest(source, 'URL', value);
+            }
+          } else if (Array.isArray(value)) {
+            for (var i = 0; i < value.length && i < 300; i++) walk(value[i], depth + 1);
+          } else if (typeof value === 'object') {
+            Object.keys(value).slice(0, 300).forEach(function (key) { walk(value[key], depth + 1); });
+          }
+        }
+        walk(parsed, 0);
+      } catch (e) {}
+    }
+
     try {
       if (typeof window.fetch === 'function') {
         var originalFetch = window.fetch;
         window.fetch = function () {
+          var requestUrl = '';
           try {
             var input = arguments[0];
-            noteRequest('fetch', arguments[1] && arguments[1].method || 'GET',
-              input && input.url ? input.url : input);
+            requestUrl = input && input.url ? input.url : input;
+            noteRequest('fetch', arguments[1] && arguments[1].method || 'GET', requestUrl);
           } catch (e) {}
-          return originalFetch.apply(this, arguments);
+          return originalFetch.apply(this, arguments).then(function (response) {
+            try {
+              noteRequest('fetch-response', String(response.status), response.url || requestUrl);
+              var contentType = String(response.headers && response.headers.get('content-type') || '').toLowerCase();
+              if (/json|javascript|text\//.test(contentType)) {
+                response.clone().text().then(function (body) {
+                  inspectResponseUrls(body, 'fetch-json');
+                }).catch(function () {});
+              }
+            } catch (e) {}
+            return response;
+          });
         };
       }
     } catch (e) { noteEvent('fetch-hook-error', e && e.name); }
@@ -85,7 +123,17 @@
       if (window.XMLHttpRequest && XMLHttpRequest.prototype.open) {
         var originalOpen = XMLHttpRequest.prototype.open;
         XMLHttpRequest.prototype.open = function (method, url) {
-          try { noteRequest('xhr', method, url); } catch (e) {}
+          try {
+            noteRequest('xhr', method, url);
+            this.addEventListener('loadend', function () {
+              try {
+                noteRequest('xhr-response', String(this.status), this.responseURL || url);
+                var type = String(this.getResponseHeader('content-type') || '').toLowerCase();
+                if (/json|javascript|text\//.test(type) && typeof this.responseText === 'string')
+                  inspectResponseUrls(this.responseText, 'xhr-json');
+              } catch (e) {}
+            }, { once: true });
+          } catch (e) {}
           return originalOpen.apply(this, arguments);
         };
       }
@@ -137,6 +185,9 @@
         return {
           src: safeUrl(src),
           srcScheme: String(src).split(':')[0].slice(0, 12),
+          sourceChildren: Array.prototype.slice.call(v.querySelectorAll('source')).slice(0, 6).map(function (s) {
+            return { src: safeUrl(s.src || s.getAttribute('src') || ''), type: String(s.type || '').slice(0, 80) };
+          }),
           readyState: v.readyState,
           networkState: v.networkState,
           paused: v.paused,
@@ -187,6 +238,27 @@
         }
       }, true);
     });
+
+    try {
+      if (window.WebSocket) {
+        var OriginalWebSocket = window.WebSocket;
+        window.WebSocket = function (url, protocols) {
+          noteRequest('websocket', 'CONNECT', url);
+          return protocols === undefined ? new OriginalWebSocket(url) : new OriginalWebSocket(url, protocols);
+        };
+        window.WebSocket.prototype = OriginalWebSocket.prototype;
+      }
+    } catch (e) {}
+    try {
+      if (window.EventSource) {
+        var OriginalEventSource = window.EventSource;
+        window.EventSource = function (url, options) {
+          noteRequest('eventsource', 'CONNECT', url);
+          return new OriginalEventSource(url, options);
+        };
+        window.EventSource.prototype = OriginalEventSource.prototype;
+      }
+    } catch (e) {}
 
     try {
       var entries = performance.getEntriesByType('resource');
