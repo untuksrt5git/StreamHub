@@ -1679,9 +1679,13 @@ public class WebActivity extends Activity {
         final String resultName = safeName;
         // Keep the validated cache file for the active player, and additionally publish
         // a separate user-visible copy for Vivaldi / srthtml.
-        String sourcePrefix = "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site")) ? "subtitlecat" : "zimubaba";
+        boolean subtitleCat = "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"));
+        String sourcePrefix = subtitleCat ? "subtitlecat" : "zimubaba";
         boolean archived = saveWebSubtitleCopy(temp, resultName, ext, sourcePrefix);
-        File ready = new File(temp.getParentFile(), sourcePrefix + "_" + System.currentTimeMillis() + "." + ext);
+        // SubtitleCat uses the release's real filename in cache as well as Downloads.
+        // Keep the timestamp-only temporary name for Zimubaba to avoid changing its flow.
+        File ready = new File(temp.getParentFile(),
+            subtitleCat ? resultName : sourcePrefix + "_" + System.currentTimeMillis() + "." + ext);
         if (!temp.renameTo(ready)) {
             try (java.io.FileInputStream in = new java.io.FileInputStream(temp);
                  FileOutputStream out = new FileOutputStream(ready)) {
@@ -1711,7 +1715,8 @@ public class WebActivity extends Activity {
         if (source == null || !source.isFile()) return false;
         String mime = "vtt".equals(ext) ? "text/vtt"
             : "srt".equals(ext) ? "application/x-subrip" : "text/plain";
-        String displayName = sourcePrefix + "_" + System.currentTimeMillis() + "_" + originalName;
+        String displayName = "subtitlecat".equals(sourcePrefix)
+            ? originalName : sourcePrefix + "_" + System.currentTimeMillis() + "_" + originalName;
         Uri inserted = null;
         try {
             if (Build.VERSION.SDK_INT >= 29) {
