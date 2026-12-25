@@ -3012,8 +3012,8 @@ public class WebActivity extends Activity {
                 || !pageUrl.contains("index.php?search=")) return;
         final String script = "(function(){try{"
             + "document.querySelectorAll(\"a[href*='/subs/']\").forEach(function(a){"
-            + "var u=new URL(a.href,location.href);if(u.host!=='www.subtitlecat.com'||!/\\\\.html$/i.test(u.pathname)||a.dataset.streamhubOrig)return;"
-            + "a.dataset.streamhubOrig='1';var p=u.pathname.replace(/\\\\.html$/i,'-orig.srt');"
+            + "var u=new URL(a.href,location.href);if(u.host!=='www.subtitlecat.com'||!/\\.html$/i.test(u.pathname)||a.dataset.streamhubOrig)return;"
+            + "a.dataset.streamhubOrig='1';var p=u.pathname.replace(/\\.html$/i,'-orig.srt');"
             + "var b=document.createElement('a');b.href=u.origin+p;b.textContent='Download Original SRT';"
             + "b.style.cssText='display:inline-block;margin:4px 8px;padding:5px 9px;border-radius:5px;background:#164b6e;color:white;font-size:12px;text-decoration:none';"
             + "a.insertAdjacentElement('afterend',b);});}catch(e){}})();";
