@@ -1326,8 +1326,76 @@ public class WebActivity extends Activity {
         } catch (Exception ignored) { return null; }
     }
 
+    /**
+     * Passive resolver observation for the already-selected legacy handoff candidate.
+     * Never allow diagnostics to delay or prevent PlayerActivity from launching.
+     */
+    private void logShadowHandoff(Sniffer.Hit selected) {
+        try {
+            ResolvedStream resolved = sniffer.bestResolved(selected, web == null ? null : web.getUrl(), null);
+            if (resolved == null) {
+                android.util.Log.i("StreamHubResolver", "shadow handoff candidate=none");
+                return;
+            }
+            Uri media = Uri.parse(resolved.url);
+            String host = safeShadowHost(media.getHost());
+            String path = safeShadowPath(media.getPath());
+            int headerCount = resolved.requestHeaders == null ? 0 : resolved.requestHeaders.size();
+            boolean cookie = hasShadowHeader(resolved.requestHeaders, "Cookie");
+            boolean authorization = hasShadowHeader(resolved.requestHeaders, "Authorization");
+            boolean protocolHeader = hasShadowHeader(resolved.requestHeaders, "Proxy-Authorization");
+            String pageHost = "none";
+            try {
+                Uri page = Uri.parse(resolved.sourcePage == null ? "" : resolved.sourcePage);
+                pageHost = safeShadowHost(page.getHost());
+            } catch (Throwable ignored) { }
+            android.util.Log.i("StreamHubResolver", "shadow handoff"
+                + " protocol=" + resolved.protocol
+                + " host=" + host
+                + " path=" + path
+                + " sourcePageHost=" + pageHost
+                + " discovery=" + (resolved.discoveryMethod == null ? "unknown" : resolved.discoveryMethod)
+                + " headers=" + headerCount
+                + " cookiePresent=" + cookie
+                + " authorizationPresent=" + authorization
+                + " proxyAuthorizationPresent=" + protocolHeader);
+        } catch (Throwable ignored) {
+            // Shadow diagnostics are deliberately fail-open: legacy playback owns the handoff.
+        }
+    }
+
+    private static boolean hasShadowHeader(Map<String, String> headers, String name) {
+        if (headers == null || name == null) return false;
+        for (String key : headers.keySet())
+            if (key != null && key.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    private static String safeShadowHost(String host) {
+        if (host == null || host.isEmpty()) return "unknown";
+        return host.matches("(?i)[a-z0-9.-]{1,253}") ? host : "redacted";
+    }
+
+    /** Keep useful path context while removing query strings and token-like path segments. */
+    private static String safeShadowPath(String path) {
+        if (path == null || path.isEmpty()) return "/";
+        StringBuilder safe = new StringBuilder();
+        String[] segments = path.split("/", -1);
+        for (String segment : segments) {
+            safe.append('/');
+            if (segment.isEmpty()) continue;
+            String lower = segment.toLowerCase(java.util.Locale.ROOT);
+            if (segment.length() > 48 || lower.matches("[a-f0-9]{24,}")
+                    || lower.matches("[a-z0-9_-]{32,}")) safe.append("[redacted]");
+            else safe.append(segment.replaceAll("[^A-Za-z0-9._~-]", "_"));
+        }
+        String value = safe.toString();
+        return value.length() > 240 ? value.substring(0, 240) : value;
+    }
+
     private void playNative(Sniffer.Hit h, String acceptLanguageFallback) {
         if (!webCallbackActive(web) || !resumed || h == null || sniffer.lastSeen() != h) return;
+        logShadowHandoff(h);
         if (isLuluCdn(h)) keepLuluPageControlsClear();
         if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
         sniffer.handedOff(h);
