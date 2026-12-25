@@ -7,6 +7,7 @@ import android.view.MotionEvent;
 import android.view.Window;
 import android.view.WindowManager;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -1191,8 +1192,11 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     static File getTranslatedDirectory(android.content.Context context) {
-        // Keep translated subtitles beside the app's downloaded subtitle files.
-        return new File(Downloads.root(), Downloads.folder() + "/Subtitles");
+        // Match SubtitleCat's MediaStore destination exactly: Download/StreamHub/Subtitles.
+        // Do not use the configurable general-download folder here; subtitle archives use
+        // this stable shared folder so originals and Gemini translations stay together.
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "StreamHub/Subtitles");
     }
 
     private void writeTranslatedSrt() throws Exception {
