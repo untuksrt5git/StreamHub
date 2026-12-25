@@ -884,9 +884,9 @@ public class PlayerActivity extends Activity {
             cutTop = t;
             cutRight = r;
             debug.setPadding(dp(8), dp(10) + t, dp(8) + r, dp(10) + bt);   // clear of a camera cutout and the bottom edge
-            FrameLayout.LayoutParams clockParams = (FrameLayout.LayoutParams) wallClock.getLayoutParams();
-            clockParams.setMargins(0, dp(12) + t, dp(16) + r, 0);
-            wallClock.setLayoutParams(clockParams);
+            FrameLayout.LayoutParams insetClockParams = (FrameLayout.LayoutParams) wallClock.getLayoutParams();
+            insetClockParams.setMargins(0, dp(12) + t, dp(16) + r, 0);
+            wallClock.setLayoutParams(insetClockParams);
             int pad2 = dp(16);
             topBar.setPadding(dp(4) + l, dp(10) + t, pad2 + r, dp(26));
             bottomBar.setPadding(pad2 + l, dp(30), pad2 + r, dp(10) + bt);
