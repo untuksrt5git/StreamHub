@@ -359,8 +359,12 @@ final class Sniffer {
 
     /** Immutable resolver view of the current best candidate; does not change candidate selection. */
     ResolvedStream bestResolved(String sourcePage, String sourceFrame) {
-        Hit hit = best();
-        return hit == null ? null : ResolvedStream.fromSnifferHit(hit, sourcePage, sourceFrame);
+        return bestResolved(best(), sourcePage, sourceFrame);
+    }
+
+    /** Adapter for the exact candidate selected by the existing handoff path. */
+    ResolvedStream bestResolved(Hit selected, String sourcePage, String sourceFrame) {
+        return selected == null ? null : ResolvedStream.fromSnifferHit(selected, sourcePage, sourceFrame);
     }
 
     /** What the page plays right now, also when it was held back (a switch that did not happen): for the AnantPlayer button. */
