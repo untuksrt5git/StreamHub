@@ -2982,6 +2982,71 @@ public class WebActivity extends Activity {
     }
 
     TextView urlBar;   // null unless Settings, Address bar is on
+    TextView subtitleCatAction; // SubtitleCat actions, only in the Player subtitle hand-off flow
+
+    private boolean isSubtitleCatDetail(String address) {
+        if (address == null) return false;
+        try {
+            java.net.URL parsed = new java.net.URL(address);
+            return "https".equalsIgnoreCase(parsed.getProtocol())
+                && "www.subtitlecat.com".equalsIgnoreCase(parsed.getHost())
+                && parsed.getPath().matches("(?i).+\\.html$") && parsed.getUserInfo() == null;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private String subtitleCatOriginalUrl(String detailUrl) {
+        if (!isSubtitleCatDetail(detailUrl)) return null;
+        try {
+            java.net.URL parsed = new java.net.URL(detailUrl);
+            String path = parsed.getPath();
+            path = path.substring(0, path.length() - 5) + "-orig.srt";
+            return new java.net.URL(parsed.getProtocol(), parsed.getHost(), parsed.getPort(), path).toString();
+        } catch (Exception ignored) { return null; }
+    }
+
+    /** Add a direct Original SRT link beside each release on SubtitleCat search results. */
+    private void injectSubtitleCatOriginalLinks(WebView expectedWeb, String pageUrl, int expectedNavigation) {
+        if (!subtitleReturnMode() || !"SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))
+                || expectedWeb == null || !webCallbackActive(expectedWeb)
+                || pageUrl == null || !pageUrl.startsWith("https://www.subtitlecat.com/")
+                || !pageUrl.contains("index.php?search=")) return;
+        final String script = "(function(){try{"
+            + "document.querySelectorAll(\"a[href*='/subs/']\").forEach(function(a){"
+            + "var u=new URL(a.href,location.href);if(u.host!=='www.subtitlecat.com'||!/\\\\.html$/i.test(u.pathname)||a.dataset.streamhubOrig)return;"
+            + "a.dataset.streamhubOrig='1';var p=u.pathname.replace(/\\\\.html$/i,'-orig.srt');"
+            + "var b=document.createElement('a');b.href=u.origin+p;b.textContent='Download Original SRT';"
+            + "b.style.cssText='display:inline-block;margin:4px 8px;padding:5px 9px;border-radius:5px;background:#164b6e;color:white;font-size:12px;text-decoration:none';"
+            + "a.insertAdjacentElement('afterend',b);});}catch(e){}})();";
+        expectedWeb.evaluateJavascript(script, null);
+    }
+
+    private void showSubtitleCatActions() {
+        if (!webCallbackActive(web) || !resumed) return;
+        String currentUrl = web.getUrl();
+        boolean detail = isSubtitleCatDetail(currentUrl);
+        ArrayList<String> choices = new ArrayList<>();
+        ArrayList<Runnable> actions = new ArrayList<>();
+        choices.add(detail ? "Pilih bahasa / unduh dari halaman ini" : "Hasil pencarian SubtitleCat");
+        actions.add(() -> { });
+        if (detail) {
+            choices.add("Download Original SRT");
+            actions.add(() -> {
+                String original = subtitleCatOriginalUrl(web.getUrl());
+                if (original == null) { toast("URL Original SRT tidak valid"); return; }
+                download(original, web.getSettings().getUserAgentString(), "", "application/x-subrip", -1L);
+            });
+        }
+        choices.add("Ubah / masukkan URL SubtitleCat");
+        actions.add(this::editAddress);
+        final PendingPageDialog[] pending = new PendingPageDialog[1];
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("SubtitleCat")
+            .setItems(choices.toArray(new String[0]), (d, which) -> {
+                if (which >= 0 && which < actions.size()
+                        && pending[0] != null && pending[0].resolve()) actions.get(which).run();
+            }).create();
+        pending[0] = newPageDialog(web, currentUrl, () -> { }, dialog);
+        if (pending[0] != null) pending[0].show();
+    }
 
     /** Type an address (or words to search for) and go there. */
     void editAddress() {
