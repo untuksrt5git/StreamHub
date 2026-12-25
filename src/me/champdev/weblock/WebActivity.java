@@ -527,6 +527,24 @@ public class WebActivity extends Activity {
             wl.topMargin = h;
         }
         root.addView(web, wl);
+        if (subtitleReturnMode() && "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))) {
+            subtitleCatAction = new TextView(this);
+            subtitleCatAction.setText("SubtitleCat  ⋮");
+            subtitleCatAction.setTextColor(Color.WHITE);
+            subtitleCatAction.setTextSize(12);
+            subtitleCatAction.setGravity(Gravity.CENTER);
+            subtitleCatAction.setPadding(Home.dp(this, 12), Home.dp(this, 7), Home.dp(this, 12), Home.dp(this, 7));
+            android.graphics.drawable.GradientDrawable subtitleCatBg = new android.graphics.drawable.GradientDrawable();
+            subtitleCatBg.setColor(Color.rgb(20, 75, 110));
+            subtitleCatBg.setCornerRadius(Home.dp(this, 18));
+            subtitleCatAction.setBackground(subtitleCatBg);
+            subtitleCatAction.setElevation(Home.dp(this, 6));
+            subtitleCatAction.setOnClickListener(v -> showSubtitleCatActions());
+            FrameLayout.LayoutParams subtitleCatLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+            subtitleCatLp.topMargin = Home.dp(this, App.prefs.getBoolean("urlbar", false) ? 36 : 10);
+            subtitleCatLp.rightMargin = Home.dp(this, 10);
+            root.addView(subtitleCatAction, subtitleCatLp);
+        }
         // Keep a compact icon-only fallback action. The in-page chip already carries
         // the player label; a wide text banner covered site controls and video content.
         nativePlayButton = new TextView(this);
@@ -2588,6 +2606,7 @@ public class WebActivity extends Activity {
                 || episodeRequestGeneration != expectedEpisodeRequest) return;
         pageReady = true;
         if (urlBar != null) urlBar.setText(url);
+        injectSubtitleCatOriginalLinks(expectedWeb, url, expectedNavigation);
         if (pageError) { resumePendingEpisode(); return; }
         cloudflareCheck(expectedWeb);
         expectedWeb.evaluateJavascript(DL_HOOK, null);
