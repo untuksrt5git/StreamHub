@@ -1679,8 +1679,9 @@ public class WebActivity extends Activity {
         final String resultName = safeName;
         // Keep the validated cache file for the active player, and additionally publish
         // a separate user-visible copy for Vivaldi / srthtml.
-        boolean archived = saveZimubabaSubtitleCopy(temp, resultName, ext);
-        File ready = new File(temp.getParentFile(), "zimubaba_" + System.currentTimeMillis() + "." + ext);
+        String sourcePrefix = "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site")) ? "subtitlecat" : "zimubaba";
+        boolean archived = saveWebSubtitleCopy(temp, resultName, ext, sourcePrefix);
+        File ready = new File(temp.getParentFile(), sourcePrefix + "_" + System.currentTimeMillis() + "." + ext);
         if (!temp.renameTo(ready)) {
             try (java.io.FileInputStream in = new java.io.FileInputStream(temp);
                  FileOutputStream out = new FileOutputStream(ready)) {
@@ -1706,11 +1707,11 @@ public class WebActivity extends Activity {
      * or srthtml. This runs only after the original Zimubaba file has passed validation;
      * it does not change the existing blob capture, network download, or player handoff.
      */
-    private boolean saveZimubabaSubtitleCopy(File source, String originalName, String ext) {
+    private boolean saveWebSubtitleCopy(File source, String originalName, String ext, String sourcePrefix) {
         if (source == null || !source.isFile()) return false;
         String mime = "vtt".equals(ext) ? "text/vtt"
             : "srt".equals(ext) ? "application/x-subrip" : "text/plain";
-        String displayName = "zimubaba_" + System.currentTimeMillis() + "_" + originalName;
+        String displayName = sourcePrefix + "_" + System.currentTimeMillis() + "_" + originalName;
         Uri inserted = null;
         try {
             if (Build.VERSION.SDK_INT >= 29) {
