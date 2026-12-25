@@ -203,6 +203,7 @@ public class WebActivity extends Activity {
     private final Object xdramaDiagLock = new Object();
     private final StringBuilder xdramaDiagReport = new StringBuilder();
     private String xdramaFrameLatest = "";
+    private String xdramaFrameMedia = "";
     private boolean xdramaDiagReportShown;
     volatile boolean resumed, destroying;
     volatile int episodeRequestGeneration, navigationGeneration;
@@ -743,6 +744,7 @@ public class WebActivity extends Activity {
                     xdramaDiagReportShown = false;
                     xdramaDiagReport.setLength(0);
                     xdramaFrameLatest = "";
+                    xdramaFrameMedia = "";
                     if (xdramaDiagPage) xdramaDiagReport.append("StreamHub XDrama diagnostic report\nPage: ")
                         .append(xdramaSafePath(url)).append("\n\n");
                 }
@@ -1000,6 +1002,43 @@ public class WebActivity extends Activity {
         } catch (Exception ignored) { return "/"; }
     }
 
+    private static String xdramaMediaHostPath(String value) {
+        try {
+            Uri uri = Uri.parse(value);
+            String host = uri.getHost();
+            if (host == null) return "unknown /";
+            return host.toLowerCase(java.util.Locale.ROOT) + xdramaSafePath(value);
+        } catch (Exception ignored) { return "unknown /"; }
+    }
+
+    private static boolean xdramaSameMedia(String left, String right) {
+        if (left == null || right == null || left.isEmpty() || right.isEmpty()) return false;
+        try {
+            Uri a = Uri.parse(left), b = Uri.parse(right);
+            return a.getHost() != null && b.getHost() != null
+                && a.getHost().equalsIgnoreCase(b.getHost())
+                && String.valueOf(a.getEncodedPath()).equals(String.valueOf(b.getEncodedPath()));
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static boolean xdramaHasHeader(Map<String, String> headers, String name) {
+        if (headers == null) return false;
+        for (String key : headers.keySet())
+            if (key != null && key.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    private static String xdramaHeaderHost(Map<String, String> headers, String name) {
+        String value = null;
+        if (headers != null) for (Map.Entry<String, String> entry : headers.entrySet())
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) { value = entry.getValue(); break; }
+        if (value == null || value.isEmpty()) return "none";
+        try {
+            String host = Uri.parse(value).getHost();
+            return host == null ? "present-unparsed" : host.toLowerCase(java.util.Locale.ROOT);
+        } catch (Exception ignored) { return "present-unparsed"; }
+    }
+
     private static String xdramaHeader(Map<String, String> headers, String name, int max) {
         if (headers == null) return "";
         String value = null;
@@ -1063,6 +1102,20 @@ public class WebActivity extends Activity {
                     + " videos=" + (videos == null ? "[]" : videos.toString());
                 synchronized (xdramaDiagLock) { xdramaFrameLatest = latest; }
                 return;
+            }
+            String observedFrameMedia = "";
+            if (videos != null) for (int i = 0; i < videos.length(); i++) {
+                JSONObject video = videos.optJSONObject(i);
+                if (video == null) continue;
+                String candidate = video.optString("src", "");
+                if (candidate.isEmpty()) candidate = video.optString("currentSrc", "");
+                if (!candidate.isEmpty() && !"about:blank".equals(candidate)) {
+                    observedFrameMedia = candidate;
+                    break;
+                }
+            }
+            synchronized (xdramaDiagLock) {
+                if (!observedFrameMedia.isEmpty()) xdramaFrameMedia = observedFrameMedia;
             }
             JSONArray events = data.optJSONArray("events");
             JSONArray requests = data.optJSONArray("requests");
@@ -1312,6 +1365,24 @@ public class WebActivity extends Activity {
         String streamCookie = CookieManager.getInstance().getCookie(h.url);
         if (streamCookie != null && !streamCookie.trim().isEmpty()) hd.put("Cookie", streamCookie);
         if (header(h.headers, "Accept") == null) hd.put("Accept", "*/*");
+        if (xdramaDiagPage) {
+            final String frameMedia;
+            synchronized (xdramaDiagLock) { frameMedia = xdramaFrameMedia; }
+            String line = "xdrama-handoff source=Sniffer"
+                + " mediaType=" + (h.mp4 ? "progressive-mp4" : h.dash ? "dash" : "hls-or-other")
+                + " frameMedia=" + (frameMedia.isEmpty() ? "unobserved" : xdramaMediaHostPath(frameMedia))
+                + " nativeMedia=" + xdramaMediaHostPath(h.url)
+                + " sameHostPathAsIframe=" + xdramaSameMedia(frameMedia, h.url)
+                + " outgoingHeaders{userAgent=" + xdramaHasHeader(hd, "User-Agent")
+                + ",accept=" + xdramaHasHeader(hd, "Accept")
+                + ",acceptLanguage=" + xdramaHasHeader(hd, "Accept-Language")
+                + ",refererHost=" + xdramaHeaderHost(hd, "Referer")
+                + ",originHost=" + xdramaHeaderHost(hd, "Origin")
+                + ",cookie=" + xdramaHasHeader(hd, "Cookie")
+                + ",range=" + xdramaHasHeader(hd, "Range") + "}";
+            synchronized (xdramaDiagLock) { appendXDramaReportLocked(line); }
+            android.util.Log.i("XDramaDiag", line);
+        }
         if (isLuluCdn(h)) android.util.Log.i("StreamHubMedia", "Lulu handoff header parity userAgent="
             + (observedUserAgent == null ? "webview" : "captured") + " acceptLanguage="
             + (observedAcceptLanguage != null ? "captured" : acceptLanguageFallback != null ? "navigator-fallback" : "missing")
