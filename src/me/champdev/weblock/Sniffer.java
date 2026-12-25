@@ -357,6 +357,12 @@ final class Sniffer {
 
     private volatile Hit last;   // the newest stream the page asked for, even one held back as the old one
 
+    /** Immutable resolver view of the current best candidate; does not change candidate selection. */
+    ResolvedStream bestResolved(String sourcePage, String sourceFrame) {
+        Hit hit = best();
+        return hit == null ? null : ResolvedStream.fromSnifferHit(hit, sourcePage, sourceFrame);
+    }
+
     /** What the page plays right now, also when it was held back (a switch that did not happen): for the AnantPlayer button. */
     Hit lastSeen() {
         Hit b = best();
