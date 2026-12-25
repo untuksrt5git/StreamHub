@@ -3006,7 +3006,7 @@ public class PlayerActivity extends Activity {
     /** SubtitleCat offers automatic title search or a manually supplied release-detail URL. */
     private void showSubtitleCatModes(ExoPlayer expectedPlayer, int expectedGeneration) {
         if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
-        sheet("SubtitleCat", new String[]{"Cari otomatis berdasarkan judul", "Masukkan URL halaman subtitle (.html)"}, (d, mode) -> {
+        sheet("SubtitleCat", new String[]{"Cari otomatis berdasarkan judul", "Download Original SRT dari URL detail (.html)"}, (d, mode) -> {
             if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
             if (mode == 0) {
                 String title = History.cleanTitle(String.valueOf(getIntent().getStringExtra("pageTitle")),
@@ -3018,7 +3018,7 @@ public class PlayerActivity extends Activity {
                 } catch (Exception ignored) {
                     searchUrl = "https://www.subtitlecat.com/";
                 }
-                openSubtitleCat(expectedPlayer, expectedGeneration, searchUrl);
+                openSubtitleCat(expectedPlayer, expectedGeneration, searchUrl, false);
             } else if (mode == 1) {
                 android.widget.EditText input = new android.widget.EditText(this);
                 input.setSingleLine(true);
@@ -3032,7 +3032,7 @@ public class PlayerActivity extends Activity {
                             say("URL SubtitleCat harus berupa halaman detail .html");
                             return;
                         }
-                        openSubtitleCat(expectedPlayer, expectedGeneration, address);
+                        openSubtitleCat(expectedPlayer, expectedGeneration, address, true);
                     }).setNegativeButton(android.R.string.cancel, null).show();
             }
         });
@@ -3047,11 +3047,12 @@ public class PlayerActivity extends Activity {
         } catch (Exception ignored) { return false; }
     }
 
-    private void openSubtitleCat(ExoPlayer expectedPlayer, int expectedGeneration, String address) {
+    private void openSubtitleCat(ExoPlayer expectedPlayer, int expectedGeneration, String address, boolean autoOriginal) {
         if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
         subtitleCatGeneration = expectedGeneration;
         startActivityForResult(WebActivity.open(this, "SubtitleCat", "https://www.subtitlecat.com/", address)
-            .putExtra("subtitle_download_return", true), REQ_SUBTITLECAT);
+            .putExtra("subtitle_download_return", true)
+            .putExtra("subtitlecat_auto_original", autoOriginal), REQ_SUBTITLECAT);
     }
 
     /** Existing native search: choose language, then a matching subtitle release. */
