@@ -192,6 +192,10 @@ final class PublicMediaDataSource implements DataSource {
                     try { responseMessage = connection.getResponseMessage(); }
                     catch (IOException ignored) { responseMessage = null; }
                     DataSpec failedRequest = spec.withUri(Uri.parse(target.toExternalForm()));
+                    if (xdramaDiagnostic) {
+                        recordXDramaDiagnostic("requestId=" + xdramaRequestId
+                            + " event=error-body " + readXDramaErrorSummary(connection));
+                    }
                     throw new androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(
                         status, responseMessage, null, responseHeaders, failedRequest, null);
                 }
@@ -253,6 +257,68 @@ final class PublicMediaDataSource implements DataSource {
 
     static void resetXDramaDiagnosticClock() {
         XDRAMA_LAST_OPEN_ELAPSED.set(0);
+    }
+
+
+    // Read only the separate HTTP error stream, only for an XDrama diagnostic session.
+    // The response body is never logged; only bounded, sanitized GCS XML fields are retained.
+    private static String readXDramaErrorSummary(HttpURLConnection connection) {
+        InputStream error = null;
+        try {
+            error = connection.getErrorStream();
+            if (error == null) return "xmlBytes=0 xmlParse=unavailable";
+            byte[] bytes = new byte[1024];
+            int count = 0;
+            while (count < bytes.length) {
+                int n = error.read(bytes, count, bytes.length - count);
+                if (n < 0) break;
+                if (n == 0) {
+                    int one = error.read();
+                    if (one < 0) break;
+                    bytes[count++] = (byte) one;
+                } else {
+                    count += n;
+                }
+            }
+            String xml = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
+            String code = extractXDramaXmlField(xml, "Code");
+            String message = extractXDramaXmlField(xml, "Message");
+            return "xmlBytes=" + count + (count == bytes.length ? "+" : "")
+                + " xmlCode=" + sanitizeXDramaXmlField(code, 80)
+                + " xmlMessage=" + sanitizeXDramaXmlField(message, 180);
+        } catch (Exception ignored) {
+            return "xmlParse=unavailable";
+        } finally {
+            if (error != null) try { error.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private static String extractXDramaXmlField(String xml, String field) {
+        try {
+            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?is)<(?:[A-Za-z0-9_]+:)?" + field
+                    + "\\b[^>]*>(.*?)</(?:[A-Za-z0-9_]+:)?" + field + "\\s*>"
+            ).matcher(xml);
+            if (!matcher.find()) return "absent";
+            String value = matcher.group(1).replaceAll("(?is)^\\s*<!\\[CDATA\\[(.*?)\\]\\]>\\s*$", "$1");
+            return value.replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\\\"").replace("&apos;", "'").replace("&amp;", "&");
+        } catch (Exception ignored) {
+            return "unavailable";
+        }
+    }
+
+    private static String sanitizeXDramaXmlField(String value, int maxLength) {
+        if (value == null || value.isEmpty()) return "absent";
+        String clean = value.replaceAll("(?is)<[^>]*>", " ")
+            .replaceAll("[\\r\\n\\t\\p{Cntrl}]", " ").trim();
+        clean = clean.replaceAll("(?i)https?://[^\\s<>\\\"']+", "{url-redacted}");
+        clean = clean.replaceAll("(?i)([?&][A-Za-z0-9_.~-]+=)[^&\\s<>\\\"']+", "$1{redacted}");
+        clean = clean.replaceAll("(?i)((?:token|signature|credential|authorization|key)=)[^&\\s<>\\\"']+", "$1{redacted}");
+        clean = clean.replaceAll("[A-Za-z0-9_+/=-]{48,}", "{value-redacted}");
+        clean = clean.replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty()) return "empty";
+        return clean.length() > maxLength ? clean.substring(0, maxLength) : clean;
     }
 
     static void recordXDramaDiagnostic(String line) {
