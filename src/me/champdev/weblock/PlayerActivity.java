@@ -1919,10 +1919,14 @@ public class PlayerActivity extends Activity {
                 }
                 // General handoff diagnostics for all sites. Presence only: never expose credential values.
                 detail.append("\\n\\nDiagnostik handoff:")
-                    .append("\\nAuthorization teramati: ").append(getIntent().getBooleanExtra("handoffAuthObserved", false) ? "ya" : "tidak")
-                    .append("\\nCookie tersedia: ").append(getIntent().getBooleanExtra("handoffCookiePresent", false) ? "ya" : "tidak")
-                    .append("\\nReferer tersedia: ").append(getIntent().getBooleanExtra("handoffRefererPresent", false) ? "ya" : "tidak")
-                    .append("\\nOrigin tersedia: ").append(getIntent().getBooleanExtra("handoffOriginPresent", false) ? "ya" : "tidak")
+                    .append("\\nAuthorization pada header WebView: ").append(getIntent().getBooleanExtra("handoffAuthObserved", false) ? "ya" : "tidak")
+                    .append("\\nCookieManager untuk URL media: ").append(getIntent().getBooleanExtra("handoffCookieManagerPresent", false) ? "ada" : "tidak ada")
+                    .append("\\nCookie terkirim oleh pemutar: ")
+                    .append(PublicMediaDataSource.cookieDiagnosticFor(getIntent().getStringExtra("url")) == null
+                        ? "belum tercatat"
+                        : PublicMediaDataSource.cookieDiagnosticFor(getIntent().getStringExtra("url")))
+                    .append("\\nReferer diteruskan: ").append(getIntent().getBooleanExtra("handoffRefererPresent", false) ? "ya" : "tidak")
+                    .append("\\nOrigin diteruskan: ").append(getIntent().getBooleanExtra("handoffOriginPresent", false) ? "ya" : "tidak")
                     .append("\\nSitus: ").append(getIntent().getStringExtra("site") == null ? "unknown" : getIntent().getStringExtra("site"));
                 LinearLayout errorBox = new LinearLayout(PlayerActivity.this);
                 errorBox.setOrientation(LinearLayout.VERTICAL);

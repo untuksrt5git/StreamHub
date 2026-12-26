@@ -1388,6 +1388,15 @@ public class WebActivity extends Activity {
         }
     }
 
+    private static boolean hasWebViewCookie(String mediaUrl) {
+        try {
+            String cookie = android.webkit.CookieManager.getInstance().getCookie(mediaUrl);
+            return cookie != null && !cookie.trim().isEmpty();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private static boolean hasShadowHeader(Map<String, String> headers, String name) {
         if (headers == null || name == null) return false;
         for (String key : headers.keySet())
@@ -1504,7 +1513,9 @@ public class WebActivity extends Activity {
             .putExtra("pageTitle", String.valueOf(web.getTitle())).putExtra("pageUrl", String.valueOf(web.getUrl())).putExtra("site", site)
             .putExtra("siteUrl", siteUrl).putExtra("image", lastPoster)
             .putExtra("handoffAuthObserved", hasShadowHeader(hd, "Authorization"))
-            .putExtra("handoffCookiePresent", hasShadowHeader(hd, "Cookie"))
+            // Android WebResourceRequest does not expose Cookie. Query WebView's
+            // cookie store for this exact media URL without copying cookie values.
+            .putExtra("handoffCookieManagerPresent", hasWebViewCookie(h.url))
             .putExtra("handoffRefererPresent", hasShadowHeader(hd, "Referer"))
             .putExtra("handoffOriginPresent", hasShadowHeader(hd, "Origin"))
             .putExtra("imdb", in.getStringExtra("imdb")).putExtra("tmdb", in.getStringExtra("tmdb"))

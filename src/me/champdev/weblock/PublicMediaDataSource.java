@@ -40,6 +40,29 @@ final class PublicMediaDataSource implements DataSource {
     private static final java.util.concurrent.atomic.AtomicLong XDRAMA_LAST_OPEN_ELAPSED =
         new java.util.concurrent.atomic.AtomicLong();
     private final boolean xdramaDiagnostic;
+    // Bounded, process-local diagnostics keyed by the exact initial media URL.
+    // Values contain presence flags only; never store credential values.
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> COOKIE_DIAGNOSTICS =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    static String cookieDiagnosticFor(String mediaUrl) {
+        if (mediaUrl == null) return null;
+        return COOKIE_DIAGNOSTICS.get(mediaUrl);
+    }
+
+    private static void recordCookieDiagnostic(String originalUrl, URL target,
+            boolean scopeEligible, boolean cookieAvailable, boolean cookieAttached) {
+        if (originalUrl == null) return;
+        String value = "CookieManager=" + (cookieAvailable ? "ada" : "tidak")
+            + "; scopeAsal=" + (scopeEligible ? "sesuai" : "tidak")
+            + "; cookieTerkirim=" + (cookieAttached ? "ya" : "tidak")
+            + "; hostPermintaan=" + safeHost(target);
+        COOKIE_DIAGNOSTICS.put(originalUrl, value);
+        if (COOKIE_DIAGNOSTICS.size() > 32) {
+            java.util.Iterator<String> it = COOKIE_DIAGNOSTICS.keySet().iterator();
+            if (it.hasNext()) COOKIE_DIAGNOSTICS.remove(it.next());
+        }
+    }
 
     PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers, boolean xdramaDiagnostic) {
         this.context = context.getApplicationContext();
@@ -105,6 +128,8 @@ final class PublicMediaDataSource implements DataSource {
                 boolean cookieAvailable = cookie != null && !cookie.isEmpty();
                 boolean cookieAttached = cookieScopeEligible && cookieAvailable;
                 if (cookieAttached) connection.setRequestProperty("Cookie", cookie);
+                recordCookieDiagnostic(original.toExternalForm(), target, cookieScopeEligible,
+                    cookieAvailable, cookieAttached && hasRequestHeader(connection, "Cookie"));
                 Log.d(TAG, "request kind=" + requestKind + " initialHost=" + safeHost(original)
                     + " targetHost=" + safeHost(target) + " cookieScopeEligible=" + cookieScopeEligible
                     + " cookieAvailable=" + cookieAvailable + " cookieAttached=" + cookieAttached);
