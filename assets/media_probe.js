@@ -1,12 +1,16 @@
 // Provider-neutral HTML5 media discovery. Runs in every frame at document start.
-// It observes real media elements only; it does not click, autoplay, pause, or rewrite page requests.
+// Wait for real, visible playback and filter common ad players before native handoff.
+// This probe never clicks, autoplays, pauses, or rewrites page requests.
 (function () {
   'use strict';
   if (window.__streamhubMediaProbe) return;
   window.__streamhubMediaProbe = true;
 
   var sent = Object.create(null);
+  var pending = Object.create(null);
+  var flushTimer = 0;
   var MAX_SENT = 64;
+  var AD_MARKERS = /(^|[\s_-])(ad|ads|advert|advertisement|sponsor|sponsored|preroll|pre-roll|postroll|vast|ima|adcontainer|ad-player|video-ad)([\s_-]|$)/i;
 
   function classify(value, mime) {
     if (!value || typeof value !== 'string') return '';
@@ -22,28 +26,75 @@
     return '';
   }
 
-  function report(value, mime) {
-    var type = classify(value, mime);
+  function isAd(video, url, duration) {
+    // Short clips are overwhelmingly pre-rolls; wait for the long-form source instead.
+    if (duration > 0 && duration < 35) return true;
+    try {
+      if (AD_MARKERS.test(new URL(url, location.href).pathname)) return true;
+      for (var node = video, depth = 0; node && depth < 7; node = node.parentElement, depth++) {
+        var values = [node.id || '', typeof node.className === 'string' ? node.className : '',
+          node.getAttribute && (node.getAttribute('aria-label') || ''),
+          node.getAttribute && (node.getAttribute('title') || ''),
+          node.getAttribute && (node.getAttribute('data-ad') || ''),
+          node.getAttribute && (node.getAttribute('data-ad-unit') || '')];
+        if (AD_MARKERS.test(values.join(' '))) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function score(video, url) {
+    try {
+      if (!video || video.paused || video.ended || video.readyState < 2
+          || !video.videoWidth || !video.videoHeight) return -1;
+      var duration = Number(video.duration);
+      if (!isFinite(duration) || duration <= 0 || isAd(video, url, duration)) return -1;
+      var rect = video.getBoundingClientRect();
+      var area = Math.max(0, rect.width) * Math.max(0, rect.height);
+      var visible = rect.width >= 160 && rect.height >= 90 && rect.bottom > 0 && rect.right > 0
+        && rect.top < (window.innerHeight || 0) && rect.left < (window.innerWidth || 0);
+      if (!visible) return -1;
+      // Long-form, large, high-resolution video wins over auxiliary video elements.
+      return Math.min(duration, 7200) * 4 + Math.min(area / 10000, 100)
+        + Math.min((video.videoWidth * video.videoHeight) / 100000, 40);
+    } catch (e) { return -1; }
+  }
+
+  function report(url, mime) {
+    var type = classify(url, mime);
     if (!type || !window.AnantPlay || typeof window.AnantPlay.html5 !== 'function') return;
     var absolute;
-    try { absolute = new URL(value, location.href).href; } catch (e) { return; }
+    try { absolute = new URL(url, location.href).href; } catch (e) { return; }
     if (sent[absolute]) return;
     if (Object.keys(sent).length >= MAX_SENT) sent = Object.create(null);
     sent[absolute] = true;
     try { window.AnantPlay.html5(absolute, type, location.href); } catch (e) {}
   }
 
+  function flush() {
+    flushTimer = 0;
+    var best = null;
+    Object.keys(pending).forEach(function (url) {
+      var item = pending[url];
+      var value = score(item.video, url);
+      if (value > 0 && (!best || value > best.score))
+        best = { url: url, mime: item.mime, score: value };
+    });
+    pending = Object.create(null);
+    if (best) report(best.url, best.mime);
+  }
+
   function inspectVideo(video) {
     if (!video || video.nodeType !== 1) return;
     try {
+      // Only the selected/current source is eligible. Never hand off every <source> fallback.
       var current = video.currentSrc || video.getAttribute('src') || video.src || '';
-      var ownType = video.getAttribute('type') || '';
-      report(current, ownType);
-      var sources = video.querySelectorAll('source');
-      for (var i = 0; i < sources.length && i < 8; i++) {
-        var source = sources[i];
-        report(source.currentSrc || source.src || source.getAttribute('src') || '', source.type || ownType);
-      }
+      if (!classify(current, video.getAttribute('type') || '')) return;
+      if (sent[current]) return;
+      if (score(video, current) <= 0) return;
+      pending[current] = { video: video, mime: video.getAttribute('type') || '' };
+      if (flushTimer) clearTimeout(flushTimer);
+      flushTimer = setTimeout(flush, 1200);
     } catch (e) {}
   }
 
@@ -55,7 +106,7 @@
     } catch (e) {}
   }
 
-  ['loadstart', 'loadedmetadata', 'durationchange', 'canplay', 'playing'].forEach(function (name) {
+  ['loadedmetadata', 'durationchange', 'canplay', 'playing', 'timeupdate'].forEach(function (name) {
     document.addEventListener(name, function (event) {
       if (event.target && String(event.target.tagName || '').toLowerCase() === 'video')
         inspectVideo(event.target);
