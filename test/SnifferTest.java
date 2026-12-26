@@ -107,7 +107,7 @@ public class SnifferTest {
         // An ad may request a progressive MP4 before the episode player selects HLS.
         // The native button must use the active HTML5 selection, not Sniffer's MP4-first ranking.
         Sniffer mixed = new Sniffer(() -> { }, () -> { });
-        String adMp4 = "https://ads.cdn.example/preroll/ad.mp4";
+        String adMp4 = "https://ads.cdn.example/v/creative-01.mp4";
         String episodeHls = "https://media.cdn.example/series/episode/master.m3u8";
         mixed.html5(adMp4, null, true, false);
         mixed.html5(episodeHls, null, false, false);
