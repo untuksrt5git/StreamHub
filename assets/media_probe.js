@@ -26,9 +26,9 @@
     return '';
   }
 
-  function isAd(video, url, duration) {
-    // Short clips are overwhelmingly pre-rolls; wait for the long-form source instead.
-    if (duration > 0 && duration < 35) return true;
+  function isAd(video, url) {
+    // Do not reject short videos by duration alone: clips, shorts and short episodes are valid media.
+    // Use explicit ad markers and visible-player context instead.
     try {
       if (AD_MARKERS.test(new URL(url, location.href).pathname)) return true;
       for (var node = video, depth = 0; node && depth < 7; node = node.parentElement, depth++) {
@@ -48,7 +48,7 @@
       if (!video || video.paused || video.ended || video.readyState < 2
           || !video.videoWidth || !video.videoHeight) return -1;
       var duration = Number(video.duration);
-      if (!isFinite(duration) || duration <= 0 || isAd(video, url, duration)) return -1;
+      if (!isFinite(duration) || duration <= 0 || isAd(video, url)) return -1;
       var rect = video.getBoundingClientRect();
       var area = Math.max(0, rect.width) * Math.max(0, rect.height);
       var visible = rect.width >= 160 && rect.height >= 90 && rect.bottom > 0 && rect.right > 0
