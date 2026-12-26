@@ -89,10 +89,21 @@
     try {
       // Only the selected/current source is eligible. Never hand off every <source> fallback.
       var current = video.currentSrc || video.getAttribute('src') || video.src || '';
-      if (!classify(current, video.getAttribute('type') || '')) return;
+      var mime = video.getAttribute('type') || '';
+      if (!mime) {
+        var sources = video.querySelectorAll('source');
+        for (var i = 0; i < sources.length && i < 8; i++) {
+          var sourceUrl = sources[i].currentSrc || sources[i].src || sources[i].getAttribute('src') || '';
+          if (sourceUrl && new URL(sourceUrl, location.href).href === current) {
+            mime = sources[i].type || '';
+            break;
+          }
+        }
+      }
+      if (!classify(current, mime)) return;
       if (sent[current]) return;
       if (score(video, current) <= 0) return;
-      pending[current] = { video: video, mime: video.getAttribute('type') || '' };
+      pending[current] = { video: video, mime: mime };
       if (flushTimer) clearTimeout(flushTimer);
       flushTimer = setTimeout(flush, 1200);
     } catch (e) {}
