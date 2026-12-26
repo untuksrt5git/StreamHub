@@ -7,6 +7,7 @@ import android.view.MotionEvent;
 import android.view.Window;
 import android.view.WindowManager;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -159,7 +160,12 @@ public final class GeminiSubtitleActivity extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || finished) return;
                 cues.addAll(parsedCues);
-                sourceFileName = parsedFile.getName();
+                String requestedLabel = getIntent().getStringExtra(EXTRA_LABEL);
+                // PlayerActivity may copy the selected subtitle into a generic cache filename.
+                // Prefer its original display name so the translated file keeps the release name.
+                sourceFileName = requestedLabel != null
+                        && requestedLabel.toLowerCase(Locale.ROOT).endsWith(".srt")
+                    ? new File(requestedLabel).getName() : parsedFile.getName();
                 translatedTexts = new String[cues.size()];
                 if (progress != null) {
                     progress.setIndeterminate(false);
@@ -276,9 +282,25 @@ public final class GeminiSubtitleActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) return false;
                 Uri uri = request.getUrl();
-                if ("https".equalsIgnoreCase(uri.getScheme())
-                        && "gemini.google.com".equalsIgnoreCase(uri.getHost())) return false;
-                fail("Gemini mencoba membuka halaman di luar gemini.google.com. Tidak ada proses login yang dijalankan.");
+                String scheme = uri == null ? "" : String.valueOf(uri.getScheme());
+                String host = uri == null || uri.getHost() == null ? "" : uri.getHost();
+                String path = uri == null || uri.getPath() == null ? "" : uri.getPath();
+                if ("https".equalsIgnoreCase(scheme)
+                        && "gemini.google.com".equalsIgnoreCase(host)) {
+                    Log.i("StreamHubGeminiFlow", "stage=main_frame_navigation_allowed host=gemini.google.com");
+                    return false;
+                }
+                // Record only destination metadata. Never log query/fragment values because
+                // Google navigation URLs may contain transient session or authorization data.
+                Log.e("StreamHubGeminiFlow", "stage=main_frame_navigation_blocked"
+                    + " scheme=" + scheme
+                    + " host=" + host
+                    + " port=" + (uri == null ? -1 : uri.getPort())
+                    + " path=" + (path.length() > 180 ? path.substring(0, 180) : path)
+                    + " mainFrame=" + request.isForMainFrame());
+                String destination = host.isEmpty() ? "(host tidak diketahui)" : host;
+                fail("Gemini mencoba membuka halaman di luar gemini.google.com (host tujuan: "
+                    + destination + "). Navigasi diblokir; tidak ada proses login yang dijalankan.");
                 return true;
             }
             @Override public void onPageCommitVisible(WebView view, String url) {
@@ -915,6 +937,12 @@ public final class GeminiSubtitleActivity extends Activity {
             }
         }
 
+        if (acceptedThisRound == 0) {
+            retryActiveBatchWithSmallerSize(taskId,
+                "Gemini tidak mengembalikan JSON valid dengan field i dan t.", rawAnswer);
+            return;
+        }
+
         int missing = 0;
         List<Integer> missingIds = new ArrayList<>();
         for (int index : activeBatchIndexes) {
@@ -1084,19 +1112,58 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private void handleGeminiTimeout(String taskId, String reason) {
         if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)) return;
-        lastInvalidAnswer = "";
-        lastValidationError = reason == null || reason.trim().isEmpty()
+        String message = reason == null || reason.trim().isEmpty()
             ? "Gemini belum mengembalikan jawaban." : reason;
-        correctionAttempts = MAX_AUTOMATIC_CORRECTIONS;
         Log.w("StreamHubGeminiFlow", "stage=answer_timeout taskId=" + taskId);
-        if (status != null) status.setText(lastValidationError
-            + "\nBatch " + (batchStart + 1) + "–" + batchEnd
-            + " tetap tersimpan. Pastikan Gemini sudah berhenti, lalu gunakan tombol coba ulang.");
-        if (correctionButton != null) {
-            correctionButton.setText("Coba ulangi batch ini");
-            correctionButton.setEnabled(true);
-            correctionButton.setVisibility(View.VISIBLE);
+        retryActiveBatchWithSmallerSize(taskId, message, "");
+    }
+
+    private void retryActiveBatchWithSmallerSize(String taskId, String reason, String answer) {
+        if (finished || !taskSent || activeTaskId == null || !activeTaskId.equals(taskId)
+                || activeBatchIndexes.isEmpty()) return;
+
+        int rejectedSize = activeBatchIndexes.size();
+        lastInvalidAnswer = answer == null ? "" : answer;
+        lastValidationError = reason;
+        correctionAttempts = MAX_AUTOMATIC_CORRECTIONS;
+
+        if (rejectedSize <= 1 || adaptiveBatchSize <= 1) {
+            if (status != null) status.setText(reason
+                + "\nUkuran batch sudah minimum (1 Cue). Cue tetap disimpan; tekan tombol untuk mencoba ulang secara manual.");
+            if (correctionButton != null) {
+                correctionButton.setText("Coba ulangi 1 Cue ini");
+                correctionButton.setEnabled(true);
+                correctionButton.setVisibility(View.VISIBLE);
+            }
+            Log.w("StreamHubGeminiFlow", "stage=invalid_answer_minimum_batch taskId=" + taskId
+                + " cueId=" + (activeBatchIndexes.get(0) + 1));
+            return;
         }
+
+        int previousLimit = adaptiveBatchSize;
+        adaptiveBatchSize = Math.max(1, Math.min(adaptiveBatchSize, (rejectedSize + 1) / 2));
+        for (int i = activeBatchIndexes.size() - 1; i >= 0; i--) {
+            int cueIndex = activeBatchIndexes.get(i);
+            if (!retryCueIndexes.contains(cueIndex)) retryCueIndexes.add(0, cueIndex);
+        }
+
+        Log.w("StreamHubGeminiFlow", "stage=invalid_answer_batch_reduced taskId=" + taskId
+            + " rejectedBatch=" + rejectedSize
+            + " previousLimit=" + previousLimit
+            + " nextBatchLimit=" + adaptiveBatchSize
+            + " reason=" + reason);
+
+        taskSent = false;
+        activeTaskId = null;
+        activeBatchIndexes.clear();
+        lastInvalidAnswer = "";
+        lastValidationError = "";
+        automaticSendFailures = 0;
+        if (correctionButton != null) correctionButton.setVisibility(View.GONE);
+        if (status != null) status.setText("Jawaban Gemini tidak sesuai format. Batch diperkecil dari "
+            + rejectedSize + " menjadi maksimal " + adaptiveBatchSize
+            + " Cue. Semua Cue dikirim ulang otomatis…");
+        main.postDelayed(this::dispatchBatch, 1200);
     }
 
     private void prepareCorrectionPrompt() {
@@ -1186,8 +1253,11 @@ public final class GeminiSubtitleActivity extends Activity {
     }
 
     static File getTranslatedDirectory(android.content.Context context) {
-        // Keep translated subtitles beside the app's downloaded subtitle files.
-        return new File(Downloads.root(), Downloads.folder() + "/Subtitles");
+        // Match SubtitleCat's MediaStore destination exactly: Download/StreamHub/Subtitles.
+        // Do not use the configurable general-download folder here; subtitle archives use
+        // this stable shared folder so originals and Gemini translations stay together.
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "StreamHub/Subtitles");
     }
 
     private void writeTranslatedSrt() throws Exception {

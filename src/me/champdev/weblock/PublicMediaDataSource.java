@@ -32,24 +32,58 @@ final class PublicMediaDataSource implements DataSource {
     private Uri openedUri;
     private long bytesRemaining = C.LENGTH_UNSET;
     private static final String TAG = "StreamHubMedia";
+    private static final Object XDRAMA_DIAG_LOCK = new Object();
+    private static final java.util.concurrent.atomic.AtomicLong XDRAMA_DIAG_SEQ =
+        new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong XDRAMA_REQUEST_SEQ =
+        new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong XDRAMA_LAST_OPEN_ELAPSED =
+        new java.util.concurrent.atomic.AtomicLong();
+    private final boolean xdramaDiagnostic;
+    // Bounded, process-local diagnostics keyed by the exact initial media URL.
+    // Values contain presence flags only; never store credential values.
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> COOKIE_DIAGNOSTICS =
+        new java.util.concurrent.ConcurrentHashMap<>();
 
-    PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers) {
+    static String cookieDiagnosticFor(String mediaUrl) {
+        if (mediaUrl == null) return null;
+        return COOKIE_DIAGNOSTICS.get(mediaUrl);
+    }
+
+    private static void recordCookieDiagnostic(String originalUrl, URL target,
+            boolean scopeEligible, boolean cookieAvailable, boolean cookieAttached) {
+        if (originalUrl == null) return;
+        String value = "CookieManager=" + (cookieAvailable ? "ada" : "tidak")
+            + "; scopeAsal=" + (scopeEligible ? "sesuai" : "tidak")
+            + "; cookieTerkirim=" + (cookieAttached ? "ya" : "tidak")
+            + "; hostPermintaan=" + safeHost(target);
+        COOKIE_DIAGNOSTICS.put(originalUrl, value);
+        if (COOKIE_DIAGNOSTICS.size() > 32) {
+            java.util.Iterator<String> it = COOKIE_DIAGNOSTICS.keySet().iterator();
+            if (it.hasNext()) COOKIE_DIAGNOSTICS.remove(it.next());
+        }
+    }
+
+    PublicMediaDataSource(Context context, String userAgent, Map<String, String> headers, boolean xdramaDiagnostic) {
         this.context = context.getApplicationContext();
         this.userAgent = userAgent == null ? "StreamHub/1.0" : userAgent;
         this.defaultHeaders = headers == null ? Collections.emptyMap() : new java.util.HashMap<>(headers);
+        this.xdramaDiagnostic = xdramaDiagnostic;
     }
 
     static final class Factory implements DataSource.Factory {
         private final Context context;
         private final String userAgent;
         private final Map<String, String> headers;
-        Factory(Context context, String userAgent, Map<String, String> headers) {
+        private final boolean xdramaDiagnostic;
+        Factory(Context context, String userAgent, Map<String, String> headers, boolean xdramaDiagnostic) {
             this.context = context.getApplicationContext();
             this.userAgent = userAgent;
             this.headers = headers == null ? Collections.emptyMap() : new java.util.HashMap<>(headers);
+            this.xdramaDiagnostic = xdramaDiagnostic;
         }
         @Override public DataSource createDataSource() {
-            return new PublicMediaDataSource(context, userAgent, headers);
+            return new PublicMediaDataSource(context, userAgent, headers, xdramaDiagnostic);
         }
     }
 
@@ -64,6 +98,13 @@ final class PublicMediaDataSource implements DataSource {
             + " range=" + rangeLabel(spec));
         int method = spec.httpMethod;
         byte[] body = spec.httpBody;
+        final long xdramaRequestId = xdramaDiagnostic ? XDRAMA_REQUEST_SEQ.incrementAndGet() : 0;
+        final long xdramaOpenElapsed = xdramaDiagnostic ? android.os.SystemClock.elapsedRealtime() : 0;
+        final long xdramaPreviousOpenElapsed = xdramaDiagnostic
+            ? XDRAMA_LAST_OPEN_ELAPSED.getAndSet(xdramaOpenElapsed) : 0;
+        final long xdramaRetryGapMs = !xdramaDiagnostic || xdramaPreviousOpenElapsed == 0
+            ? -1 : Math.max(0, xdramaOpenElapsed - xdramaPreviousOpenElapsed);
+        final String xdramaCaller = xdramaDiagnostic ? xdramaCallerSummary() : "";
         for (int hop = 0; ; hop++) {
             try {
                 java.net.Proxy mediaProxy = Warp.proxyFor(target.getHost());
@@ -87,6 +128,8 @@ final class PublicMediaDataSource implements DataSource {
                 boolean cookieAvailable = cookie != null && !cookie.isEmpty();
                 boolean cookieAttached = cookieScopeEligible && cookieAvailable;
                 if (cookieAttached) connection.setRequestProperty("Cookie", cookie);
+                recordCookieDiagnostic(original.toExternalForm(), target, cookieScopeEligible,
+                    cookieAvailable, cookieAttached && hasRequestHeader(connection, "Cookie"));
                 Log.d(TAG, "request kind=" + requestKind + " initialHost=" + safeHost(original)
                     + " targetHost=" + safeHost(target) + " cookieScopeEligible=" + cookieScopeEligible
                     + " cookieAvailable=" + cookieAvailable + " cookieAttached=" + cookieAttached);
@@ -101,6 +144,20 @@ final class PublicMediaDataSource implements DataSource {
                 }
                 // Record only whether browser-context headers reached the outgoing connection.
                 // Never log their values: Referer/Origin and other headers can carry session data.
+                if (xdramaDiagnostic) {
+                    recordXDramaDiagnostic("requestId=" + xdramaRequestId + " event=request"
+                        + " dataSource=PublicMediaDataSource caller=" + xdramaCaller
+                        + " retryGapMs=" + xdramaRetryGapMs
+                        + " method=" + connection.getRequestMethod()
+                        + " host=" + safeHost(target) + " path=" + safePath(target)
+                        + " range=" + hasRequestHeader(connection, "Range")
+                        + " position=" + spec.position
+                        + " length=" + (spec.length == C.LENGTH_UNSET ? "unset" : Long.toString(spec.length))
+                        + " referer=" + hasRequestHeader(connection, "Referer")
+                        + " origin=" + hasRequestHeader(connection, "Origin")
+                        + " cookie=" + hasRequestHeader(connection, "Cookie")
+                        + " userAgent=" + hasRequestHeader(connection, "User-Agent"));
+                }
                 Log.d(TAG, "requestHeaders kind=" + requestKind
                     + " referer=" + hasRequestHeader(connection, "Referer")
                     + " origin=" + hasRequestHeader(connection, "Origin")
@@ -110,6 +167,7 @@ final class PublicMediaDataSource implements DataSource {
                     + " secFetchDest=" + hasRequestHeader(connection, "Sec-Fetch-Dest")
                     + " secFetchMode=" + hasRequestHeader(connection, "Sec-Fetch-Mode")
                     + " secFetchSite=" + hasRequestHeader(connection, "Sec-Fetch-Site")
+                    + " authorization=" + hasRequestHeader(connection, "Authorization")
                     + " range=" + hasRequestHeader(connection, "Range"));
                 if (method == DataSpec.HTTP_METHOD_POST && body != null) {
                     connection.setDoOutput(true);
@@ -118,6 +176,15 @@ final class PublicMediaDataSource implements DataSource {
                     }
                 }
                 int status = connection.getResponseCode();
+                if (xdramaDiagnostic) {
+                    recordXDramaDiagnostic("requestId=" + xdramaRequestId + " event=response method=" + connection.getRequestMethod()
+                        + " host=" + safeHost(target) + " path=" + safePath(target)
+                        + " status=" + status
+                        + " contentType=" + safeHeader(connection.getHeaderField("Content-Type"))
+                        + " contentLength=" + connection.getHeaderFieldLong("Content-Length", -1)
+                        + " acceptRanges=" + safeHeader(connection.getHeaderField("Accept-Ranges"))
+                        + " rangeSent=" + hasRequestHeader(connection, "Range"));
+                }
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String location = connection.getHeaderField("Location");
                     URL nextForLog = location == null ? null : new URL(target, location);
@@ -151,6 +218,10 @@ final class PublicMediaDataSource implements DataSource {
                     try { responseMessage = connection.getResponseMessage(); }
                     catch (IOException ignored) { responseMessage = null; }
                     DataSpec failedRequest = spec.withUri(Uri.parse(target.toExternalForm()));
+                    if (xdramaDiagnostic) {
+                        recordXDramaDiagnostic("requestId=" + xdramaRequestId
+                            + " event=error-body " + readXDramaErrorSummary(connection));
+                    }
                     throw new androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(
                         status, responseMessage, null, responseHeaders, failedRequest, null);
                 }
@@ -185,6 +256,125 @@ final class PublicMediaDataSource implements DataSource {
                 throw new IOException("Unable to open public media source", e);
             }
         }
+    }
+
+    // Identify the Media3 load component that entered this data-source open. Class names only:
+    // no URLs, request values, headers, or credentials are taken from stack frames.
+    private static String xdramaCallerSummary() {
+        try {
+            StackTraceElement[] frames = Thread.currentThread().getStackTrace();
+            StringBuilder out = new StringBuilder();
+            int kept = 0;
+            for (StackTraceElement frame : frames) {
+                String name = frame.getClassName();
+                if (name == null || name.equals(Thread.class.getName())
+                        || name.equals(PublicMediaDataSource.class.getName())) continue;
+                if (!(name.startsWith("androidx.media3.")
+                        || name.startsWith("me.champdev.weblock."))) continue;
+                if (out.length() > 0) out.append(">");
+                out.append(name.replaceAll("[^A-Za-z0-9_.$]", ""));
+                if (++kept >= 5) break;
+            }
+            return out.length() == 0 ? "stack-unavailable" : out.toString();
+        } catch (Exception ignored) {
+            return "stack-unavailable";
+        }
+    }
+
+    static void resetXDramaDiagnosticClock() {
+        XDRAMA_LAST_OPEN_ELAPSED.set(0);
+    }
+
+
+    // Read only the separate HTTP error stream, only for an XDrama diagnostic session.
+    // The response body is never logged; only bounded, sanitized GCS XML fields are retained.
+    private static String readXDramaErrorSummary(HttpURLConnection connection) {
+        InputStream error = null;
+        try {
+            error = connection.getErrorStream();
+            if (error == null) return "xmlBytes=0 xmlParse=unavailable";
+            byte[] bytes = new byte[1024];
+            int count = 0;
+            while (count < bytes.length) {
+                int n = error.read(bytes, count, bytes.length - count);
+                if (n < 0) break;
+                if (n == 0) {
+                    int one = error.read();
+                    if (one < 0) break;
+                    bytes[count++] = (byte) one;
+                } else {
+                    count += n;
+                }
+            }
+            String xml = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
+            String code = extractXDramaXmlField(xml, "Code");
+            String message = extractXDramaXmlField(xml, "Message");
+            return "xmlBytes=" + count + (count == bytes.length ? "+" : "")
+                + " xmlCode=" + sanitizeXDramaXmlField(code, 80)
+                + " xmlMessage=" + sanitizeXDramaXmlField(message, 180);
+        } catch (Exception ignored) {
+            return "xmlParse=unavailable";
+        } finally {
+            if (error != null) try { error.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private static String extractXDramaXmlField(String xml, String field) {
+        try {
+            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?is)<(?:[A-Za-z0-9_]+:)?" + field
+                    + "\\b[^>]*>(.*?)</(?:[A-Za-z0-9_]+:)?" + field + "\\s*>"
+            ).matcher(xml);
+            if (!matcher.find()) return "absent";
+            String value = matcher.group(1).replaceAll("(?is)^\\s*<!\\[CDATA\\[(.*?)\\]\\]>\\s*$", "$1");
+            return value.replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\\\"").replace("&apos;", "'").replace("&amp;", "&");
+        } catch (Exception ignored) {
+            return "unavailable";
+        }
+    }
+
+    private static String sanitizeXDramaXmlField(String value, int maxLength) {
+        if (value == null || value.isEmpty()) return "absent";
+        String clean = value.replaceAll("(?is)<[^>]*>", " ")
+            .replaceAll("[\\r\\n\\t\\p{Cntrl}]", " ").trim();
+        clean = clean.replaceAll("(?i)https?://[^\\s<>\\\"']+", "{url-redacted}");
+        clean = clean.replaceAll("(?i)([?&][A-Za-z0-9_.~-]+=)[^&\\s<>\\\"']+", "$1{redacted}");
+        clean = clean.replaceAll("(?i)((?:token|signature|credential|authorization|key)=)[^&\\s<>\\\"']+", "$1{redacted}");
+        clean = clean.replaceAll("[A-Za-z0-9_+/=-]{48,}", "{value-redacted}");
+        clean = clean.replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty()) return "empty";
+        return clean.length() > maxLength ? clean.substring(0, maxLength) : clean;
+    }
+
+    static void recordXDramaDiagnostic(String line) {
+        long seq = XDRAMA_DIAG_SEQ.incrementAndGet();
+        String entry = "seq=" + seq + " wallMs=" + System.currentTimeMillis()
+            + " elapsedMs=" + android.os.SystemClock.elapsedRealtime() + " " + line;
+        synchronized (XDRAMA_DIAG_LOCK) {
+            String previous = App.prefs.getString("xdrama_native_diag", "");
+            if (previous.length() > 7000) previous = previous.substring(previous.length() - 7000);
+            App.prefs.edit().putString("xdrama_native_diag", previous + entry + "\n").apply();
+        }
+        Log.i("XDramaDiag", entry);
+    }
+
+    private static String safePath(URL url) {
+        if (url == null || url.getPath() == null) return "/";
+        StringBuilder out = new StringBuilder();
+        for (String part : url.getPath().split("/")) {
+            out.append('/');
+            if (part.matches("\\d{10,}") || part.matches("[A-Za-z0-9_-]{8,}") || part.length() > 72)
+                out.append("{redacted}");
+            else out.append(part.replaceAll("[^A-Za-z0-9._~-]", ""));
+        }
+        return out.length() > 240 ? out.substring(0, 240) : out.toString();
+    }
+
+    private static String safeHeader(String value) {
+        if (value == null) return "absent";
+        String clean = value.replaceAll("[^A-Za-z0-9_.,; /+-]", "");
+        return clean.length() > 100 ? clean.substring(0, 100) : clean;
     }
 
     private static boolean hasRequestHeader(HttpURLConnection connection, String name) {

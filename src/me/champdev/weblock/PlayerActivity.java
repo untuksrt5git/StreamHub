@@ -74,7 +74,7 @@ public class PlayerActivity extends Activity {
     static long carryMs, carryAt;
     static String carryIdentity = "";
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
-    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9, REQ_GEMINI_TRANSLATE = 10;
+    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9, REQ_GEMINI_TRANSLATE = 10, REQ_SUBTITLECAT = 11;
     String casting;                  // the TV this video was sent to, while the phone is its remote
     static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f};
     static final int GESTURE_BAR_DP = 140;
@@ -83,6 +83,7 @@ public class PlayerActivity extends Activity {
     // Invalidates delayed work when the active media item is replaced or reconfigured.
     int playbackGeneration;
     int zimubabaGeneration = -1;
+    int subtitleCatGeneration = -1;
     boolean sessionEnding;
     long historySessionToken;
     int subtitleRequestGeneration, syncGeneration = -1, castRequest;
@@ -91,6 +92,15 @@ public class PlayerActivity extends Activity {
     android.view.TextureView texture;   // Crop and Stretch draw here (see fit)
     boolean onTexture;
     TextView subtitle, title, time, timeTotal, notice;
+    TextView wallClock;   // device-local time, independent of the auto-hiding playback controls
+    final Runnable wallClockTick = new Runnable() {
+        @Override public void run() {
+            if (wallClock == null || isFinishing() || isDestroyed()) return;
+            wallClock.setText(new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(new java.util.Date()));
+            long untilNextMinute = 60000L - (System.currentTimeMillis() % 60000L);
+            App.main.postDelayed(this, Math.max(1000L, untilNextMinute));
+        }
+    };
     View spinner;
     ImageView playPause;
     SeekBar seek, miniSeek;
@@ -847,6 +857,24 @@ public class PlayerActivity extends Activity {
         debug.setVisibility(View.GONE);
         root.addView(debug, new FrameLayout.LayoutParams(-2, -1, Gravity.END));
 
+        // Keep the device-local clock visible even when playback controls fade out.
+        wallClock = new TextView(this);
+        wallClock.setTextColor(Color.WHITE);
+        wallClock.setTextSize(14);
+        wallClock.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        wallClock.setGravity(Gravity.CENTER);
+        wallClock.setPadding(dp(10), dp(5), dp(10), dp(5));
+        wallClock.setBackground(Home.rounded(0x99000000, dp(8)));
+        wallClock.setClickable(false);
+        wallClock.setFocusable(false);
+        wallClock.setElevation(dp(24));
+        wallClock.setVisibility(View.VISIBLE);
+        wallClock.setAlpha(1f);
+        wallClock.setText(new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(new java.util.Date()));
+        FrameLayout.LayoutParams clockParams = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        clockParams.setMargins(0, dp(12), dp(16), 0);
+        root.addView(wallClock, clockParams);
+
         if (android.os.Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         root.setOnApplyWindowInsetsListener((v, in) -> {
             int l = 0, t = 0, r = 0, bt = 0;
@@ -859,6 +887,9 @@ public class PlayerActivity extends Activity {
             cutTop = t;
             cutRight = r;
             debug.setPadding(dp(8), dp(10) + t, dp(8) + r, dp(10) + bt);   // clear of a camera cutout and the bottom edge
+            FrameLayout.LayoutParams insetClockParams = (FrameLayout.LayoutParams) wallClock.getLayoutParams();
+            insetClockParams.setMargins(0, dp(12) + t, dp(16) + r, 0);
+            wallClock.setLayoutParams(insetClockParams);
             int pad2 = dp(16);
             topBar.setPadding(dp(4) + l, dp(10) + t, pad2 + r, dp(26));
             bottomBar.setPadding(pad2 + l, dp(30), pad2 + r, dp(10) + bt);
@@ -867,6 +898,13 @@ public class PlayerActivity extends Activity {
         root.setOnClickListener(v -> { if (panel != null) closePanel(); else if (controls.getVisibility() == View.VISIBLE) hideControls(); else showControls(); });
         root.setOnTouchListener(this::swipe);
         setContentView(root);
+        // Start the clock only after buildUi() has created and attached it; onStart may have run earlier.
+        if (wallClock != null) {
+            wallClock.setVisibility(View.VISIBLE);
+            wallClock.setAlpha(1f);
+            wallClockTick.run();
+            wallClock.bringToFront();
+        }
         root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
@@ -1503,8 +1541,12 @@ public class PlayerActivity extends Activity {
         for (String key : new ArrayList<>(headers.keySet())) {
             if (key.equalsIgnoreCase("Cookie")) headers.remove(key);
         }
+        // Keep retry-gap timing scoped to this XDrama player session.
+        if (getIntent().getBooleanExtra("xdramaDiagnostic", false))
+            PublicMediaDataSource.resetXDramaDiagnosticClock();
         // StreamHub's public media transport validates each redirect before handing bytes to Media3.
-        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers);
+        DataSource.Factory web = new PublicMediaDataSource.Factory(PlayerActivity.this, ua, headers,
+            getIntent().getBooleanExtra("xdramaDiagnostic", false));
         // Validate the effective response URI after every redirect, before bytes reach the decoder.
         DataSource.Factory guardedWeb = () -> new DataSource() {
             final DataSource upstream = web.createDataSource();
@@ -1623,6 +1665,7 @@ public class PlayerActivity extends Activity {
         player = new ExoPlayer.Builder(this, renderers.setEnableDecoderFallback(true).setMediaCodecSelector(PlayerActivity::decoders))
             .setMediaSourceFactory(mediaSourceFactory).setHandleAudioBecomingNoisy(true)
             .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder().setTargetBufferBytes(PlayerStats.bufferBytes(Runtime.getRuntime().maxMemory())).build()).build();
+        xdramaDiag("player-created generation=" + playbackGeneration);
         player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
         player.setVideoSurfaceView(surface);
@@ -1641,8 +1684,25 @@ public class PlayerActivity extends Activity {
         player.addAnalyticsListener(stats);
         final ExoPlayer listenerPlayer = player;
         player.addListener(new Player.Listener() {
+            @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                if (!currentPlayerUi(listenerPlayer)) return;
+                String mediaHost = "unknown";
+                try {
+                    if (item != null && item.localConfiguration != null
+                            && item.localConfiguration.uri != null
+                            && item.localConfiguration.uri.getHost() != null)
+                        mediaHost = item.localConfiguration.uri.getHost().toLowerCase(Locale.ROOT);
+                } catch (Exception ignored) { }
+                xdramaDiag("media-transition host=" + mediaHost + " reason=" + reason
+                    + " generation=" + playbackGeneration);
+            }
+
             @Override public void onPlaybackStateChanged(int s) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                xdramaDiag("player-state state=" + playbackStateName(s)
+                    + " playWhenReady=" + listenerPlayer.getPlayWhenReady()
+                    + " isPlaying=" + listenerPlayer.isPlaying()
+                    + " generation=" + playbackGeneration);
                 final int eventGeneration = playbackGeneration;
                 if (s == Player.STATE_READY && readyAt == 0) readyAt = SystemClock.elapsedRealtime();
                 if (spinner != null) spinner.setVisibility(s == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
@@ -1661,11 +1721,16 @@ public class PlayerActivity extends Activity {
             // Play and pause by the user (not buffering) go to Simkl; leaving the player sends the stop
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                xdramaDiag("player-playWhenReady value=" + play + " reason=" + reason
+                    + " state=" + playbackStateName(listenerPlayer.getPlaybackState())
+                    + " generation=" + playbackGeneration);
                 if (scrobbled) scrobble(play ? "start" : "pause");
             }
 
             @Override public void onIsPlayingChanged(boolean playing) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                xdramaDiag("player-isPlaying value=" + playing + " state="
+                    + playbackStateName(listenerPlayer.getPlaybackState()) + " generation=" + playbackGeneration);
                 update();
                 updatePip();
                 if (playing) hideAt = System.currentTimeMillis() + 3500; else showControls();
@@ -1704,6 +1769,9 @@ public class PlayerActivity extends Activity {
 
             @Override public void onPlayerError(PlaybackException e) {
                 if (!currentPlayerUi(listenerPlayer)) return;
+                xdramaDiag("player-error code=" + e.getErrorCodeName()
+                    + " errorCode=" + e.errorCode + " state=" + playbackStateName(listenerPlayer.getPlaybackState())
+                    + " generation=" + playbackGeneration);
                 if (reconnect(e)) return;
                 // Some Nuvio providers expose an extension-labeled endpoint whose bytes are not
                 // a valid MP4/known container. Fall back once to StreamHub's embedded WebView
@@ -1849,6 +1917,17 @@ public class PlayerActivity extends Activity {
                         break;
                     }
                 }
+                // General handoff diagnostics for all sites. Presence only: never expose credential values.
+                detail.append("\\n\\nDiagnostik handoff:")
+                    .append("\\nAuthorization pada header WebView: ").append(getIntent().getBooleanExtra("handoffAuthObserved", false) ? "ya" : "tidak")
+                    .append("\\nCookieManager untuk URL media: ").append(getIntent().getBooleanExtra("handoffCookieManagerPresent", false) ? "ada" : "tidak ada")
+                    .append("\\nCookie terkirim oleh pemutar: ")
+                    .append(PublicMediaDataSource.cookieDiagnosticFor(getIntent().getStringExtra("url")) == null
+                        ? "belum tercatat"
+                        : PublicMediaDataSource.cookieDiagnosticFor(getIntent().getStringExtra("url")))
+                    .append("\\nReferer diteruskan: ").append(getIntent().getBooleanExtra("handoffRefererPresent", false) ? "ya" : "tidak")
+                    .append("\\nOrigin diteruskan: ").append(getIntent().getBooleanExtra("handoffOriginPresent", false) ? "ya" : "tidak")
+                    .append("\\nSitus: ").append(getIntent().getStringExtra("site") == null ? "unknown" : getIntent().getStringExtra("site"));
                 LinearLayout errorBox = new LinearLayout(PlayerActivity.this);
                 errorBox.setOrientation(LinearLayout.VERTICAL);
                 errorBox.setPadding(32, 20, 32, 8);
@@ -1936,8 +2015,11 @@ public class PlayerActivity extends Activity {
         if (getIntent().hasExtra("castAt")) at = getIntent().getLongExtra("castAt", 0);   // sent from a phone: carry on where it was
         startedAt = at == null ? 0 : at;
         if (at != null && at > 10000) say(App.t(R.string.player_resumed_at, clock(at)));
+        xdramaDiag("media-set source=initial hasPosition=" + (at != null && at > 10000)
+            + " generation=" + playbackGeneration);
         if (at != null && at > 10000) player.setMediaItem(item.build(), at);
         else player.setMediaItem(item.build());
+        xdramaDiag("player-prepare source=initial generation=" + playbackGeneration);
         player.prepare();
         player.play();
         // Establish this playback as the active history entry once, not on every progress tick.
@@ -2133,6 +2215,21 @@ public class PlayerActivity extends Activity {
         update();
     }
 
+    private void xdramaDiag(String detail) {
+        if (getIntent() != null && getIntent().getBooleanExtra("xdramaDiagnostic", false))
+            PublicMediaDataSource.recordXDramaDiagnostic("event=player " + detail);
+    }
+
+    private static String playbackStateName(int state) {
+        switch (state) {
+            case Player.STATE_IDLE: return "STATE_IDLE";
+            case Player.STATE_BUFFERING: return "STATE_BUFFERING";
+            case Player.STATE_READY: return "STATE_READY";
+            case Player.STATE_ENDED: return "STATE_ENDED";
+            default: return "STATE_" + state;
+        }
+    }
+
     void say(String s) {
         say(s, 1200);
     }
@@ -2165,8 +2262,14 @@ public class PlayerActivity extends Activity {
         App.main.postDelayed(() -> {
             if (isFinishing() || isDestroyed() || offScreen || player == null
                     || player != expectedPlayer || playbackGeneration != expectedGeneration) return;
+            xdramaDiag("player-retry attempt=" + retries + " behindLive=" + behind
+                + " generation=" + playbackGeneration);
             if (behind) player.seekToDefaultPosition();
-            else player.setMediaItem(mediaItem.build());
+            else {
+                xdramaDiag("media-set source=reconnect generation=" + playbackGeneration);
+                player.setMediaItem(mediaItem.build());
+            }
+            xdramaDiag("player-prepare source=reconnect generation=" + playbackGeneration);
             player.prepare();
             player.play();
         }, wait);
@@ -2979,12 +3082,12 @@ public class PlayerActivity extends Activity {
         return getIntent().hasExtra("pageTitle") && player != null && !player.isCurrentMediaItemLive();
     }
 
-    /** Pick the built-in subtitle index or open the additional Zimubaba web search. */
+    /** Pick a subtitle source without changing the existing OpenSubtitles and Zimubaba flows. */
     void searchSubs() {
         if (!playerUiActive()) return;
         final ExoPlayer expectedPlayer = player;
         final int expectedGeneration = playbackGeneration;
-        sheet("Sumber pencarian subtitle", new String[]{"OpenSubtitles", "Zimubaba.xyz"}, (d, source) -> {
+        sheet("Sumber pencarian subtitle", new String[]{"OpenSubtitles", "Zimubaba.xyz", "SubtitleCat"}, (d, source) -> {
             if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
             if (source == 1) {
                 String root = "https://zimubaba.xyz/";
@@ -2993,9 +3096,65 @@ public class PlayerActivity extends Activity {
                     .putExtra("subtitle_download_return", true), REQ_ZIMUBABA);
                 return;
             }
+            if (source == 2) {
+                showSubtitleCatModes(expectedPlayer, expectedGeneration);
+                return;
+            }
             if (source != 0) return;
             searchOpenSubtitlesLanguage(expectedPlayer, expectedGeneration);
         });
+    }
+
+    /** SubtitleCat offers automatic title search or a manually supplied release-detail URL. */
+    private void showSubtitleCatModes(ExoPlayer expectedPlayer, int expectedGeneration) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+        sheet("SubtitleCat", new String[]{"Cari otomatis berdasarkan judul", "Download Original SRT dari URL detail (.html)"}, (d, mode) -> {
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+            if (mode == 0) {
+                String title = History.cleanTitle(String.valueOf(getIntent().getStringExtra("pageTitle")),
+                    String.valueOf(getIntent().getStringExtra("site")));
+                String searchUrl;
+                try {
+                    searchUrl = "https://www.subtitlecat.com/index.php?search="
+                        + java.net.URLEncoder.encode(title, "UTF-8");
+                } catch (Exception ignored) {
+                    searchUrl = "https://www.subtitlecat.com/";
+                }
+                openSubtitleCat(expectedPlayer, expectedGeneration, searchUrl, false);
+            } else if (mode == 1) {
+                android.widget.EditText input = new android.widget.EditText(this);
+                input.setSingleLine(true);
+                input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+                input.setHint("https://www.subtitlecat.com/subs/...html");
+                new AlertDialog.Builder(this).setTitle("URL halaman subtitle SubtitleCat").setView(input)
+                    .setPositiveButton("Buka", (dialog, which) -> {
+                        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+                        String address = input.getText().toString().trim();
+                        if (!validSubtitleCatDetailUrl(address)) {
+                            say("URL SubtitleCat harus berupa halaman detail .html");
+                            return;
+                        }
+                        openSubtitleCat(expectedPlayer, expectedGeneration, address, true);
+                    }).setNegativeButton(android.R.string.cancel, null).show();
+            }
+        });
+    }
+
+    private boolean validSubtitleCatDetailUrl(String address) {
+        try {
+            java.net.URL u = new java.net.URL(address);
+            return "https".equalsIgnoreCase(u.getProtocol())
+                && "www.subtitlecat.com".equalsIgnoreCase(u.getHost())
+                && u.getPath().matches("(?i).+\\.html$") && u.getUserInfo() == null;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private void openSubtitleCat(ExoPlayer expectedPlayer, int expectedGeneration, String address, boolean autoOriginal) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+        subtitleCatGeneration = expectedGeneration;
+        startActivityForResult(WebActivity.open(this, "SubtitleCat", "https://www.subtitlecat.com/", address)
+            .putExtra("subtitle_download_return", true)
+            .putExtra("subtitlecat_auto_original", autoOriginal), REQ_SUBTITLECAT);
     }
 
     /** Existing native search: choose language, then a matching subtitle release. */
@@ -3196,7 +3355,9 @@ public class PlayerActivity extends Activity {
                 player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
                 playbackGeneration++;
+                xdramaDiag("media-set source=addon-subtitle-reload generation=" + playbackGeneration);
                 player.setMediaItem(mediaItem.build(), position);
+                xdramaDiag("player-prepare source=addon-subtitle-reload generation=" + playbackGeneration);
                 player.prepare();
                 player.setPlayWhenReady(playing);
                 say("Subtitle berhasil dimuat: " + local.size() + (failed.isEmpty() ? "" : " · gagal " + failed.size()));
@@ -3411,7 +3572,9 @@ public class PlayerActivity extends Activity {
         boolean playing = player.getPlayWhenReady();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
         playbackGeneration++;
+        xdramaDiag("media-set source=subtitle-install generation=" + playbackGeneration);
         player.setMediaItem(mediaItem.build(), pos);
+        xdramaDiag("player-prepare source=subtitle-install generation=" + playbackGeneration);
         player.prepare();
         player.setPlayWhenReady(playing);
         say(App.t(R.string.player_subs_lang, Subs.language(sub.lang)));
@@ -3537,6 +3700,14 @@ public class PlayerActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         offScreen = false;
+        App.main.removeCallbacks(wallClockTick);
+        // onStart can run before asynchronous URL validation has completed and buildUi() has created the clock.
+        if (wallClock != null) {
+            wallClock.setVisibility(View.VISIBLE);
+            wallClock.setAlpha(1f);
+            wallClockTick.run();
+            wallClock.bringToFront();
+        }
         // These UI/decoder sampling loops are only useful while the player is visible.
         // A stopped Activity may be retained (for example while another Activity is on top),
         // so restart them here rather than letting their Runnables keep the old Activity alive.
@@ -3563,6 +3734,7 @@ public class PlayerActivity extends Activity {
 
     @Override protected void onStop() {
         offScreen = true;
+        App.main.removeCallbacks(wallClockTick);
         if (spinner != null) spinner.setVisibility(View.GONE);
         if (subtitle != null) subtitle.setVisibility(View.GONE);
         App.main.removeCallbacks(tick);
@@ -3808,7 +3980,9 @@ public class PlayerActivity extends Activity {
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
                     playbackGeneration++;
+                    xdramaDiag("media-set source=local-subtitle generation=" + playbackGeneration);
                     player.setMediaItem(mediaItem.build(), pos);
+                    xdramaDiag("player-prepare source=local-subtitle generation=" + playbackGeneration);
                     player.prepare();
                     player.setPlayWhenReady(playing);
                     syncCues = null;
@@ -3909,7 +4083,9 @@ public class PlayerActivity extends Activity {
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build());
             playbackGeneration++;
+            xdramaDiag("media-set source=translated-subtitle generation=" + playbackGeneration);
             player.setMediaItem(mediaItem.build(), position);
+            xdramaDiag("player-prepare source=translated-subtitle generation=" + playbackGeneration);
             player.prepare();
             player.setPlayWhenReady(playing);
             syncCues = null;
@@ -3935,6 +4111,25 @@ public class PlayerActivity extends Activity {
                             installLocalSubtitle(Uri.fromFile(downloaded));
                         else say("Subtitle Zimubaba tidak valid");
                     } catch (IOException e) { say("Subtitle Zimubaba tidak valid"); }
+                }
+            }
+            return;
+        }
+        if (req == REQ_SUBTITLECAT) {
+            int expectedGeneration = subtitleCatGeneration;
+            subtitleCatGeneration = -1;
+            if (res == RESULT_OK && data != null && playerUiActive()
+                    && expectedGeneration >= 0 && playbackGeneration == expectedGeneration) {
+                String path = data.getStringExtra("subtitle_file");
+                if (path != null) {
+                    java.io.File downloaded = new java.io.File(path);
+                    java.io.File allowedDir = new java.io.File(getCacheDir(), "zimubaba-subs");
+                    try {
+                        String allowed = allowedDir.getCanonicalPath() + java.io.File.separator;
+                        if (downloaded.isFile() && downloaded.getCanonicalPath().startsWith(allowed))
+                            installLocalSubtitle(Uri.fromFile(downloaded));
+                        else say("SubtitleCat: file hasil unduhan tidak valid");
+                    } catch (IOException e) { say("SubtitleCat: file hasil unduhan tidak valid"); }
                 }
             }
             return;
@@ -3981,6 +4176,7 @@ public class PlayerActivity extends Activity {
         syncGeneration = -1;
         syncCues = null;
         App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(wallClockTick);
         App.main.removeCallbacks(debugTick);
         App.main.removeCallbacks(barLoop);
         App.main.removeCallbacks(backStep);
@@ -4012,6 +4208,7 @@ public class PlayerActivity extends Activity {
         scrobble("stop");
         if (getIntent().hasExtra("mime")) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(wallClockTick);
         App.main.removeCallbacks(debugTick);
         App.main.removeCallbacks(barLoop);
         App.main.removeCallbacks(backStep);
@@ -4020,7 +4217,11 @@ public class PlayerActivity extends Activity {
         App.main.removeCallbacks(hideNotice);
         if (booster != null) { booster.release(); booster = null; }
         if (voices != null) { voices.release(); voices = null; }
-        if (player != null) { player.release(); player = null; }
+        if (player != null) {
+            xdramaDiag("player-release generation=" + playbackGeneration);
+            player.release();
+            player = null;
+        }
         if (previousProxy != null) ProxySelector.setDefault(previousProxy);
         super.onDestroy();
     }

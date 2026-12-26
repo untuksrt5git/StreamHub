@@ -83,6 +83,24 @@ public class SnifferTest {
         Handler.drain();
         check("host root: another file there is offered", root.found, 2);
 
+        // Extensionless HTML5 media can require Authorization even though the URL has no file suffix.
+        // Capture only the exact subresource URL and make the header available to its HTML5 handoff.
+        Sniffer extensionless = new Sniffer(() -> { }, () -> { });
+        String opaqueMedia = "https://g2.akademivo.website/v/opaque-token";
+        java.util.Map<String, String> authHeaders = new java.util.HashMap<>();
+        authHeaders.put("Authorization", "Bearer unit-test-token");
+        extensionless.captureAuthorization(opaqueMedia, authHeaders, extensionless.generation());
+        check("extensionless media keeps its exact observed Authorization",
+            extensionless.headersFor(opaqueMedia).get("Authorization"), "Bearer unit-test-token");
+        check("Authorization is not copied to another media URL",
+            extensionless.headersFor(opaqueMedia + "/other").containsKey("Authorization"), false);
+        extensionless.html5(opaqueMedia, extensionless.headersFor(opaqueMedia), true, false);
+        check("extensionless HTML5 hit carries captured Authorization",
+            extensionless.lastSeen().headers.get("Authorization"), "Bearer unit-test-token");
+        extensionless.fresh();
+        check("navigation clears captured Authorization",
+            extensionless.headersFor(opaqueMedia).containsKey("Authorization"), false);
+
         // A site's proxy (/proxy/hls?url=...): the address inside it tells streams apart (Sub, then Dub of the same episode)
         String sub = "https://site.example/proxy/hls?url=https%3A%2F%2Fcdn.d%2Fv8%2Fsub123%2Fmaster.m3u8&exp=1";
         String dub = "https://site.example/proxy/hls?url=https%3A%2F%2Fcdn.d%2Fv8%2Fdub456%2Fmaster.m3u8&exp=1";
@@ -103,6 +121,38 @@ public class SnifferTest {
         check("HTML5 MP4 is registered without changing its signed URL", html5.lastSeen().url, signedMp4);
         check("HTML5-confirmed MP4 is not eligible for another probe", html5.isHtml5Confirmed(signedMp4), true);
         check("different signed URL remains distinct", html5.isHtml5Confirmed(signedMp4 + "&fresh=1"), false);
+
+        // An ad may request a progressive MP4 before the episode player selects HLS.
+        // The native button must use the active HTML5 selection, not Sniffer's MP4-first ranking.
+        Sniffer mixed = new Sniffer(() -> { }, () -> { });
+        String adMp4 = "https://ads.cdn.example/v/creative-01.mp4";
+        String episodeHls = "https://media.cdn.example/series/episode/master.m3u8";
+        mixed.html5(adMp4, null, true, false);
+        mixed.html5(episodeHls, null, false, false);
+        check("legacy ranking demonstrates ad MP4 candidate", mixed.best().url, adMp4);
+        check("active HTML5 episode HLS wins native handoff", mixed.lastSeen().url, episodeHls);
+        mixed.fresh();
+        check("new page clears prior active HTML5 candidate", mixed.lastSeen() == null, true);
+
+        // The ad may be the first HTML5 source, while the episode is discovered later by
+        // network sniffing (common when the player switches to an MSE/blob video element).
+        Sniffer postAd = new Sniffer(() -> { }, () -> { });
+        postAd.html5(adMp4, null, true, false);
+        postAd.request(episodeHls, null);
+        check("post-ad network episode replaces stale HTML5 ad", postAd.lastSeen().url, episodeHls);
+
+        // A later episode source also replaces the initial HTML5 ad candidate.
+        Sniffer postAdDash = new Sniffer(() -> { }, () -> { });
+        postAdDash.html5(adMp4, null, true, false);
+        String episodeDash = "https://media.cdn.example/series/episode/manifest.mpd";
+        postAdDash.request(episodeDash, null);
+        check("post-ad DASH replaces stale HTML5 ad", postAdDash.lastSeen().url, episodeDash);
+
+        // Without an HTML5 selection, ordinary network Sniffer ranking remains the fallback.
+        Sniffer fallback = new Sniffer(() -> { }, () -> { });
+        fallback.request("https://media.cdn.example/fallback/master.m3u8", null);
+        check("legacy network discovery remains available", fallback.lastSeen().url,
+            "https://media.cdn.example/fallback/master.m3u8");
 
         Rig promo = new Rig().play(SITE1, "https://cdn.e/promo/site-4k/v2/master.m3u8");
         check("a site's promo clip is not a stream", promo.found, 0);

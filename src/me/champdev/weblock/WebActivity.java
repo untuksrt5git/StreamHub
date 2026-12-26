@@ -111,7 +111,7 @@ public class WebActivity extends Activity {
         "var bm={__streamhubBridge:1,name:'blobChunk',args:[m.id,m.index,m.total,m.chunk],token:window.__streamhubNativeToken||'',page:location.href};" +
         "try{if(bm.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(bm));}catch(x){}return;}" +
         "if(!m||m.__streamhubBridge!==1||!Array.isArray(m.args))return;" +
-        "if(['stream','subtitle','html5'].indexOf(m.name)<0)return;" +
+        "if(['stream','subtitle','html5','xdramaFrame'].indexOf(m.name)<0)return;" +
         "if(window!==top){try{parent.postMessage(m,'*');}catch(x){}return;}" +
         "m.token=window.__streamhubNativeToken||'';m.page=location.href;try{if(m.token&&window.StreamHubNativeBridge)window.StreamHubNativeBridge.postMessage(JSON.stringify(m));}catch(x){}" +
         "},true);" +
@@ -198,6 +198,13 @@ public class WebActivity extends Activity {
     String spatnav;
     Pointer pointer;
     final Sniffer sniffer = new Sniffer(this::onSeen, this::onStream);
+    private int xdramaDiagNavigation = -1, xdramaDiagRequestCount;
+    private volatile boolean xdramaDiagPage;
+    private final Object xdramaDiagLock = new Object();
+    private final StringBuilder xdramaDiagReport = new StringBuilder();
+    private String xdramaFrameLatest = "";
+    private String xdramaFrameMedia = "";
+    private boolean xdramaDiagReportShown;
     volatile boolean resumed, destroying;
     volatile int episodeRequestGeneration, navigationGeneration;
     String bridgeToken = "", bridgeUrl = "";
@@ -527,6 +534,26 @@ public class WebActivity extends Activity {
             wl.topMargin = h;
         }
         root.addView(web, wl);
+        if (subtitleReturnMode() && "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))) {
+            subtitleCatAction = new TextView(this);
+            subtitleCatAction.setText("SubtitleCat  ⋮");
+            subtitleCatAction.setTextColor(Color.WHITE);
+            subtitleCatAction.setTextSize(12);
+            subtitleCatAction.setGravity(Gravity.CENTER);
+            subtitleCatAction.setPadding(Home.dp(this, 12), Home.dp(this, 7), Home.dp(this, 12), Home.dp(this, 7));
+            android.graphics.drawable.GradientDrawable subtitleCatBg = new android.graphics.drawable.GradientDrawable();
+            subtitleCatBg.setColor(Color.rgb(20, 75, 110));
+            subtitleCatBg.setCornerRadius(Home.dp(this, 18));
+            subtitleCatAction.setBackground(subtitleCatBg);
+            subtitleCatAction.setElevation(Home.dp(this, 6));
+            subtitleCatAction.setOnClickListener(v -> showSubtitleCatActions());
+            FrameLayout.LayoutParams subtitleCatLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+            subtitleCatLp.topMargin = Home.dp(this, App.prefs.getBoolean("urlbar", false) ? 36 : 10);
+            subtitleCatLp.rightMargin = Home.dp(this, 10);
+            root.addView(subtitleCatAction, subtitleCatLp);
+            FloatingButtonDrag.attach(subtitleCatAction, root, "subtitlecat_action");
+        }
+        // Keep a compact icon-only fallback action. The in-page chip already carries
         // Keep a compact icon-only fallback action. The in-page chip already carries
         // the player label; a wide text banner covered site controls and video content.
         nativePlayButton = new TextView(this);
@@ -698,6 +725,7 @@ public class WebActivity extends Activity {
                 final int requestEpisode = episodeRequestGeneration;
                 final int requestSnifferGeneration = sniffer.generation();
                 String requestUrl = r.getUrl().toString();
+                logXDramaRequest(r);
                 String requestScheme = String.valueOf(r.getUrl().getScheme()).toLowerCase(java.util.Locale.ROOT);
                 if (requestScheme.equals("http") || requestScheme.equals("https")) {
                     try { NuvioNetworkGuard.validate(new java.net.URL(requestUrl)); }
@@ -707,8 +735,11 @@ public class WebActivity extends Activity {
                     }
                 }
                 if (!destroying && v == web && requestNavigation == navigationGeneration
-                        && requestEpisode == episodeRequestGeneration)
+                        && requestEpisode == episodeRequestGeneration) {
+                    if (!r.isForMainFrame())
+                        sniffer.captureAuthorization(requestUrl, r.getRequestHeaders(), requestSnifferGeneration);
                     sniffer.request(requestUrl, r.getRequestHeaders(), requestSnifferGeneration);
+                }
                 String host = r.getUrl().getHost();
                 boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
                     || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
@@ -729,6 +760,17 @@ public class WebActivity extends Activity {
                 handoffWaiting = false;
                 disposePopupProbes();
                 navigationGeneration++;
+                xdramaDiagNavigation = -1;
+                xdramaDiagPage = isXDramaUrl(url);
+                synchronized (xdramaDiagLock) {
+                    xdramaDiagRequestCount = 0;
+                    xdramaDiagReportShown = false;
+                    xdramaDiagReport.setLength(0);
+                    xdramaFrameLatest = "";
+                    xdramaFrameMedia = "";
+                    if (xdramaDiagPage) xdramaDiagReport.append("StreamHub XDrama diagnostic report\nPage: ")
+                        .append(xdramaSafePath(url)).append("\n\n");
+                }
                 pageReady = false;
                 deferredPageFinished = false;
                 deferredPageFinishedUrl = null;
@@ -851,7 +893,9 @@ public class WebActivity extends Activity {
         // metadata is disabled on that obsolete provider.
         try {
             String bridgeHook = secureBridge ? WEB_BRIDGE_HOOK : "window.AnantPlay=window.AnantPlay||{};";
-            String frameHook = bridgeHook + "\\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"));
+            String frameHook = bridgeHook + "\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"))
+                + "\n" + Sites.readAll(getAssets().open("media_probe.js"))
+                + "\n" + Sites.readAll(getAssets().open("xdrama_probe.js"));
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(web, frameHook, Collections.singleton("*"));
             if (subtitleReturnMode() && secureBridge
@@ -953,6 +997,247 @@ public class WebActivity extends Activity {
     private void cancelPageActionCallbacks() {
         for (PageAction callback : new ArrayList<>(pageActionCallbacks)) callback.cancel();
         pageActionCallbacks.clear();
+    }
+
+
+    // XDrama-only observation. This deliberately records no query strings, cookies, authorization,
+    // request bodies, or response contents, and never changes the request/response path.
+    private static boolean isXDramaUrl(String value) {
+        try {
+            String host = Uri.parse(value).getHost();
+            return host != null && (host.equalsIgnoreCase("xdrama.stream")
+                || host.toLowerCase(java.util.Locale.ROOT).endsWith(".xdrama.stream"));
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static String xdramaSafePath(String value) {
+        try {
+            String path = Uri.parse(value).getEncodedPath();
+            if (path == null || path.isEmpty()) return "/";
+            String[] parts = path.split("/");
+            StringBuilder safe = new StringBuilder();
+            for (String part : parts) {
+                safe.append('/');
+                if (part.length() > 72 || part.matches("(?i)[a-f0-9]{24,}")
+                        || part.matches("[A-Za-z0-9_-]{48,}")) safe.append("{redacted}");
+                else safe.append(part);
+            }
+            return safe.length() > 240 ? safe.substring(0, 240) : safe.toString();
+        } catch (Exception ignored) { return "/"; }
+    }
+
+    private static String xdramaMediaHostPath(String value) {
+        try {
+            Uri uri = Uri.parse(value);
+            String host = uri.getHost();
+            if (host == null) return "unknown /";
+            return host.toLowerCase(java.util.Locale.ROOT) + xdramaSafePath(value);
+        } catch (Exception ignored) { return "unknown /"; }
+    }
+
+    private static boolean xdramaSameMedia(String left, String right) {
+        if (left == null || right == null || left.isEmpty() || right.isEmpty()) return false;
+        try {
+            Uri a = Uri.parse(left), b = Uri.parse(right);
+            return a.getHost() != null && b.getHost() != null
+                && a.getHost().equalsIgnoreCase(b.getHost())
+                && String.valueOf(a.getEncodedPath()).equals(String.valueOf(b.getEncodedPath()));
+        } catch (Exception ignored) { return false; }
+    }
+
+    private static boolean xdramaHasHeader(Map<String, String> headers, String name) {
+        if (headers == null) return false;
+        for (String key : headers.keySet())
+            if (key != null && key.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    private static String xdramaHeaderHost(Map<String, String> headers, String name) {
+        String value = null;
+        if (headers != null) for (Map.Entry<String, String> entry : headers.entrySet())
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) { value = entry.getValue(); break; }
+        if (value == null || value.isEmpty()) return "none";
+        try {
+            String host = Uri.parse(value).getHost();
+            return host == null ? "present-unparsed" : host.toLowerCase(java.util.Locale.ROOT);
+        } catch (Exception ignored) { return "present-unparsed"; }
+    }
+
+    private static String xdramaHeader(Map<String, String> headers, String name, int max) {
+        if (headers == null) return "";
+        String value = null;
+        for (Map.Entry<String, String> entry : headers.entrySet())
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) { value = entry.getValue(); break; }
+        if (value == null) return "";
+        value = value.replaceAll("[^A-Za-z0-9_.,; */=:+-]", "");
+        return value.length() > max ? value.substring(0, max) : value;
+    }
+
+    // Called by WebView's request thread: never read WebView state or mutate UI here.
+    private void logXDramaRequest(WebResourceRequest request) {
+        if (request == null || !xdramaDiagPage) return;
+        Uri uri = request.getUrl();
+        Map<String, String> headers = request.getRequestHeaders();
+        String refererHost = "";
+        try { refererHost = Uri.parse(xdramaHeader(headers, "Referer", 512)).getHost(); }
+        catch (Exception ignored) { }
+        String line;
+        synchronized (xdramaDiagLock) {
+            int number = ++xdramaDiagRequestCount;
+            if (number > 160) return;
+            line = "request#" + number
+                + " method=" + request.getMethod()
+                + " mainFrame=" + request.isForMainFrame()
+                + " host=" + String.valueOf(uri.getHost())
+                + " path=" + xdramaSafePath(uri.toString())
+                + " accept=" + xdramaHeader(headers, "Accept", 120)
+                + " fetchDest=" + xdramaHeader(headers, "Sec-Fetch-Dest", 32)
+                + " range=" + (!xdramaHeader(headers, "Range", 80).isEmpty())
+                + " refererHost=" + String.valueOf(refererHost);
+            appendXDramaReportLocked(line);
+        }
+        android.util.Log.i("XDramaDiag", line);
+    }
+
+    private void appendXDramaReportLocked(String line) {
+        if (xdramaDiagReport.length() < 18000)
+            xdramaDiagReport.append(line).append('\n');
+    }
+
+    private void appendXDramaSnapshot(long delay, String result) {
+        synchronized (xdramaDiagLock) {
+            appendXDramaReportLocked("snapshot delayMs=" + delay + " data=" + String.valueOf(result));
+        }
+    }
+
+    private void appendXDramaFrameDiagnostic(String frameUrl, String payload) {
+        if (!xdramaDiagPage || frameUrl == null || payload == null || payload.length() > 9000) return;
+        try {
+            Uri frame = Uri.parse(frameUrl);
+            String host = frame.getHost();
+            if (host == null || !(host.equalsIgnoreCase("abyssplayer.com")
+                    || host.toLowerCase(java.util.Locale.ROOT).endsWith(".abyssplayer.com"))) return;
+            JSONObject data = new JSONObject(payload);
+            JSONArray videos = data.optJSONArray("videos");
+            if (data.optBoolean("heartbeat", false)) {
+                String latest = "capturedAtEpochMs=" + data.optLong("capturedAtEpochMs", 0)
+                    + " frameElapsedMs=" + data.optLong("frameElapsedMs", -1)
+                    + " videoCount=" + data.optInt("videoCount", -1)
+                    + " videos=" + (videos == null ? "[]" : videos.toString());
+                synchronized (xdramaDiagLock) { xdramaFrameLatest = latest; }
+                return;
+            }
+            String observedFrameMedia = "";
+            if (videos != null) for (int i = 0; i < videos.length(); i++) {
+                JSONObject video = videos.optJSONObject(i);
+                if (video == null) continue;
+                String candidate = video.optString("src", "");
+                if (candidate.isEmpty()) candidate = video.optString("currentSrc", "");
+                if (!candidate.isEmpty() && !"about:blank".equals(candidate)) {
+                    observedFrameMedia = candidate;
+                    break;
+                }
+            }
+            synchronized (xdramaDiagLock) {
+                if (!observedFrameMedia.isEmpty()) xdramaFrameMedia = observedFrameMedia;
+            }
+            JSONArray events = data.optJSONArray("events");
+            JSONArray requests = data.optJSONArray("requests");
+            String line = "iframeProbe delayMs=" + data.optInt("delayMs", -1)
+                + " frame=" + xdramaSafePath(frameUrl)
+                + " videoCount=" + data.optInt("videoCount", -1)
+                + " mediaSourceAvailable=" + data.optBoolean("mediaSourceAvailable", false)
+                + " videos=" + (videos == null ? "[]" : videos.toString())
+                + " events=" + (events == null ? "[]" : events.toString())
+                + " requests=" + (requests == null ? "[]" : requests.toString());
+            synchronized (xdramaDiagLock) {
+                if (xdramaDiagPage) appendXDramaReportLocked(line);
+            }
+        } catch (Exception ignored) { }
+    }
+
+
+    private void showXDramaDiagnosticReport() {
+        final String report;
+        synchronized (xdramaDiagLock) {
+            if (xdramaDiagReportShown || !xdramaDiagPage) return;
+            xdramaDiagReportShown = true;
+            report = xdramaDiagReport.toString();
+        }
+        runOnUiThread(() -> {
+            if (isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+            TextView reportView = new TextView(WebActivity.this);
+            reportView.setText(report);
+            reportView.setTextIsSelectable(true);
+            reportView.setTextSize(12);
+            reportView.setPadding(
+                (int) (16 * getResources().getDisplayMetrics().density),
+                (int) (12 * getResources().getDisplayMetrics().density),
+                (int) (16 * getResources().getDisplayMetrics().density),
+                (int) (12 * getResources().getDisplayMetrics().density));
+            reportView.setHorizontallyScrolling(false);
+            reportView.setSingleLine(false);
+            android.widget.ScrollView reportScroll = new android.widget.ScrollView(WebActivity.this);
+            reportScroll.setFillViewport(true);
+            reportScroll.addView(reportView, new android.widget.ScrollView.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+            new AlertDialog.Builder(WebActivity.this)
+                .setTitle("Laporan diagnostik XDrama")
+                .setView(reportScroll)
+                .setPositiveButton("Salin", (dialog, which) -> {
+                    android.content.ClipboardManager clipboard =
+                        (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("XDrama diagnostic report", report));
+                        toast("Laporan diagnostik disalin.");
+                    }
+                })
+                .setNeutralButton("Bagikan", (dialog, which) -> {
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("text/plain");
+                    share.putExtra(Intent.EXTRA_TEXT, report);
+                    startActivity(Intent.createChooser(share, "Bagikan laporan XDrama"));
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+        });
+    }
+
+    private static final String XDRAMA_SNAPSHOT =
+        "(function(){try{" +
+        "function clean(u){try{var x=new URL(u,location.href);var p=x.pathname.split('/').map(function(s){return s.length>72?'[redacted]':s}).join('/');return x.protocol+'//'+x.host+p}catch(e){return String(u||'').split(/[?#]/)[0].slice(0,180)}}" +
+        "var videos=[].slice.call(document.querySelectorAll('video')).slice(0,8).map(function(v){var o=v.srcObject;return{" +
+        "src:clean(v.getAttribute('src')||''),currentSrc:clean(v.currentSrc||''),srcScheme:(v.currentSrc||v.src||'').split(':')[0]," +
+        "srcObject:o?(o.constructor&&o.constructor.name||'object'):'none',readyState:v.readyState,networkState:v.networkState," +
+        "paused:v.paused,ended:v.ended,duration:isFinite(v.duration)?Math.round(v.duration):null," +
+        "width:v.videoWidth,height:v.videoHeight,error:v.error?v.error.code:0," +
+        "canHls:v.canPlayType('application/vnd.apple.mpegurl'),canDash:v.canPlayType('application/dash+xml'),canMp4:v.canPlayType('video/mp4')}" +
+        "});" +
+        "var frames=[].slice.call(document.querySelectorAll('iframe')).slice(0,12).map(function(f){return{src:clean(f.src||''),title:(f.title||'').slice(0,80),width:Math.round(f.getBoundingClientRect().width),height:Math.round(f.getBoundingClientRect().height)}});" +
+        "var resources=[];try{resources=performance.getEntriesByType('resource').filter(function(e){var p='';try{p=new URL(e.name).pathname}catch(x){}return /\\.(m3u8|mpd|mp4|m4s|ts|m4v|webm|flv)(?:$|\\/)/i.test(p)||/(stream|video|media|manifest|playlist|source|segment)/i.test(p)||e.initiatorType==='video'||e.initiatorType==='iframe'}).slice(-40).map(function(e){var status=typeof e.responseStatus==='number'?e.responseStatus:null;return{url:clean(e.name),initiator:e.initiatorType||'',duration:Math.round(e.duration||0),responseStatus:status}})}catch(x){}" +
+        "return JSON.stringify({page:clean(location.href),title:(document.title||'').slice(0,120),videoCount:document.querySelectorAll('video').length,iframeCount:document.querySelectorAll('iframe').length," +
+        "mediaSourceAvailable:typeof MediaSource!=='undefined',mediaSourceIsTypeSupported:typeof MediaSource!=='undefined'&&typeof MediaSource.isTypeSupported==='function'," +
+        "videos:videos,frames:frames,mediaResources:resources})" +
+        "}catch(e){return JSON.stringify({snapshotError:String(e).slice(0,160)})}})()";
+
+    private void scheduleXDramaDiagnostics(WebView expectedWeb, String url, int expectedNavigation, int expectedEpisode) {
+        if (!isXDramaUrl(url) || xdramaDiagNavigation == expectedNavigation) return;
+        xdramaDiagNavigation = expectedNavigation;
+        android.util.Log.i("XDramaDiag", "page host=" + Uri.parse(url).getHost()
+            + " path=" + xdramaSafePath(url) + " observation=started");
+        for (long delay : new long[]{2500L, 8000L, 20000L}) {
+            postPageAction(expectedWeb, expectedNavigation, expectedEpisode, url, delay, () -> {
+                expectedWeb.evaluateJavascript(XDRAMA_SNAPSHOT, result -> {
+                    if (!webCallbackActive(expectedWeb) || navigationGeneration != expectedNavigation
+                            || episodeRequestGeneration != expectedEpisode
+                            || !java.util.Objects.equals(url, expectedWeb.getUrl())) return;
+                    appendXDramaSnapshot(delay, result);
+                    if (delay == 20000L) showXDramaDiagnosticReport();
+                    android.util.Log.i("XDramaDiag", "snapshot delayMs=" + delay + " data=" + result);
+                });
+            }, null);
+        }
     }
 
     // A stream started on the page: hand it to the native player unless the user turned that off
@@ -1065,8 +1350,85 @@ public class WebActivity extends Activity {
         } catch (Exception ignored) { return null; }
     }
 
+    /**
+     * Passive resolver observation for the already-selected legacy handoff candidate.
+     * Never allow diagnostics to delay or prevent PlayerActivity from launching.
+     */
+    private void logShadowHandoff(Sniffer.Hit selected) {
+        try {
+            ResolvedStream resolved = sniffer.bestResolved(selected, web == null ? null : web.getUrl(), null);
+            if (resolved == null) {
+                android.util.Log.i("StreamHubResolver", "shadow handoff candidate=none");
+                return;
+            }
+            Uri media = Uri.parse(resolved.url);
+            String host = safeShadowHost(media.getHost());
+            String path = safeShadowPath(media.getPath());
+            int headerCount = resolved.requestHeaders == null ? 0 : resolved.requestHeaders.size();
+            boolean cookie = hasShadowHeader(resolved.requestHeaders, "Cookie");
+            boolean authorization = hasShadowHeader(resolved.requestHeaders, "Authorization");
+            boolean protocolHeader = hasShadowHeader(resolved.requestHeaders, "Proxy-Authorization");
+            String pageHost = "none";
+            try {
+                Uri page = Uri.parse(resolved.sourcePage == null ? "" : resolved.sourcePage);
+                pageHost = safeShadowHost(page.getHost());
+            } catch (Throwable ignored) { }
+            android.util.Log.i("StreamHubResolver", "shadow handoff"
+                + " protocol=" + resolved.protocol
+                + " host=" + host
+                + " path=" + path
+                + " sourcePageHost=" + pageHost
+                + " discovery=" + (resolved.discoveryMethod == null ? "unknown" : resolved.discoveryMethod)
+                + " headers=" + headerCount
+                + " cookiePresent=" + cookie
+                + " authorizationPresent=" + authorization
+                + " proxyAuthorizationPresent=" + protocolHeader);
+        } catch (Throwable ignored) {
+            // Shadow diagnostics are deliberately fail-open: legacy playback owns the handoff.
+        }
+    }
+
+    private static boolean hasWebViewCookie(String mediaUrl) {
+        try {
+            String cookie = android.webkit.CookieManager.getInstance().getCookie(mediaUrl);
+            return cookie != null && !cookie.trim().isEmpty();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean hasShadowHeader(Map<String, String> headers, String name) {
+        if (headers == null || name == null) return false;
+        for (String key : headers.keySet())
+            if (key != null && key.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    private static String safeShadowHost(String host) {
+        if (host == null || host.isEmpty()) return "unknown";
+        return host.matches("(?i)[a-z0-9.-]{1,253}") ? host : "redacted";
+    }
+
+    /** Keep useful path context while removing query strings and token-like path segments. */
+    private static String safeShadowPath(String path) {
+        if (path == null || path.isEmpty()) return "/";
+        StringBuilder safe = new StringBuilder();
+        String[] segments = path.split("/", -1);
+        for (String segment : segments) {
+            safe.append('/');
+            if (segment.isEmpty()) continue;
+            String lower = segment.toLowerCase(java.util.Locale.ROOT);
+            if (segment.length() > 48 || lower.matches("[a-f0-9]{24,}")
+                    || lower.matches("[a-z0-9_-]{32,}")) safe.append("[redacted]");
+            else safe.append(segment.replaceAll("[^A-Za-z0-9._~-]", "_"));
+        }
+        String value = safe.toString();
+        return value.length() > 240 ? value.substring(0, 240) : value;
+    }
+
     private void playNative(Sniffer.Hit h, String acceptLanguageFallback) {
         if (!webCallbackActive(web) || !resumed || h == null || sniffer.lastSeen() != h) return;
+        logShadowHandoff(h);
         if (isLuluCdn(h)) keepLuluPageControlsClear();
         if (nativePlayButton != null) nativePlayButton.setVisibility(View.GONE);
         sniffer.handedOff(h);
@@ -1086,7 +1448,10 @@ public class WebActivity extends Activity {
             if (lower.equals("accept") || lower.equals("accept-language") ||
                 lower.equals("sec-fetch-dest") || lower.equals("sec-fetch-mode") ||
                 lower.equals("sec-fetch-site") || lower.equals("sec-fetch-user") ||
-                lower.equals("cache-control") || lower.equals("pragma")) {
+                lower.equals("cache-control") || lower.equals("pragma") ||
+                lower.equals("authorization")) {
+                // Authorization is retained only when WebView observed it on this exact media URL.
+                // PublicMediaDataSource will not forward it to a different redirect origin.
                 hd.put(key, value);
             }
         }
@@ -1104,6 +1469,24 @@ public class WebActivity extends Activity {
         String streamCookie = CookieManager.getInstance().getCookie(h.url);
         if (streamCookie != null && !streamCookie.trim().isEmpty()) hd.put("Cookie", streamCookie);
         if (header(h.headers, "Accept") == null) hd.put("Accept", "*/*");
+        if (xdramaDiagPage) {
+            final String frameMedia;
+            synchronized (xdramaDiagLock) { frameMedia = xdramaFrameMedia; }
+            String line = "xdrama-handoff source=Sniffer"
+                + " mediaType=" + (h.mp4 ? "progressive-mp4" : h.dash ? "dash" : "hls-or-other")
+                + " frameMedia=" + (frameMedia.isEmpty() ? "unobserved" : xdramaMediaHostPath(frameMedia))
+                + " nativeMedia=" + xdramaMediaHostPath(h.url)
+                + " sameHostPathAsIframe=" + xdramaSameMedia(frameMedia, h.url)
+                + " outgoingHeaders{userAgent=" + xdramaHasHeader(hd, "User-Agent")
+                + ",accept=" + xdramaHasHeader(hd, "Accept")
+                + ",acceptLanguage=" + xdramaHasHeader(hd, "Accept-Language")
+                + ",refererHost=" + xdramaHeaderHost(hd, "Referer")
+                + ",originHost=" + xdramaHeaderHost(hd, "Origin")
+                + ",cookie=" + xdramaHasHeader(hd, "Cookie")
+                + ",range=" + xdramaHasHeader(hd, "Range") + "}";
+            synchronized (xdramaDiagLock) { appendXDramaReportLocked(line); }
+            android.util.Log.i("XDramaDiag", line);
+        }
         if (isLuluCdn(h)) android.util.Log.i("StreamHubMedia", "Lulu handoff header parity userAgent="
             + (observedUserAgent == null ? "webview" : "captured") + " acceptLanguage="
             + (observedAcceptLanguage != null ? "captured" : acceptLanguageFallback != null ? "navigator-fallback" : "missing")
@@ -1123,15 +1506,23 @@ public class WebActivity extends Activity {
         playerReturnUrl = web.getUrl();
         playerReturnSeason = in.getIntExtra("season", 0);
         playerReturnEpisode = in.getIntExtra("episode", 0);
+        if (xdramaDiagPage) App.prefs.edit().putString("xdrama_native_diag", "").apply();
         startActivityForResult(PlayerActivity.open(this, h.url, streamMime, hd, sniffer.subtitles(), String.valueOf(web.getTitle()))
             .putExtra("subLabels", new JSONObject(sniffer.subLabels).toString())
             .putExtra("subHeaders", new JSONObject(sniffer.subHeaders).toString())
             .putExtra("pageTitle", String.valueOf(web.getTitle())).putExtra("pageUrl", String.valueOf(web.getUrl())).putExtra("site", site)
             .putExtra("siteUrl", siteUrl).putExtra("image", lastPoster)
+            .putExtra("handoffAuthObserved", hasShadowHeader(hd, "Authorization"))
+            // Android WebResourceRequest does not expose Cookie. Query WebView's
+            // cookie store for this exact media URL without copying cookie values.
+            .putExtra("handoffCookieManagerPresent", hasWebViewCookie(h.url))
+            .putExtra("handoffRefererPresent", hasShadowHeader(hd, "Referer"))
+            .putExtra("handoffOriginPresent", hasShadowHeader(hd, "Origin"))
             .putExtra("imdb", in.getStringExtra("imdb")).putExtra("tmdb", in.getStringExtra("tmdb"))
             .putExtra("historyCatalogId", in.getStringExtra("historyCatalogId"))
             .putExtra("series", in.getBooleanExtra("series", false))
-            .putExtra("season", in.getIntExtra("season", 0)).putExtra("episode", in.getIntExtra("episode", 0)), REQ_PLAY);
+            .putExtra("season", in.getIntExtra("season", 0)).putExtra("episode", in.getIntExtra("episode", 0))
+            .putExtra("xdramaDiagnostic", xdramaDiagPage), REQ_PLAY);
     }
 
     /** The Sub / Dub (or language) picked in the player's Servers list is remembered per site and used on the next pages. */
@@ -1558,7 +1949,7 @@ public class WebActivity extends Activity {
                         headers.put("Origin", page.getScheme() + "://" + page.getAuthority());
                     } catch (Exception ignored) { }
                 }
-                source = new PublicMediaDataSource.Factory(WebActivity.this, request.ua, headers).createDataSource();
+                source = new PublicMediaDataSource.Factory(WebActivity.this, request.ua, headers, false).createDataSource();
                 androidx.media3.datasource.DataSpec spec = new androidx.media3.datasource.DataSpec.Builder()
                     .setUri(Uri.parse(request.url)).setHttpRequestHeaders(headers).build();
                 source.open(spec);
@@ -1661,8 +2052,13 @@ public class WebActivity extends Activity {
         final String resultName = safeName;
         // Keep the validated cache file for the active player, and additionally publish
         // a separate user-visible copy for Vivaldi / srthtml.
-        boolean archived = saveZimubabaSubtitleCopy(temp, resultName, ext);
-        File ready = new File(temp.getParentFile(), "zimubaba_" + System.currentTimeMillis() + "." + ext);
+        boolean subtitleCat = "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"));
+        String sourcePrefix = subtitleCat ? "subtitlecat" : "zimubaba";
+        boolean archived = saveWebSubtitleCopy(temp, resultName, ext, sourcePrefix);
+        // SubtitleCat uses the release's real filename in cache as well as Downloads.
+        // Keep the timestamp-only temporary name for Zimubaba to avoid changing its flow.
+        File ready = new File(temp.getParentFile(),
+            subtitleCat ? resultName : sourcePrefix + "_" + System.currentTimeMillis() + "." + ext);
         if (!temp.renameTo(ready)) {
             try (java.io.FileInputStream in = new java.io.FileInputStream(temp);
                  FileOutputStream out = new FileOutputStream(ready)) {
@@ -1688,11 +2084,12 @@ public class WebActivity extends Activity {
      * or srthtml. This runs only after the original Zimubaba file has passed validation;
      * it does not change the existing blob capture, network download, or player handoff.
      */
-    private boolean saveZimubabaSubtitleCopy(File source, String originalName, String ext) {
+    private boolean saveWebSubtitleCopy(File source, String originalName, String ext, String sourcePrefix) {
         if (source == null || !source.isFile()) return false;
         String mime = "vtt".equals(ext) ? "text/vtt"
             : "srt".equals(ext) ? "application/x-subrip" : "text/plain";
-        String displayName = "zimubaba_" + System.currentTimeMillis() + "_" + originalName;
+        String displayName = "subtitlecat".equals(sourcePrefix)
+            ? originalName : sourcePrefix + "_" + System.currentTimeMillis() + "_" + originalName;
         Uri inserted = null;
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -1912,6 +2309,9 @@ public class WebActivity extends Activity {
                 case "picked": bridge.picked(); break;
                 case "poster": if (args.length() >= 1) bridge.poster(args.optString(0)); break;
                 case "videoPlaying": bridge.videoPlaying(); break;
+                case "xdramaFrame":
+                    if (args.length() >= 2) appendXDramaFrameDiagnostic(args.optString(0), args.optString(1));
+                    break;
                 default: break;
             }
         } catch (Exception ignored) { }
@@ -1993,7 +2393,8 @@ public class WebActivity extends Activity {
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
                 || clean.contains("stream_optim=");
             boolean mp4 = type != null && type.matches("(?i).*video/mp4.*");
-            if (!Sniffer.isMp4(url) && !mp4 && !hls) return;
+            boolean dash = type != null && type.matches("(?i).*application/dash\\+xml.*");
+            if (!Sniffer.isMp4(url) && !mp4 && !hls && !dash) return;
             Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
             if (safeBridgeUrl(page)) {
                 h.put("Referer", page);
@@ -2002,7 +2403,8 @@ public class WebActivity extends Activity {
                     if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 } catch (Exception ignored) { }
             }
-            validateMediaUrlAsync(url, this, () -> sniffer.html5(url, h, mp4));
+            validateMediaUrlAsync(url, this, () ->
+                sniffer.html5(url, h, mp4, dash));
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
@@ -2165,6 +2567,21 @@ public class WebActivity extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_PLAY) {
+            if (xdramaDiagPage) {
+                String nativeReport = App.prefs.getString("xdrama_native_diag", "");
+                boolean addedNativeReport = nativeReport != null && !nativeReport.trim().isEmpty();
+                synchronized (xdramaDiagLock) {
+                    if (addedNativeReport) {
+                        appendXDramaReportLocked("nativePlayerRequests\n" + nativeReport);
+                        // The first page-only report may already have been shown before handoff.
+                        // Reopen it once so the native 403 details are available to copy.
+                        xdramaDiagReportShown = false;
+                    } else {
+                        appendXDramaReportLocked("nativePlayerRequests: no request diagnostics captured");
+                    }
+                }
+                if (addedNativeReport) showXDramaDiagnosticReport();
+            }
             if (!webCallbackActive(web) || !awaitingPlayerResult) return;
             pendingPlayerResult = true;
             pendingPlayerResume = data != null && data.getBooleanExtra("streamhub_browser_resume", false);
@@ -2587,7 +3004,18 @@ public class WebActivity extends Activity {
         if (!resumed || !webCallbackActive(expectedWeb) || !isCurrentPage(expectedWeb, url, expectedNavigation)
                 || episodeRequestGeneration != expectedEpisodeRequest) return;
         pageReady = true;
+        scheduleXDramaDiagnostics(expectedWeb, url, expectedNavigation, expectedEpisodeRequest);
         if (urlBar != null) urlBar.setText(url);
+        injectSubtitleCatOriginalLinks(expectedWeb, url, expectedNavigation);
+        if (subtitleReturnMode() && "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))
+                && getIntent().getBooleanExtra("subtitlecat_auto_original", false)
+                && !subtitleCatAutoDownloadStarted && isSubtitleCatDetail(url)) {
+            String original = subtitleCatOriginalUrl(url);
+            if (original != null) {
+                subtitleCatAutoDownloadStarted = true;
+                download(original, expectedWeb.getSettings().getUserAgentString(), "", "application/x-subrip", -1L);
+            }
+        }
         if (pageError) { resumePendingEpisode(); return; }
         cloudflareCheck(expectedWeb);
         expectedWeb.evaluateJavascript(DL_HOOK, null);
@@ -2745,6 +3173,12 @@ public class WebActivity extends Activity {
         App.main.removeCallbacks(capture);
         capture.run();
         super.onPause();
+        if (xdramaDiagPage) {
+            synchronized (xdramaDiagLock) {
+                if (!xdramaFrameLatest.isEmpty())
+                    appendXDramaReportLocked("iframeStatusAtHandoff " + xdramaFrameLatest);
+            }
+        }
         web.onPause();
         web.pauseTimers();       // a page that isn't on screen must not keep running its scripts and ads
         CookieManager.getInstance().flush();
@@ -2963,6 +3397,74 @@ public class WebActivity extends Activity {
     }
 
     TextView urlBar;   // null unless Settings, Address bar is on
+    TextView subtitleCatAction; // SubtitleCat actions, only in the Player subtitle hand-off flow
+    boolean subtitleCatAutoDownloadStarted;
+
+    private boolean isSubtitleCatDetail(String address) {
+        if (address == null) return false;
+        try {
+            java.net.URL parsed = new java.net.URL(address);
+            return "https".equalsIgnoreCase(parsed.getProtocol())
+                && "www.subtitlecat.com".equalsIgnoreCase(parsed.getHost())
+                && parsed.getPath().matches("(?i).+\\.html$") && parsed.getUserInfo() == null;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private String subtitleCatOriginalUrl(String detailUrl) {
+        if (!isSubtitleCatDetail(detailUrl)) return null;
+        try {
+            java.net.URL parsed = new java.net.URL(detailUrl);
+            String path = parsed.getPath();
+            path = path.substring(0, path.length() - 5) + "-orig.srt";
+            return new java.net.URL(parsed.getProtocol(), parsed.getHost(), parsed.getPort(), path).toString();
+        } catch (Exception ignored) { return null; }
+    }
+
+    /** Add a direct Original SRT link beside each release on SubtitleCat search results. */
+    private void injectSubtitleCatOriginalLinks(WebView expectedWeb, String pageUrl, int expectedNavigation) {
+        if (!subtitleReturnMode() || !"SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))
+                || expectedWeb == null || !webCallbackActive(expectedWeb)
+                || pageUrl == null || !pageUrl.startsWith("https://www.subtitlecat.com/")
+                || !pageUrl.contains("index.php?search=")) return;
+        final String script = "(function(){try{"
+            + "document.querySelectorAll(\"a[href*='/subs/']\").forEach(function(a){"
+            + "var u=new URL(a.href,location.href);if(u.host!=='www.subtitlecat.com'||!/\\.html$/i.test(u.pathname)||a.dataset.streamhubOrig)return;"
+            + "a.dataset.streamhubOrig='1';var p=u.pathname.replace(/\\.html$/i,'-orig.srt');"
+            + "var b=document.createElement('a');b.href=u.origin+p;b.textContent='Download Original SRT';"
+            + "b.style.cssText='display:inline-block;margin:4px 8px;padding:5px 9px;border-radius:5px;background:#164b6e;color:white;font-size:12px;text-decoration:none';"
+            + "a.insertAdjacentElement('afterend',b);});}catch(e){}})();";
+        expectedWeb.evaluateJavascript(script, null);
+    }
+
+    private void showSubtitleCatActions() {
+        if (!webCallbackActive(web) || !resumed) return;
+        String currentUrl = web.getUrl();
+        boolean detail = isSubtitleCatDetail(currentUrl);
+        ArrayList<String> choices = new ArrayList<>();
+        ArrayList<Runnable> actions = new ArrayList<>();
+        choices.add(detail ? "Pilih bahasa / unduh dari halaman ini" : "Hasil pencarian SubtitleCat");
+        actions.add(() -> { });
+        if (detail) {
+            choices.add("Download Original SRT");
+            actions.add(() -> {
+                String original = subtitleCatOriginalUrl(web.getUrl());
+                if (original == null) { toast("URL Original SRT tidak valid"); return; }
+                download(original, web.getSettings().getUserAgentString(), "", "application/x-subrip", -1L);
+            });
+        }
+        choices.add("Ubah / masukkan URL SubtitleCat");
+        actions.add(this::editAddress);
+        final PendingPageDialog[] pending = new PendingPageDialog[1];
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("SubtitleCat")
+            .setItems(choices.toArray(new String[0]), (d, which) -> {
+                if (which >= 0 && which < actions.size()
+                        && pending[0] != null && pending[0].resolve()) actions.get(which).run();
+            }).create();
+        pending[0] = newPageDialog(web, currentUrl, () -> { }, dialog);
+        if (pending[0] != null) pending[0].show();
+    }
+
+    /** Type an address (or words to search for) and go there. */
 
     /** Type an address (or words to search for) and go there. */
     void editAddress() {

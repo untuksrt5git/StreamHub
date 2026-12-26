@@ -96,11 +96,13 @@ final class Sniffer {
         manifests.clear();
         since = 0;
         last = null;
+        latestHtml5 = null;
         requestSerial = 0;
         handedSerial = -1;
         subs.clear();
         subLabels.clear();
         subHeaders.clear();
+        observedAuthorization.clear();
         armed = true;
         handed = "";
     }
@@ -132,6 +134,7 @@ final class Sniffer {
         handed = folder(h.url);
         since = manifests.size();
         handedSerial = requestSerial;
+        latestHtml5 = null;
     }
 
     // Only streams requested after the last hand-off belong to the next page selection.
@@ -161,10 +164,37 @@ final class Sniffer {
     static final java.util.regex.Pattern PROMO = java.util.regex.Pattern.compile("/(promo|promos|preroll|pre-roll|bumper|bumpers)/");
 
     private final Map<String, Map<String, String>> mediaHeaders = new java.util.concurrent.ConcurrentHashMap<>();
+    // Authorization observed on the exact subresource URL, retained briefly for extensionless HTML5 media.
+    // Never log values; PublicMediaDataSource drops it automatically on cross-origin redirects.
+    private final Map<String, String> observedAuthorization = new java.util.concurrent.ConcurrentHashMap<>();
+
+    void captureAuthorization(String url, Map<String, String> headers, int expectedGeneration) {
+        if (url == null || headers == null || generation != expectedGeneration) return;
+        String authorization = null;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase("Authorization")) {
+                authorization = entry.getValue();
+                break;
+            }
+        }
+        if (authorization == null || authorization.isEmpty() || authorization.length() > 8192
+                || authorization.indexOf('\r') >= 0 || authorization.indexOf('\n') >= 0) return;
+        observedAuthorization.put(url, authorization);
+        if (observedAuthorization.size() > 64) {
+            java.util.Iterator<String> keys = observedAuthorization.keySet().iterator();
+            while (observedAuthorization.size() > 64 && keys.hasNext()) {
+                String key = keys.next();
+                if (!url.equals(key)) observedAuthorization.remove(key);
+            }
+        }
+    }
 
     Map<String, String> headersFor(String url) {
         Map<String, String> h = mediaHeaders.get(url);
-        return h == null ? Collections.emptyMap() : new HashMap<>(h);
+        Map<String, String> result = h == null ? new HashMap<>() : new HashMap<>(h);
+        String authorization = observedAuthorization.get(url);
+        if (authorization != null) result.put("Authorization", authorization);
+        return result.isEmpty() ? Collections.emptyMap() : result;
     }
 
     private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
@@ -218,14 +248,30 @@ final class Sniffer {
         html5(url, headers, isMp4(url));
     }
 
-    /** Preserve the explicit MP4 type reported by HTMLMediaElement even when the CDN URL has no file suffix. */
+    /** Preserve the explicit media type reported by HTMLMediaElement, including extensionless MP4 and DASH. */
     void html5(String url, Map<String, String> headers, boolean progressiveMp4) {
+        html5(url, headers, progressiveMp4, false);
+    }
+
+    /**
+     * Register the exact source selected by a live HTML5 video element.
+     * This is kept separately from the network candidate ranking: pages often request an ad MP4
+     * and the episode HLS/DASH playlist in the same browsing session.
+     */
+    void html5(String url, Map<String, String> headers, boolean progressiveMp4, boolean dash) {
         if (url == null) return;
         Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
         synchronized (lock) {
             html5Confirmed.add(url);
             if (progressiveMp4) confirmedMp4.add(url);
-            manifest(url, false, headers, generation);
+            synchronized (this) {
+                long before = requestSerial;
+                manifest(url, dash, headers, generation);
+                // Only promote a candidate accepted in the current generation. Never replace
+                // the active source with a stale, blocked, or otherwise rejected URL.
+                if (requestSerial > before && last != null && url.equals(last.url))
+                    latestHtml5 = last;
+            }
         }
     }
 
@@ -356,13 +402,31 @@ final class Sniffer {
     }
 
     private volatile Hit last;   // the newest stream the page asked for, even one held back as the old one
+    private volatile Hit latestHtml5; // exact source most recently selected by a live HTML5 video element
+
+    /** Immutable resolver view of the current best candidate; does not change candidate selection. */
+    ResolvedStream bestResolved(String sourcePage, String sourceFrame) {
+        return bestResolved(best(), sourcePage, sourceFrame);
+    }
+
+    /** Adapter for the exact candidate selected by the existing handoff path. */
+    ResolvedStream bestResolved(Hit selected, String sourcePage, String sourceFrame) {
+        return selected == null ? null : ResolvedStream.fromSnifferHit(selected, sourcePage, sourceFrame);
+    }
 
     /** What the page plays right now, also when it was held back (a switch that did not happen): for the AnantPlayer button. */
     Hit lastSeen() {
+        // The HTML5 selection is current only while it is still the newest media candidate.
+        // A later network-discovered playlist may be the post-ad episode (including MSE players
+        // whose video.currentSrc is blob:). Do not let the earlier ad HTML5 URL pin the handoff.
+        Hit activeHtml5 = latestHtml5;
+        if (activeHtml5 != null && activeHtml5 == last) return activeHtml5;
+        // The most recently accepted media request is stronger than a global MP4-first ranking:
+        // pages commonly request an ad MP4, then the actual episode HLS/DASH manifest.
+        if (requestSerial > handedSerial && last != null) return last;
         Hit b = best();
         if (b != null) return b;
-        // Do not hand the previous clip back when no new request has appeared since hand-off.
-        return requestSerial > handedSerial ? last : null;
+        return null;
     }
 
     /** A switch that did not happen: the stream the page still plays is the one to hand over again. */
