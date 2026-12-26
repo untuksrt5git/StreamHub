@@ -65,9 +65,12 @@
     if (!type || !window.AnantPlay || typeof window.AnantPlay.html5 !== 'function') return;
     var absolute;
     try { absolute = new URL(url, location.href).href; } catch (e) { return; }
-    if (sent[absolute]) return;
+    var now = Date.now();
+    if (sent[absolute] && now - sent[absolute] < 4000) return;
     if (Object.keys(sent).length >= MAX_SENT) sent = Object.create(null);
-    sent[absolute] = true;
+    // Re-assert the currently selected source periodically. This lets a later episode source
+    // supersede an earlier ad candidate even when the player reuses the same <video> element.
+    sent[absolute] = now;
     try { window.AnantPlay.html5(absolute, type, location.href); } catch (e) {}
   }
 
@@ -101,7 +104,7 @@
         }
       }
       if (!classify(current, mime)) return;
-      if (sent[current]) return;
+      if (sent[current] && Date.now() - sent[current] < 4000) return;
       if (score(video, current) <= 0) return;
       pending[current] = { video: video, mime: mime };
       if (flushTimer) clearTimeout(flushTimer);

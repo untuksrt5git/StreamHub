@@ -116,6 +116,20 @@ public class SnifferTest {
         mixed.fresh();
         check("new page clears prior active HTML5 candidate", mixed.lastSeen() == null, true);
 
+        // The ad may be the first HTML5 source, while the episode is discovered later by
+        // network sniffing (common when the player switches to an MSE/blob video element).
+        Sniffer postAd = new Sniffer(() -> { }, () -> { });
+        postAd.html5(adMp4, null, true, false);
+        postAd.request(episodeHls, null);
+        check("post-ad network episode replaces stale HTML5 ad", postAd.lastSeen().url, episodeHls);
+
+        // A later episode source also replaces the initial HTML5 ad candidate.
+        Sniffer postAdDash = new Sniffer(() -> { }, () -> { });
+        postAdDash.html5(adMp4, null, true, false);
+        String episodeDash = "https://media.cdn.example/series/episode/manifest.mpd";
+        postAdDash.request(episodeDash, null);
+        check("post-ad DASH replaces stale HTML5 ad", postAdDash.lastSeen().url, episodeDash);
+
         // Without an HTML5 selection, ordinary network Sniffer ranking remains the fallback.
         Sniffer fallback = new Sniffer(() -> { }, () -> { });
         fallback.request("https://media.cdn.example/fallback/master.m3u8", null);

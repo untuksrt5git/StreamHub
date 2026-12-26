@@ -388,14 +388,17 @@ final class Sniffer {
 
     /** What the page plays right now, also when it was held back (a switch that did not happen): for the AnantPlayer button. */
     Hit lastSeen() {
-        // A live HTML5 element is stronger evidence than the global request ranking.
-        // Prefer its exact selected source so an earlier ad MP4 cannot beat the episode HLS/DASH.
+        // The HTML5 selection is current only while it is still the newest media candidate.
+        // A later network-discovered playlist may be the post-ad episode (including MSE players
+        // whose video.currentSrc is blob:). Do not let the earlier ad HTML5 URL pin the handoff.
         Hit activeHtml5 = latestHtml5;
-        if (activeHtml5 != null) return activeHtml5;
+        if (activeHtml5 != null && activeHtml5 == last) return activeHtml5;
+        // The most recently accepted media request is stronger than a global MP4-first ranking:
+        // pages commonly request an ad MP4, then the actual episode HLS/DASH manifest.
+        if (requestSerial > handedSerial && last != null) return last;
         Hit b = best();
         if (b != null) return b;
-        // Do not hand the previous clip back when no new request has appeared since hand-off.
-        return requestSerial > handedSerial ? last : null;
+        return null;
     }
 
     /** A switch that did not happen: the stream the page still plays is the one to hand over again. */
