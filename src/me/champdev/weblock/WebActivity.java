@@ -891,6 +891,7 @@ public class WebActivity extends Activity {
         try {
             String bridgeHook = secureBridge ? WEB_BRIDGE_HOOK : "window.AnantPlay=window.AnantPlay||{};";
             String frameHook = bridgeHook + "\nwindow.__apLate=" + Sites.lateHosts() + ";" + Sites.readAll(getAssets().open("frame.js"))
+                + "\n" + Sites.readAll(getAssets().open("media_probe.js"))
                 + "\n" + Sites.readAll(getAssets().open("xdrama_probe.js"));
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                 WebViewCompat.addDocumentStartJavaScript(web, frameHook, Collections.singleton("*"));
@@ -2371,7 +2372,8 @@ public class WebActivity extends Activity {
                 || clean.contains("stream-loader.php") && clean.contains("pl=2")
                 || clean.contains("stream_optim=");
             boolean mp4 = type != null && type.matches("(?i).*video/mp4.*");
-            if (!Sniffer.isMp4(url) && !mp4 && !hls) return;
+            boolean dash = type != null && type.matches("(?i).*application/dash\\+xml.*");
+            if (!Sniffer.isMp4(url) && !mp4 && !hls && !dash) return;
             Map<String, String> h = new HashMap<>(sniffer.headersFor(url));
             if (safeBridgeUrl(page)) {
                 h.put("Referer", page);
@@ -2380,7 +2382,10 @@ public class WebActivity extends Activity {
                     if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 } catch (Exception ignored) { }
             }
-            validateMediaUrlAsync(url, this, () -> sniffer.html5(url, h, mp4));
+            validateMediaUrlAsync(url, this, () -> {
+                if (dash) sniffer.manifest(url, true, h);
+                else sniffer.html5(url, h, mp4);
+            });
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
