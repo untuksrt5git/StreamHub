@@ -83,6 +83,24 @@ public class SnifferTest {
         Handler.drain();
         check("host root: another file there is offered", root.found, 2);
 
+        // Extensionless HTML5 media can require Authorization even though the URL has no file suffix.
+        // Capture only the exact subresource URL and make the header available to its HTML5 handoff.
+        Sniffer extensionless = new Sniffer(() -> { }, () -> { });
+        String opaqueMedia = "https://g2.akademivo.website/v/opaque-token";
+        java.util.Map<String, String> authHeaders = new java.util.HashMap<>();
+        authHeaders.put("Authorization", "Bearer unit-test-token");
+        extensionless.captureAuthorization(opaqueMedia, authHeaders, extensionless.generation());
+        check("extensionless media keeps its exact observed Authorization",
+            extensionless.headersFor(opaqueMedia).get("Authorization"), "Bearer unit-test-token");
+        check("Authorization is not copied to another media URL",
+            extensionless.headersFor(opaqueMedia + "/other").containsKey("Authorization"), false);
+        extensionless.html5(opaqueMedia, extensionless.headersFor(opaqueMedia), true, false);
+        check("extensionless HTML5 hit carries captured Authorization",
+            extensionless.lastSeen().headers.get("Authorization"), "Bearer unit-test-token");
+        extensionless.fresh();
+        check("navigation clears captured Authorization",
+            extensionless.headersFor(opaqueMedia).containsKey("Authorization"), false);
+
         // A site's proxy (/proxy/hls?url=...): the address inside it tells streams apart (Sub, then Dub of the same episode)
         String sub = "https://site.example/proxy/hls?url=https%3A%2F%2Fcdn.d%2Fv8%2Fsub123%2Fmaster.m3u8&exp=1";
         String dub = "https://site.example/proxy/hls?url=https%3A%2F%2Fcdn.d%2Fv8%2Fdub456%2Fmaster.m3u8&exp=1";

@@ -142,6 +142,7 @@ final class PublicMediaDataSource implements DataSource {
                     + " secFetchDest=" + hasRequestHeader(connection, "Sec-Fetch-Dest")
                     + " secFetchMode=" + hasRequestHeader(connection, "Sec-Fetch-Mode")
                     + " secFetchSite=" + hasRequestHeader(connection, "Sec-Fetch-Site")
+                    + " authorization=" + hasRequestHeader(connection, "Authorization")
                     + " range=" + hasRequestHeader(connection, "Range"));
                 if (method == DataSpec.HTTP_METHOD_POST && body != null) {
                     connection.setDoOutput(true);

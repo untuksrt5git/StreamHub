@@ -102,6 +102,7 @@ final class Sniffer {
         subs.clear();
         subLabels.clear();
         subHeaders.clear();
+        observedAuthorization.clear();
         armed = true;
         handed = "";
     }
@@ -163,10 +164,37 @@ final class Sniffer {
     static final java.util.regex.Pattern PROMO = java.util.regex.Pattern.compile("/(promo|promos|preroll|pre-roll|bumper|bumpers)/");
 
     private final Map<String, Map<String, String>> mediaHeaders = new java.util.concurrent.ConcurrentHashMap<>();
+    // Authorization observed on the exact subresource URL, retained briefly for extensionless HTML5 media.
+    // Never log values; PublicMediaDataSource drops it automatically on cross-origin redirects.
+    private final Map<String, String> observedAuthorization = new java.util.concurrent.ConcurrentHashMap<>();
+
+    void captureAuthorization(String url, Map<String, String> headers, int expectedGeneration) {
+        if (url == null || headers == null || generation != expectedGeneration) return;
+        String authorization = null;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase("Authorization")) {
+                authorization = entry.getValue();
+                break;
+            }
+        }
+        if (authorization == null || authorization.isEmpty() || authorization.length() > 8192
+                || authorization.indexOf('\r') >= 0 || authorization.indexOf('\n') >= 0) return;
+        observedAuthorization.put(url, authorization);
+        if (observedAuthorization.size() > 64) {
+            java.util.Iterator<String> keys = observedAuthorization.keySet().iterator();
+            while (observedAuthorization.size() > 64 && keys.hasNext()) {
+                String key = keys.next();
+                if (!url.equals(key)) observedAuthorization.remove(key);
+            }
+        }
+    }
 
     Map<String, String> headersFor(String url) {
         Map<String, String> h = mediaHeaders.get(url);
-        return h == null ? Collections.emptyMap() : new HashMap<>(h);
+        Map<String, String> result = h == null ? new HashMap<>() : new HashMap<>(h);
+        String authorization = observedAuthorization.get(url);
+        if (authorization != null) result.put("Authorization", authorization);
+        return result.isEmpty() ? Collections.emptyMap() : result;
     }
 
     private final java.util.Set<String> probed = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());

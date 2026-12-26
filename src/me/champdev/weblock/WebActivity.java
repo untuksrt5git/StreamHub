@@ -735,8 +735,11 @@ public class WebActivity extends Activity {
                     }
                 }
                 if (!destroying && v == web && requestNavigation == navigationGeneration
-                        && requestEpisode == episodeRequestGeneration)
+                        && requestEpisode == episodeRequestGeneration) {
+                    if (!r.isForMainFrame())
+                        sniffer.captureAuthorization(requestUrl, r.getRequestHeaders(), requestSnifferGeneration);
                     sniffer.request(requestUrl, r.getRequestHeaders(), requestSnifferGeneration);
+                }
                 String host = r.getUrl().getHost();
                 boolean playbackHandoff = host != null && (host.equalsIgnoreCase("track.senvarasa.com")
                     || host.toLowerCase(java.util.Locale.ROOT).endsWith(".track.senvarasa.com"));
@@ -1436,7 +1439,10 @@ public class WebActivity extends Activity {
             if (lower.equals("accept") || lower.equals("accept-language") ||
                 lower.equals("sec-fetch-dest") || lower.equals("sec-fetch-mode") ||
                 lower.equals("sec-fetch-site") || lower.equals("sec-fetch-user") ||
-                lower.equals("cache-control") || lower.equals("pragma")) {
+                lower.equals("cache-control") || lower.equals("pragma") ||
+                lower.equals("authorization")) {
+                // Authorization is retained only when WebView observed it on this exact media URL.
+                // PublicMediaDataSource will not forward it to a different redirect origin.
                 hd.put(key, value);
             }
         }
