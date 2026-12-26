@@ -74,7 +74,7 @@ public class PlayerActivity extends Activity {
     static long carryMs, carryAt;
     static String carryIdentity = "";
     static PlayerActivity current;   // the open player, for casts to this TV (Cast)
-    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9, REQ_GEMINI_TRANSLATE = 10;
+    static final int REQ_CAST = 7, REQ_SUBTITLE = 8, REQ_ZIMUBABA = 9, REQ_GEMINI_TRANSLATE = 10, REQ_SUBTITLECAT = 11;
     String casting;                  // the TV this video was sent to, while the phone is its remote
     static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.25f, 2.5f, 2.75f, 3f};
     static final int GESTURE_BAR_DP = 140;
@@ -83,6 +83,7 @@ public class PlayerActivity extends Activity {
     // Invalidates delayed work when the active media item is replaced or reconfigured.
     int playbackGeneration;
     int zimubabaGeneration = -1;
+    int subtitleCatGeneration = -1;
     boolean sessionEnding;
     long historySessionToken;
     int subtitleRequestGeneration, syncGeneration = -1, castRequest;
@@ -3070,12 +3071,12 @@ public class PlayerActivity extends Activity {
         return getIntent().hasExtra("pageTitle") && player != null && !player.isCurrentMediaItemLive();
     }
 
-    /** Pick the built-in subtitle index or open the additional Zimubaba web search. */
+    /** Pick a subtitle source without changing the existing OpenSubtitles and Zimubaba flows. */
     void searchSubs() {
         if (!playerUiActive()) return;
         final ExoPlayer expectedPlayer = player;
         final int expectedGeneration = playbackGeneration;
-        sheet("Sumber pencarian subtitle", new String[]{"OpenSubtitles", "Zimubaba.xyz"}, (d, source) -> {
+        sheet("Sumber pencarian subtitle", new String[]{"OpenSubtitles", "Zimubaba.xyz", "SubtitleCat"}, (d, source) -> {
             if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
             if (source == 1) {
                 String root = "https://zimubaba.xyz/";
@@ -3084,9 +3085,65 @@ public class PlayerActivity extends Activity {
                     .putExtra("subtitle_download_return", true), REQ_ZIMUBABA);
                 return;
             }
+            if (source == 2) {
+                showSubtitleCatModes(expectedPlayer, expectedGeneration);
+                return;
+            }
             if (source != 0) return;
             searchOpenSubtitlesLanguage(expectedPlayer, expectedGeneration);
         });
+    }
+
+    /** SubtitleCat offers automatic title search or a manually supplied release-detail URL. */
+    private void showSubtitleCatModes(ExoPlayer expectedPlayer, int expectedGeneration) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+        sheet("SubtitleCat", new String[]{"Cari otomatis berdasarkan judul", "Download Original SRT dari URL detail (.html)"}, (d, mode) -> {
+            if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+            if (mode == 0) {
+                String title = History.cleanTitle(String.valueOf(getIntent().getStringExtra("pageTitle")),
+                    String.valueOf(getIntent().getStringExtra("site")));
+                String searchUrl;
+                try {
+                    searchUrl = "https://www.subtitlecat.com/index.php?search="
+                        + java.net.URLEncoder.encode(title, "UTF-8");
+                } catch (Exception ignored) {
+                    searchUrl = "https://www.subtitlecat.com/";
+                }
+                openSubtitleCat(expectedPlayer, expectedGeneration, searchUrl, false);
+            } else if (mode == 1) {
+                android.widget.EditText input = new android.widget.EditText(this);
+                input.setSingleLine(true);
+                input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+                input.setHint("https://www.subtitlecat.com/subs/...html");
+                new AlertDialog.Builder(this).setTitle("URL halaman subtitle SubtitleCat").setView(input)
+                    .setPositiveButton("Buka", (dialog, which) -> {
+                        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+                        String address = input.getText().toString().trim();
+                        if (!validSubtitleCatDetailUrl(address)) {
+                            say("URL SubtitleCat harus berupa halaman detail .html");
+                            return;
+                        }
+                        openSubtitleCat(expectedPlayer, expectedGeneration, address, true);
+                    }).setNegativeButton(android.R.string.cancel, null).show();
+            }
+        });
+    }
+
+    private boolean validSubtitleCatDetailUrl(String address) {
+        try {
+            java.net.URL u = new java.net.URL(address);
+            return "https".equalsIgnoreCase(u.getProtocol())
+                && "www.subtitlecat.com".equalsIgnoreCase(u.getHost())
+                && u.getPath().matches("(?i).+\\.html$") && u.getUserInfo() == null;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private void openSubtitleCat(ExoPlayer expectedPlayer, int expectedGeneration, String address, boolean autoOriginal) {
+        if (!currentPlayerUi(expectedPlayer) || playbackGeneration != expectedGeneration) return;
+        subtitleCatGeneration = expectedGeneration;
+        startActivityForResult(WebActivity.open(this, "SubtitleCat", "https://www.subtitlecat.com/", address)
+            .putExtra("subtitle_download_return", true)
+            .putExtra("subtitlecat_auto_original", autoOriginal), REQ_SUBTITLECAT);
     }
 
     /** Existing native search: choose language, then a matching subtitle release. */
@@ -4043,6 +4100,25 @@ public class PlayerActivity extends Activity {
                             installLocalSubtitle(Uri.fromFile(downloaded));
                         else say("Subtitle Zimubaba tidak valid");
                     } catch (IOException e) { say("Subtitle Zimubaba tidak valid"); }
+                }
+            }
+            return;
+        }
+        if (req == REQ_SUBTITLECAT) {
+            int expectedGeneration = subtitleCatGeneration;
+            subtitleCatGeneration = -1;
+            if (res == RESULT_OK && data != null && playerUiActive()
+                    && expectedGeneration >= 0 && playbackGeneration == expectedGeneration) {
+                String path = data.getStringExtra("subtitle_file");
+                if (path != null) {
+                    java.io.File downloaded = new java.io.File(path);
+                    java.io.File allowedDir = new java.io.File(getCacheDir(), "zimubaba-subs");
+                    try {
+                        String allowed = allowedDir.getCanonicalPath() + java.io.File.separator;
+                        if (downloaded.isFile() && downloaded.getCanonicalPath().startsWith(allowed))
+                            installLocalSubtitle(Uri.fromFile(downloaded));
+                        else say("SubtitleCat: file hasil unduhan tidak valid");
+                    } catch (IOException e) { say("SubtitleCat: file hasil unduhan tidak valid"); }
                 }
             }
             return;

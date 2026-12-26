@@ -534,6 +534,26 @@ public class WebActivity extends Activity {
             wl.topMargin = h;
         }
         root.addView(web, wl);
+        if (subtitleReturnMode() && "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))) {
+            subtitleCatAction = new TextView(this);
+            subtitleCatAction.setText("SubtitleCat  ⋮");
+            subtitleCatAction.setTextColor(Color.WHITE);
+            subtitleCatAction.setTextSize(12);
+            subtitleCatAction.setGravity(Gravity.CENTER);
+            subtitleCatAction.setPadding(Home.dp(this, 12), Home.dp(this, 7), Home.dp(this, 12), Home.dp(this, 7));
+            android.graphics.drawable.GradientDrawable subtitleCatBg = new android.graphics.drawable.GradientDrawable();
+            subtitleCatBg.setColor(Color.rgb(20, 75, 110));
+            subtitleCatBg.setCornerRadius(Home.dp(this, 18));
+            subtitleCatAction.setBackground(subtitleCatBg);
+            subtitleCatAction.setElevation(Home.dp(this, 6));
+            subtitleCatAction.setOnClickListener(v -> showSubtitleCatActions());
+            FrameLayout.LayoutParams subtitleCatLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+            subtitleCatLp.topMargin = Home.dp(this, App.prefs.getBoolean("urlbar", false) ? 36 : 10);
+            subtitleCatLp.rightMargin = Home.dp(this, 10);
+            root.addView(subtitleCatAction, subtitleCatLp);
+            FloatingButtonDrag.attach(subtitleCatAction, root, "subtitlecat_action");
+        }
+        // Keep a compact icon-only fallback action. The in-page chip already carries
         // Keep a compact icon-only fallback action. The in-page chip already carries
         // the player label; a wide text banner covered site controls and video content.
         nativePlayButton = new TextView(this);
@@ -2010,8 +2030,13 @@ public class WebActivity extends Activity {
         final String resultName = safeName;
         // Keep the validated cache file for the active player, and additionally publish
         // a separate user-visible copy for Vivaldi / srthtml.
-        boolean archived = saveZimubabaSubtitleCopy(temp, resultName, ext);
-        File ready = new File(temp.getParentFile(), "zimubaba_" + System.currentTimeMillis() + "." + ext);
+        boolean subtitleCat = "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"));
+        String sourcePrefix = subtitleCat ? "subtitlecat" : "zimubaba";
+        boolean archived = saveWebSubtitleCopy(temp, resultName, ext, sourcePrefix);
+        // SubtitleCat uses the release's real filename in cache as well as Downloads.
+        // Keep the timestamp-only temporary name for Zimubaba to avoid changing its flow.
+        File ready = new File(temp.getParentFile(),
+            subtitleCat ? resultName : sourcePrefix + "_" + System.currentTimeMillis() + "." + ext);
         if (!temp.renameTo(ready)) {
             try (java.io.FileInputStream in = new java.io.FileInputStream(temp);
                  FileOutputStream out = new FileOutputStream(ready)) {
@@ -2037,11 +2062,12 @@ public class WebActivity extends Activity {
      * or srthtml. This runs only after the original Zimubaba file has passed validation;
      * it does not change the existing blob capture, network download, or player handoff.
      */
-    private boolean saveZimubabaSubtitleCopy(File source, String originalName, String ext) {
+    private boolean saveWebSubtitleCopy(File source, String originalName, String ext, String sourcePrefix) {
         if (source == null || !source.isFile()) return false;
         String mime = "vtt".equals(ext) ? "text/vtt"
             : "srt".equals(ext) ? "application/x-subrip" : "text/plain";
-        String displayName = "zimubaba_" + System.currentTimeMillis() + "_" + originalName;
+        String displayName = "subtitlecat".equals(sourcePrefix)
+            ? originalName : sourcePrefix + "_" + System.currentTimeMillis() + "_" + originalName;
         Uri inserted = null;
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -2956,6 +2982,16 @@ public class WebActivity extends Activity {
         pageReady = true;
         scheduleXDramaDiagnostics(expectedWeb, url, expectedNavigation, expectedEpisodeRequest);
         if (urlBar != null) urlBar.setText(url);
+        injectSubtitleCatOriginalLinks(expectedWeb, url, expectedNavigation);
+        if (subtitleReturnMode() && "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))
+                && getIntent().getBooleanExtra("subtitlecat_auto_original", false)
+                && !subtitleCatAutoDownloadStarted && isSubtitleCatDetail(url)) {
+            String original = subtitleCatOriginalUrl(url);
+            if (original != null) {
+                subtitleCatAutoDownloadStarted = true;
+                download(original, expectedWeb.getSettings().getUserAgentString(), "", "application/x-subrip", -1L);
+            }
+        }
         if (pageError) { resumePendingEpisode(); return; }
         cloudflareCheck(expectedWeb);
         expectedWeb.evaluateJavascript(DL_HOOK, null);
@@ -3337,6 +3373,74 @@ public class WebActivity extends Activity {
     }
 
     TextView urlBar;   // null unless Settings, Address bar is on
+    TextView subtitleCatAction; // SubtitleCat actions, only in the Player subtitle hand-off flow
+    boolean subtitleCatAutoDownloadStarted;
+
+    private boolean isSubtitleCatDetail(String address) {
+        if (address == null) return false;
+        try {
+            java.net.URL parsed = new java.net.URL(address);
+            return "https".equalsIgnoreCase(parsed.getProtocol())
+                && "www.subtitlecat.com".equalsIgnoreCase(parsed.getHost())
+                && parsed.getPath().matches("(?i).+\\.html$") && parsed.getUserInfo() == null;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private String subtitleCatOriginalUrl(String detailUrl) {
+        if (!isSubtitleCatDetail(detailUrl)) return null;
+        try {
+            java.net.URL parsed = new java.net.URL(detailUrl);
+            String path = parsed.getPath();
+            path = path.substring(0, path.length() - 5) + "-orig.srt";
+            return new java.net.URL(parsed.getProtocol(), parsed.getHost(), parsed.getPort(), path).toString();
+        } catch (Exception ignored) { return null; }
+    }
+
+    /** Add a direct Original SRT link beside each release on SubtitleCat search results. */
+    private void injectSubtitleCatOriginalLinks(WebView expectedWeb, String pageUrl, int expectedNavigation) {
+        if (!subtitleReturnMode() || !"SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"))
+                || expectedWeb == null || !webCallbackActive(expectedWeb)
+                || pageUrl == null || !pageUrl.startsWith("https://www.subtitlecat.com/")
+                || !pageUrl.contains("index.php?search=")) return;
+        final String script = "(function(){try{"
+            + "document.querySelectorAll(\"a[href*='/subs/']\").forEach(function(a){"
+            + "var u=new URL(a.href,location.href);if(u.host!=='www.subtitlecat.com'||!/\\.html$/i.test(u.pathname)||a.dataset.streamhubOrig)return;"
+            + "a.dataset.streamhubOrig='1';var p=u.pathname.replace(/\\.html$/i,'-orig.srt');"
+            + "var b=document.createElement('a');b.href=u.origin+p;b.textContent='Download Original SRT';"
+            + "b.style.cssText='display:inline-block;margin:4px 8px;padding:5px 9px;border-radius:5px;background:#164b6e;color:white;font-size:12px;text-decoration:none';"
+            + "a.insertAdjacentElement('afterend',b);});}catch(e){}})();";
+        expectedWeb.evaluateJavascript(script, null);
+    }
+
+    private void showSubtitleCatActions() {
+        if (!webCallbackActive(web) || !resumed) return;
+        String currentUrl = web.getUrl();
+        boolean detail = isSubtitleCatDetail(currentUrl);
+        ArrayList<String> choices = new ArrayList<>();
+        ArrayList<Runnable> actions = new ArrayList<>();
+        choices.add(detail ? "Pilih bahasa / unduh dari halaman ini" : "Hasil pencarian SubtitleCat");
+        actions.add(() -> { });
+        if (detail) {
+            choices.add("Download Original SRT");
+            actions.add(() -> {
+                String original = subtitleCatOriginalUrl(web.getUrl());
+                if (original == null) { toast("URL Original SRT tidak valid"); return; }
+                download(original, web.getSettings().getUserAgentString(), "", "application/x-subrip", -1L);
+            });
+        }
+        choices.add("Ubah / masukkan URL SubtitleCat");
+        actions.add(this::editAddress);
+        final PendingPageDialog[] pending = new PendingPageDialog[1];
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("SubtitleCat")
+            .setItems(choices.toArray(new String[0]), (d, which) -> {
+                if (which >= 0 && which < actions.size()
+                        && pending[0] != null && pending[0].resolve()) actions.get(which).run();
+            }).create();
+        pending[0] = newPageDialog(web, currentUrl, () -> { }, dialog);
+        if (pending[0] != null) pending[0].show();
+    }
+
+    /** Type an address (or words to search for) and go there. */
 
     /** Type an address (or words to search for) and go there. */
     void editAddress() {
