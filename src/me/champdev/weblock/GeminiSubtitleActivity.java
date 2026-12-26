@@ -1120,7 +1120,7 @@ public final class GeminiSubtitleActivity extends Activity {
                 correctionButton.setVisibility(View.VISIBLE);
             }
             Log.w("StreamHubGeminiFlow", "stage=invalid_answer_minimum_batch taskId=" + taskId
-                + " cueId=" + activeBatchIndexes.get(0) + 1);
+                + " cueId=" + (activeBatchIndexes.get(0) + 1));
             return;
         }
 
