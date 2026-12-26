@@ -1917,6 +1917,13 @@ public class PlayerActivity extends Activity {
                         break;
                     }
                 }
+                // General handoff diagnostics for all sites. Presence only: never expose credential values.
+                detail.append("\\n\\nDiagnostik handoff:")
+                    .append("\\nAuthorization teramati: ").append(getIntent().getBooleanExtra("handoffAuthObserved", false) ? "ya" : "tidak")
+                    .append("\\nCookie tersedia: ").append(getIntent().getBooleanExtra("handoffCookiePresent", false) ? "ya" : "tidak")
+                    .append("\\nReferer tersedia: ").append(getIntent().getBooleanExtra("handoffRefererPresent", false) ? "ya" : "tidak")
+                    .append("\\nOrigin tersedia: ").append(getIntent().getBooleanExtra("handoffOriginPresent", false) ? "ya" : "tidak")
+                    .append("\\nSitus: ").append(getIntent().getStringExtra("site") == null ? "unknown" : getIntent().getStringExtra("site"));
                 LinearLayout errorBox = new LinearLayout(PlayerActivity.this);
                 errorBox.setOrientation(LinearLayout.VERTICAL);
                 errorBox.setPadding(32, 20, 32, 8);
