@@ -91,6 +91,15 @@ public class PlayerActivity extends Activity {
     android.view.TextureView texture;   // Crop and Stretch draw here (see fit)
     boolean onTexture;
     TextView subtitle, title, time, timeTotal, notice;
+    TextView wallClock;   // device-local time, independent of the auto-hiding playback controls
+    final Runnable wallClockTick = new Runnable() {
+        @Override public void run() {
+            if (wallClock == null || isFinishing() || isDestroyed()) return;
+            wallClock.setText(new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(new java.util.Date()));
+            long untilNextMinute = 60000L - (System.currentTimeMillis() % 60000L);
+            App.main.postDelayed(this, Math.max(1000L, untilNextMinute));
+        }
+    };
     View spinner;
     ImageView playPause;
     SeekBar seek, miniSeek;
@@ -847,6 +856,24 @@ public class PlayerActivity extends Activity {
         debug.setVisibility(View.GONE);
         root.addView(debug, new FrameLayout.LayoutParams(-2, -1, Gravity.END));
 
+        // Keep the device-local clock visible even when playback controls fade out.
+        wallClock = new TextView(this);
+        wallClock.setTextColor(Color.WHITE);
+        wallClock.setTextSize(14);
+        wallClock.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        wallClock.setGravity(Gravity.CENTER);
+        wallClock.setPadding(dp(10), dp(5), dp(10), dp(5));
+        wallClock.setBackground(Home.rounded(0x99000000, dp(8)));
+        wallClock.setClickable(false);
+        wallClock.setFocusable(false);
+        wallClock.setElevation(dp(24));
+        wallClock.setVisibility(View.VISIBLE);
+        wallClock.setAlpha(1f);
+        wallClock.setText(new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(new java.util.Date()));
+        FrameLayout.LayoutParams clockParams = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        clockParams.setMargins(0, dp(12), dp(16), 0);
+        root.addView(wallClock, clockParams);
+
         if (android.os.Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         root.setOnApplyWindowInsetsListener((v, in) -> {
             int l = 0, t = 0, r = 0, bt = 0;
@@ -859,6 +886,9 @@ public class PlayerActivity extends Activity {
             cutTop = t;
             cutRight = r;
             debug.setPadding(dp(8), dp(10) + t, dp(8) + r, dp(10) + bt);   // clear of a camera cutout and the bottom edge
+            FrameLayout.LayoutParams insetClockParams = (FrameLayout.LayoutParams) wallClock.getLayoutParams();
+            insetClockParams.setMargins(0, dp(12) + t, dp(16) + r, 0);
+            wallClock.setLayoutParams(insetClockParams);
             int pad2 = dp(16);
             topBar.setPadding(dp(4) + l, dp(10) + t, pad2 + r, dp(26));
             bottomBar.setPadding(pad2 + l, dp(30), pad2 + r, dp(10) + bt);
@@ -867,6 +897,13 @@ public class PlayerActivity extends Activity {
         root.setOnClickListener(v -> { if (panel != null) closePanel(); else if (controls.getVisibility() == View.VISIBLE) hideControls(); else showControls(); });
         root.setOnTouchListener(this::swipe);
         setContentView(root);
+        // Start the clock only after buildUi() has created and attached it; onStart may have run earlier.
+        if (wallClock != null) {
+            wallClock.setVisibility(View.VISIBLE);
+            wallClock.setAlpha(1f);
+            wallClockTick.run();
+            wallClock.bringToFront();
+        }
         root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
@@ -3595,6 +3632,14 @@ public class PlayerActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         offScreen = false;
+        App.main.removeCallbacks(wallClockTick);
+        // onStart can run before asynchronous URL validation has completed and buildUi() has created the clock.
+        if (wallClock != null) {
+            wallClock.setVisibility(View.VISIBLE);
+            wallClock.setAlpha(1f);
+            wallClockTick.run();
+            wallClock.bringToFront();
+        }
         // These UI/decoder sampling loops are only useful while the player is visible.
         // A stopped Activity may be retained (for example while another Activity is on top),
         // so restart them here rather than letting their Runnables keep the old Activity alive.
@@ -3621,6 +3666,7 @@ public class PlayerActivity extends Activity {
 
     @Override protected void onStop() {
         offScreen = true;
+        App.main.removeCallbacks(wallClockTick);
         if (spinner != null) spinner.setVisibility(View.GONE);
         if (subtitle != null) subtitle.setVisibility(View.GONE);
         App.main.removeCallbacks(tick);
@@ -4043,6 +4089,7 @@ public class PlayerActivity extends Activity {
         syncGeneration = -1;
         syncCues = null;
         App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(wallClockTick);
         App.main.removeCallbacks(debugTick);
         App.main.removeCallbacks(barLoop);
         App.main.removeCallbacks(backStep);
@@ -4074,6 +4121,7 @@ public class PlayerActivity extends Activity {
         scrobble("stop");
         if (getIntent().hasExtra("mime")) Iptv.saveHealth();
         App.main.removeCallbacks(tick);
+        App.main.removeCallbacks(wallClockTick);
         App.main.removeCallbacks(debugTick);
         App.main.removeCallbacks(barLoop);
         App.main.removeCallbacks(backStep);
