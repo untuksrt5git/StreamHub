@@ -96,6 +96,7 @@ final class Sniffer {
         manifests.clear();
         since = 0;
         last = null;
+        latestHtml5 = null;
         requestSerial = 0;
         handedSerial = -1;
         subs.clear();
@@ -132,6 +133,7 @@ final class Sniffer {
         handed = folder(h.url);
         since = manifests.size();
         handedSerial = requestSerial;
+        latestHtml5 = null;
     }
 
     // Only streams requested after the last hand-off belong to the next page selection.
@@ -218,14 +220,30 @@ final class Sniffer {
         html5(url, headers, isMp4(url));
     }
 
-    /** Preserve the explicit MP4 type reported by HTMLMediaElement even when the CDN URL has no file suffix. */
+    /** Preserve the explicit media type reported by HTMLMediaElement, including extensionless MP4 and DASH. */
     void html5(String url, Map<String, String> headers, boolean progressiveMp4) {
+        html5(url, headers, progressiveMp4, false);
+    }
+
+    /**
+     * Register the exact source selected by a live HTML5 video element.
+     * This is kept separately from the network candidate ranking: pages often request an ad MP4
+     * and the episode HLS/DASH playlist in the same browsing session.
+     */
+    void html5(String url, Map<String, String> headers, boolean progressiveMp4, boolean dash) {
         if (url == null) return;
         Object lock = probeLocks.computeIfAbsent(url, ignored -> new Object());
         synchronized (lock) {
             html5Confirmed.add(url);
             if (progressiveMp4) confirmedMp4.add(url);
-            manifest(url, false, headers, generation);
+            synchronized (this) {
+                long before = requestSerial;
+                manifest(url, dash, headers, generation);
+                // Only promote a candidate accepted in the current generation. Never replace
+                // the active source with a stale, blocked, or otherwise rejected URL.
+                if (requestSerial > before && last != null && url.equals(last.url))
+                    latestHtml5 = last;
+            }
         }
     }
 
@@ -356,6 +374,7 @@ final class Sniffer {
     }
 
     private volatile Hit last;   // the newest stream the page asked for, even one held back as the old one
+    private volatile Hit latestHtml5; // exact source most recently selected by a live HTML5 video element
 
     /** Immutable resolver view of the current best candidate; does not change candidate selection. */
     ResolvedStream bestResolved(String sourcePage, String sourceFrame) {
@@ -369,6 +388,10 @@ final class Sniffer {
 
     /** What the page plays right now, also when it was held back (a switch that did not happen): for the AnantPlayer button. */
     Hit lastSeen() {
+        // A live HTML5 element is stronger evidence than the global request ranking.
+        // Prefer its exact selected source so an earlier ad MP4 cannot beat the episode HLS/DASH.
+        Hit activeHtml5 = latestHtml5;
+        if (activeHtml5 != null) return activeHtml5;
         Hit b = best();
         if (b != null) return b;
         // Do not hand the previous clip back when no new request has appeared since hand-off.

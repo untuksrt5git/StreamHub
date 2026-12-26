@@ -104,6 +104,24 @@ public class SnifferTest {
         check("HTML5-confirmed MP4 is not eligible for another probe", html5.isHtml5Confirmed(signedMp4), true);
         check("different signed URL remains distinct", html5.isHtml5Confirmed(signedMp4 + "&fresh=1"), false);
 
+        // An ad may request a progressive MP4 before the episode player selects HLS.
+        // The native button must use the active HTML5 selection, not Sniffer's MP4-first ranking.
+        Sniffer mixed = new Sniffer(() -> { }, () -> { });
+        String adMp4 = "https://ads.cdn.example/preroll/ad.mp4";
+        String episodeHls = "https://media.cdn.example/series/episode/master.m3u8";
+        mixed.html5(adMp4, null, true, false);
+        mixed.html5(episodeHls, null, false, false);
+        check("legacy ranking demonstrates ad MP4 candidate", mixed.best().url, adMp4);
+        check("active HTML5 episode HLS wins native handoff", mixed.lastSeen().url, episodeHls);
+        mixed.fresh();
+        check("new page clears prior active HTML5 candidate", mixed.lastSeen() == null, true);
+
+        // Without an HTML5 selection, ordinary network Sniffer ranking remains the fallback.
+        Sniffer fallback = new Sniffer(() -> { }, () -> { });
+        fallback.request("https://media.cdn.example/fallback/master.m3u8", null);
+        check("legacy network discovery remains available", fallback.lastSeen().url,
+            "https://media.cdn.example/fallback/master.m3u8");
+
         Rig promo = new Rig().play(SITE1, "https://cdn.e/promo/site-4k/v2/master.m3u8");
         check("a site's promo clip is not a stream", promo.found, 0);
 

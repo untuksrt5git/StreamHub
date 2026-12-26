@@ -2382,10 +2382,8 @@ public class WebActivity extends Activity {
                     if (p.getHost() != null) h.put("Origin", p.getScheme() + "://" + p.getAuthority());
                 } catch (Exception ignored) { }
             }
-            validateMediaUrlAsync(url, this, () -> {
-                if (dash) sniffer.manifest(url, true, h);
-                else sniffer.html5(url, h, mp4);
-            });
+            validateMediaUrlAsync(url, this, () ->
+                sniffer.html5(url, h, mp4, dash));
         }
 
         // A frame saw a playlist go by (found by its content): treat it like a .m3u8 / .mpd request
