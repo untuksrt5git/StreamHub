@@ -282,9 +282,25 @@ public final class GeminiSubtitleActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) return false;
                 Uri uri = request.getUrl();
-                if ("https".equalsIgnoreCase(uri.getScheme())
-                        && "gemini.google.com".equalsIgnoreCase(uri.getHost())) return false;
-                fail("Gemini mencoba membuka halaman di luar gemini.google.com. Tidak ada proses login yang dijalankan.");
+                String scheme = uri == null ? "" : String.valueOf(uri.getScheme());
+                String host = uri == null || uri.getHost() == null ? "" : uri.getHost();
+                String path = uri == null || uri.getPath() == null ? "" : uri.getPath();
+                if ("https".equalsIgnoreCase(scheme)
+                        && "gemini.google.com".equalsIgnoreCase(host)) {
+                    Log.i("StreamHubGeminiFlow", "stage=main_frame_navigation_allowed host=gemini.google.com");
+                    return false;
+                }
+                // Record only destination metadata. Never log query/fragment values because
+                // Google navigation URLs may contain transient session or authorization data.
+                Log.e("StreamHubGeminiFlow", "stage=main_frame_navigation_blocked"
+                    + " scheme=" + scheme
+                    + " host=" + host
+                    + " port=" + (uri == null ? -1 : uri.getPort())
+                    + " path=" + (path.length() > 180 ? path.substring(0, 180) : path)
+                    + " mainFrame=" + request.isForMainFrame());
+                String destination = host.isEmpty() ? "(host tidak diketahui)" : host;
+                fail("Gemini mencoba membuka halaman di luar gemini.google.com (host tujuan: "
+                    + destination + "). Navigasi diblokir; tidak ada proses login yang dijalankan.");
                 return true;
             }
             @Override public void onPageCommitVisible(WebView view, String url) {
