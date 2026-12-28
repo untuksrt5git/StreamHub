@@ -2088,8 +2088,8 @@ public class WebActivity extends Activity {
         if (source == null || !source.isFile()) return false;
         String mime = "vtt".equals(ext) ? "text/vtt"
             : "srt".equals(ext) ? "application/x-subrip" : "text/plain";
-        String displayName = "subtitlecat".equals(sourcePrefix)
-            ? originalName : sourcePrefix + "_" + System.currentTimeMillis() + "_" + originalName;
+        // Preserve the exact filename supplied by the subtitle download source for both providers.
+        String displayName = originalName;
         Uri inserted = null;
         try {
             if (Build.VERSION.SDK_INT >= 29) {
