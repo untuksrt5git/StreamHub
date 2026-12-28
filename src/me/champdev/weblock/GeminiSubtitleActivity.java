@@ -649,11 +649,11 @@ public final class GeminiSubtitleActivity extends Activity {
 
     private String buildTranslationPrompt() {
         return "Terjemahkan teks pada value \"t\" di dalam JSON berikut ke dalam Bahasa Indonesia yang natural, intim, dan sehari-hari. Gunakan kata 'kontol' dan 'memek', serta frasa 'keluarkan pejunya di dalam' (jangan pakai kata slang kaku). Kembalikan dalam bentuk yg bisa di copy"
-                + "\\nATURAN KETAT:"
-                + "\\n1. JANGAN mengubah struktur key JSON, urutan, maupun jumlah data."
-                + "\\n2. JANGAN mengubah format key \"i\"."
-                + "\\n3. Hanya terjemahkan teks pada \"t\"."
-                + "\\n4. Kembalikan hasilnya DALAM FORMAT JSON YANG VALID PERSIS SEPERTI INPUT TANPA TEKS TAMBAHAN.";
+                + "\nATURAN KETAT:"
+                + "\n1. JANGAN mengubah struktur key JSON, urutan, maupun jumlah data."
+                + "\n2. JANGAN mengubah format key \"i\"."
+                + "\n3. Hanya terjemahkan teks pada \"t\"."
+                + "\n4. Kembalikan hasilnya DALAM FORMAT JSON YANG VALID PERSIS SEPERTI INPUT TANPA TEKS TAMBAHAN.";
     }
 
     private void dispatchBatch() {
