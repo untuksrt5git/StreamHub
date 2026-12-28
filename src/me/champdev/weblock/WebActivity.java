@@ -1973,8 +1973,8 @@ public class WebActivity extends Activity {
                             throw new IOException("Data subtitle tidak valid");
                         byte[] bytes = Base64.decode(data.substring(comma + 1), Base64.DEFAULT);
                         if (bytes.length > 30 * 1024 * 1024) throw new IOException("Subtitle melebihi 30 MB");
-                        String fileName = result.optString("name", name).replaceAll("[\\\\/:*?\"<>|]", "_");
-                        if (fileName.trim().isEmpty()) fileName = name;
+                        String fileName = SubtitleFilename.normalize(result.optString("name", name), name,
+                            SubtitleFilename.extensionOf(name, "srt"));
                         writeSubtitleBytes(request, fileName, bytes);
                     } catch (Exception e) {
                         if (request.active()) toast(App.t(R.string.web_download_failed, e.getMessage()));
@@ -2042,8 +2042,8 @@ public class WebActivity extends Activity {
                         throw new IOException("Data subtitle tidak valid");
                     byte[] bytes = Base64.decode(data.substring(comma + 1), Base64.DEFAULT);
                     if (bytes.length > MAX_CAPTURED_BLOB_BYTES) throw new IOException("Subtitle melebihi 30 MB");
-                    String fileName = result.optString("name", name).replaceAll("[\\\\/:*?\\\"<>|]", "_");
-                    if (fileName.trim().isEmpty()) fileName = name;
+                    String fileName = SubtitleFilename.normalize(result.optString("name", name), name,
+                        SubtitleFilename.extensionOf(name, "srt"));
                     writeSubtitleBytes(request, fileName, bytes);
                 } catch (Exception e) {
                     if (request.active()) toast(App.t(R.string.web_download_failed, e.getMessage()));
