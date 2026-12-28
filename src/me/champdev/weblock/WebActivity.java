@@ -2100,7 +2100,9 @@ public class WebActivity extends Activity {
         // Keep the validated cache file for the active player, and additionally publish
         // a separate user-visible copy for Vivaldi / srthtml.
         boolean subtitleCat = "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"));
-        String sourcePrefix = subtitleCat ? "subtitlecat" : "zimubaba";
+        String sourcePrefix = getIntent().getStringExtra("site");
+        if (sourcePrefix == null || sourcePrefix.trim().isEmpty()) sourcePrefix = "website";
+        sourcePrefix = sourcePrefix.replaceAll("[^A-Za-z0-9_-]", "_");
         boolean archived = saveWebSubtitleCopy(temp, resultName, ext, sourcePrefix);
         // SubtitleCat uses the release's real filename in cache as well as Downloads.
         // Keep the timestamp-only temporary name for Zimubaba to avoid changing its flow.
