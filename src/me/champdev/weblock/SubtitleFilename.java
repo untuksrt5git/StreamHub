@@ -41,6 +41,7 @@ final class SubtitleFilename {
         if (value.isEmpty() || "null".equalsIgnoreCase(value)) return null;
         int slash = value.lastIndexOf('/');
         if (slash >= 0) value = value.substring(slash + 1);
+        value = value.replaceFirst("(?i)^(download|unduh)(\\\\s+(subtitle|subtitles|sub|caption))?\\\\s*[:\\\\-–]*\\\\s*", "");
         value = value.replaceAll("[\\\\/:*?\\\"<>|]", "_").trim();
         value = value.replaceAll("^[. ]+|[. ]+$", "");
         if (value.isEmpty()) return null;
