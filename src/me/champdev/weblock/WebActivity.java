@@ -1874,8 +1874,18 @@ public class WebActivity extends Activity {
             if (bytes.length == 0 || bytes.length > MAX_CAPTURED_BLOB_BYTES) return;
             PendingDownload request = pendingBlobDownloads.remove(url);
             if (request != null && request.active()) {
-                String name = URLUtil.guessFileName(url, request.disposition, request.mime);
-                writeSubtitleBytes(request, name, bytes);
+                String fallbackName = URLUtil.guessFileName(url, request.disposition, request.mime);
+                request.expectedWeb.evaluateJavascript("(function(){return window.__dl||''})()", value -> {
+                    if (!request.active()) return;
+                    String pageName = "";
+                    try {
+                        if (value != null && !"null".equals(value))
+                            pageName = new JSONArray("[" + value + "]").getString(0);
+                    } catch (Exception ignored) { }
+                    String name = SubtitleFilename.normalize(pageName, fallbackName,
+                        SubtitleFilename.extensionOf(fallbackName, "srt"));
+                    writeSubtitleBytes(request, name, bytes);
+                });
             } else {
                 capturedSubtitleBlobs.put(url, bytes);
                 while (capturedSubtitleBlobs.size() > 1)
@@ -2059,11 +2069,8 @@ public class WebActivity extends Activity {
             else ext = "vtt";
         } else throw new IOException("Unduhan bukan subtitle SRT/VTT/ASS/SSA");
 
-        String safeName = String.valueOf(name).replaceAll("[\\\\/:*?\"<>|]", "_");
-        if (safeName.trim().isEmpty() || safeName.equals("null")) safeName = "zimubaba." + ext;
-        if (!safeName.toLowerCase(java.util.Locale.ROOT).matches("(?s).*\\.(srt|vtt|ass|ssa)$"))
-            safeName += "." + ext;
-        final String resultName = safeName;
+        String fallbackName = URLUtil.guessFileName(request.url, request.disposition, request.mime);
+        final String resultName = SubtitleFilename.normalize(name, fallbackName, ext);
         // Keep the validated cache file for the active player, and additionally publish
         // a separate user-visible copy for Vivaldi / srthtml.
         boolean subtitleCat = "SubtitleCat".equalsIgnoreCase(getIntent().getStringExtra("site"));
