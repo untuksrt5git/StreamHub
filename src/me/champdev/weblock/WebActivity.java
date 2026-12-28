@@ -2104,10 +2104,12 @@ public class WebActivity extends Activity {
         if (sourcePrefix == null || sourcePrefix.trim().isEmpty()) sourcePrefix = "website";
         sourcePrefix = sourcePrefix.replaceAll("[^A-Za-z0-9_-]", "_");
         boolean archived = saveWebSubtitleCopy(temp, resultName, ext, sourcePrefix);
-        // SubtitleCat uses the release's real filename in cache as well as Downloads.
-        // Keep the timestamp-only temporary name for Zimubaba to avoid changing its flow.
-        File ready = new File(temp.getParentFile(),
-            subtitleCat ? resultName : sourcePrefix + "_" + System.currentTimeMillis() + "." + ext);
+        // Keep the release basename in the player cache for every website. A per-download
+        // directory prevents equal release names from overwriting a file still used by the player.
+        File handoffDir = new File(temp.getParentFile(), "handoff_" + System.currentTimeMillis());
+        if (!handoffDir.isDirectory() && !handoffDir.mkdirs())
+            throw new IOException("Folder handoff subtitle tidak dapat dibuat");
+        File ready = new File(handoffDir, resultName);
         if (!temp.renameTo(ready)) {
             try (java.io.FileInputStream in = new java.io.FileInputStream(temp);
                  FileOutputStream out = new FileOutputStream(ready)) {
