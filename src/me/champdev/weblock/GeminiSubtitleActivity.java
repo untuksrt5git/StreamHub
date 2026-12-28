@@ -161,23 +161,10 @@ public final class GeminiSubtitleActivity extends Activity {
                 if (isFinishing() || isDestroyed() || finished) return;
                 cues.addAll(parsedCues);
                 String requestedLabel = getIntent().getStringExtra(EXTRA_LABEL);
-                // SubFetch caches by URL hash (for example, activehlj.bin.srt); use the
-                // provider's release filename instead of exposing that internal cache name.
-                String label = requestedLabel == null ? "" : requestedLabel.trim();
-                if (label.isEmpty() || "Subtitle".equalsIgnoreCase(label)) {
-                    sourceFileName = parsedFile.getName();
-                } else {
-                    String releaseName = new File(label).getName()
-                        .replaceAll("[\\\\/:*?\\\"<>|]", "_");
-                    String lowerName = releaseName.toLowerCase(Locale.ROOT);
-                    if (!lowerName.endsWith(".srt") && !lowerName.endsWith(".vtt")
-                            && !lowerName.endsWith(".ass") && !lowerName.endsWith(".ssa")) {
-                        String parsedName = parsedFile.getName();
-                        int dot = parsedName.lastIndexOf('.');
-                        releaseName += dot >= 0 ? parsedName.substring(dot) : ".srt";
-                    }
-                    sourceFileName = releaseName;
-                }
+                // Prefer the provider's release label; never expose SubFetch/cache hash names.
+                String parsedName = parsedFile.getName();
+                String parsedExtension = SubtitleFilename.extensionOf(parsedName, "srt");
+                sourceFileName = SubtitleFilename.normalize(requestedLabel, parsedName, parsedExtension);
                 translatedTexts = new String[cues.size()];
                 if (progress != null) {
                     progress.setIndeterminate(false);
@@ -1280,11 +1267,8 @@ public final class GeminiSubtitleActivity extends Activity {
         File directory = getTranslatedDirectory(this);
         if (!directory.isDirectory() && !directory.mkdirs())
             throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
-        String originalName = sourceFileName == null || sourceFileName.trim().isEmpty()
-            ? "subtitle.srt" : new File(sourceFileName).getName();
-        int extensionAt = originalName.lastIndexOf('.');
-        String translatedBaseName = extensionAt > 0 ? originalName.substring(0, extensionAt) : originalName;
-        File output = new File(directory, translatedBaseName + ".id.srt");
+        String originalName = SubtitleFilename.normalize(sourceFileName, "subtitle.srt", "srt");
+        File output = new File(directory, SubtitleFilename.translated(originalName));
         File temporary = new File(directory, output.getName() + ".tmp");
         try (java.io.FileOutputStream stream = new java.io.FileOutputStream(temporary)) {
             stream.write(srt.toString().getBytes(StandardCharsets.UTF_8));
