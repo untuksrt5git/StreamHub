@@ -10,8 +10,8 @@
 
   function usefulName(value) {
     var name = String(value || '').trim();
-    var lower = name.toLowerCase().replace(/\\s+/g, ' ');
-    if (!name || /^(download|unduh)(\\s+(subtitle|subtitles|sub|caption|original(\\s+srt)?|srt))?$/.test(lower)
+    var lower = name.toLowerCase().replace(/\s+/g, ' ');
+    if (!name || /^(download|unduh)(\s+(subtitle|subtitles|sub|caption|original(\s+srt)?|srt))?$/.test(lower)
         || /^(subtitle|subtitles|original srt|original subtitle|srt|file|blob)$/.test(lower)) return '';
     return name.slice(0, 512);
   }
