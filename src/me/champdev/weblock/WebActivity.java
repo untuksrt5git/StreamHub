@@ -1891,7 +1891,21 @@ public class WebActivity extends Activity {
         if (request.url.startsWith("blob:") && blobCaptureEnabled) {
             byte[] captured = capturedSubtitleBlobs.remove(request.url);
             if (captured != null) {
-                writeSubtitleBytes(request, name, captured);
+                // The page may expose the actual download filename for blob-backed subtitles.
+                request.expectedWeb.evaluateJavascript(
+                    "(function(){return window.__dl||''})()",
+                    value -> {
+                        if (!request.active()) return;
+                        String sourceName = name;
+                        try {
+                            if (value != null && !"null".equals(value)) {
+                                String candidate = new JSONArray("[" + value + "]").getString(0);
+                                if (candidate != null && !candidate.trim().isEmpty())
+                                    sourceName = candidate.replaceAll("[\\\\/:*?\\\"<>|]", "_");
+                            }
+                        } catch (Exception ignored) { }
+                        writeSubtitleBytes(request, sourceName, captured);
+                    });
                 return;
             }
             pendingBlobDownloads.put(request.url, request);
