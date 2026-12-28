@@ -783,11 +783,8 @@ public class WebActivity extends Activity {
                 pendingDownload = null;
                 pendingBlobDownloads.clear();
                 pendingBlobDownloadNames.clear();
-
                 blobChunkTransfers.clear();
-
                 capturedSubtitleBlobs.clear();
-
                 capturedSubtitleBlobNames.clear();
                 storagePermissionRequestActive = false;
                 storagePermissionResultReady = false;

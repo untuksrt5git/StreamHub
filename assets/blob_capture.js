@@ -8,15 +8,24 @@
   var captureNames = window.__streamhubZimubabaFilenameCapture === true;
   var namesByUrl = Object.create(null);
 
+  function usefulName(value) {
+    var name = String(value || '').trim();
+    var lower = name.toLowerCase().replace(/\\s+/g, ' ');
+    if (!name || /^(download|unduh)(\\s+(subtitle|subtitles|sub|caption|original(\\s+srt)?|srt))?$/.test(lower)
+        || /^(subtitle|subtitles|original srt|original subtitle|srt|file|blob)$/.test(lower)) return '';
+    return name.slice(0, 512);
+  }
+
   function rememberAnchor(anchor) {
     if (!captureNames || !anchor) return;
     var url = String(anchor.href || '');
     if (url.indexOf('blob:') !== 0) return;
-    var name = anchor.getAttribute('download') || anchor.getAttribute('data-filename')
-      || anchor.getAttribute('title') || anchor.getAttribute('aria-label')
-      || anchor.innerText || anchor.textContent || '';
-    name = String(name).trim().slice(0, 512);
-    if (name) namesByUrl[url] = name;
+    var candidates = [anchor.getAttribute('download'), anchor.getAttribute('data-filename'),
+      anchor.getAttribute('title'), anchor.getAttribute('aria-label'), anchor.innerText, anchor.textContent];
+    for (var i = 0; i < candidates.length; i++) {
+      var name = usefulName(candidates[i]);
+      if (name) { namesByUrl[url] = name; return; }
+    }
   }
 
   if (captureNames) {
@@ -32,7 +41,7 @@
     if (namesByUrl[url]) return namesByUrl[url];
     // DL_HOOK also tracks top-frame anchors; require an exact URL match.
     if (window.__dlUrl === url)
-      return String(window.__dl || window.__dlText || '').trim().slice(0, 512);
+      return usefulName(window.__dl) || usefulName(window.__dlText);
     return '';
   }
 
