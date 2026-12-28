@@ -356,9 +356,9 @@
         "Kembalikan hanya JSON array yang benar.\\n\\n" +
         "KESALAHAN VALIDASI: " + String(correction.validationError || "Format jawaban tidak sesuai.") + "\\n\\n" +
         "ATURAN WAJIB: keluarkan HANYA satu JSON array valid, tanpa Markdown, code fence, pembuka atau penjelasan. " +
-        "Array harus berisi tepat " + correction.items.length + " objek. Setiap objek mempunyai dua kunci: i dan t. " +
-        "Nilai i harus sama persis dengan setiap ID sumber, tanpa hilang, ganda, ditambah, atau diubah. " +
-        "Nilai t harus berisi terjemahan Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh.\\n\\n" +
+        "Array harus berisi tepat " + correction.items.length + " objek. Setiap objek mempunyai dua kunci: id dan text. " +
+        "Nilai id harus sama persis dengan setiap ID sumber, tanpa hilang, ganda, ditambah, atau diubah. " +
+        "Nilai text harus berisi terjemahan Indonesia yang tidak kosong. Pertahankan urutan, makna, dan nama tokoh.\\n\\n" +
         "JAWABAN SEBELUMNYA:\\n" + String(correction.previousAnswer || "").slice(0, 60000) +
         "\\n\\nDATA SUMBER:\\n" + JSON.stringify(correction.items, null, 2) +
         "\\n\\nKeluarkan JSON array lengkap yang benar sekarang.";
