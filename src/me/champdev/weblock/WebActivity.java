@@ -117,9 +117,11 @@ public class WebActivity extends Activity {
         "},true);" +
         "})();";
     // Remember <a download="name"> so blob downloads keep the page's filename
-    static final String DL_HOOK = "if(!window.__wl){window.__wl=1;const c=HTMLAnchorElement.prototype.click;"
-        + "HTMLAnchorElement.prototype.click=function(){window.__dl=this.download;return c.call(this)};"
-        + "addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[download]');if(a)window.__dl=a.download},true);"
+    static final String DL_HOOK = "if(!window.__wl){window.__wl=1;const remember=a=>{if(!a)return;window.__dl=a.download||'';"
+        + "window.__dlText=(a.getAttribute('data-filename')||a.getAttribute('title')||a.getAttribute('aria-label')||a.innerText||a.textContent||'').trim();"
+        + "window.__dlUrl=a.href||''};const c=HTMLAnchorElement.prototype.click;"
+        + "HTMLAnchorElement.prototype.click=function(){remember(this);return c.call(this)};"
+        + "addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a');if(a)remember(a)},true);"
         // On any click, report the TMDB artwork of what was clicked (its card, or the hero it sits in), because
         // player pages often only carry the site logo
         + "const tm=s=>/image\\.tmdb\\.org|\\/t\\/p\\//.test(s);addEventListener('click',e=>{let src='';"
@@ -161,6 +163,7 @@ public class WebActivity extends Activity {
     private final Map<String, BlobChunkTransfer> blobChunkTransfers = new HashMap<>();
     private final Map<String, byte[]> capturedSubtitleBlobs = new java.util.LinkedHashMap<>();
     private final Map<String, PendingDownload> pendingBlobDownloads = new HashMap<>();
+    private final Map<String, String> pendingBlobDownloadNames = new HashMap<>();
 
     private static final class BlobChunkTransfer {
         final StringBuilder encoded = new StringBuilder();
@@ -776,6 +779,7 @@ public class WebActivity extends Activity {
                 deferredPageFinishedUrl = null;
                 pendingDownload = null;
                 pendingBlobDownloads.clear();
+                pendingBlobDownloadNames.clear();
                 blobChunkTransfers.clear();
                 capturedSubtitleBlobs.clear();
                 storagePermissionRequestActive = false;
@@ -1875,17 +1879,10 @@ public class WebActivity extends Activity {
             PendingDownload request = pendingBlobDownloads.remove(url);
             if (request != null && request.active()) {
                 String fallbackName = URLUtil.guessFileName(url, request.disposition, request.mime);
-                request.expectedWeb.evaluateJavascript("(function(){return window.__dl||''})()", value -> {
-                    if (!request.active()) return;
-                    String pageName = "";
-                    try {
-                        if (value != null && !"null".equals(value))
-                            pageName = new JSONArray("[" + value + "]").getString(0);
-                    } catch (Exception ignored) { }
-                    String name = SubtitleFilename.normalize(pageName, fallbackName,
-                        SubtitleFilename.extensionOf(fallbackName, "srt"));
-                    writeSubtitleBytes(request, name, bytes);
-                });
+                String capturedName = pendingBlobDownloadNames.remove(url);
+                String name = SubtitleFilename.normalize(capturedName, fallbackName,
+                    SubtitleFilename.extensionOf(fallbackName, "srt"));
+                writeSubtitleBytes(request, name, bytes);
             } else {
                 capturedSubtitleBlobs.put(url, bytes);
                 while (capturedSubtitleBlobs.size() > 1)
@@ -1894,10 +1891,34 @@ public class WebActivity extends Activity {
         } catch (IllegalArgumentException ignored) { }
     }
 
-    /** Capture a Zimubaba subtitle download inside the app and return it to the active native player. */
+    /** Capture a subtitle download from any supported website and return it to the active native player. */
     private void startSubtitleDownload(PendingDownload request) {
         if (request == null || !request.active()) return;
-        String name = URLUtil.guessFileName(request.url, request.disposition, request.mime);
+        String fallbackName = URLUtil.guessFileName(request.url, request.disposition, request.mime);
+        String script = "(function(){try{const u=" + JSONObject.quote(request.url) + ";"
+            + "let a=null;for(const x of document.querySelectorAll('a')){try{if(x.href===u||"
+            + "(new URL(x.href)).pathname===(new URL(u,location.href)).pathname){a=x;break}}catch(e){}}"
+            + "return JSON.stringify({name:window.__dl||'',label:(a&&(a.getAttribute('data-filename')||"
+            + "a.getAttribute('title')||a.getAttribute('aria-label')||a.innerText||a.textContent)||window.__dlText||'')})"
+            + "}catch(e){return JSON.stringify({name:window.__dl||'',label:window.__dlText||''})}})()";
+        request.expectedWeb.evaluateJavascript(script, value -> {
+            if (!request.active()) return;
+            String pageName = "", pageLabel = "";
+            try {
+                if (value != null && !"null".equals(value)) {
+                    JSONObject metadata = new JSONObject(new JSONArray("[" + value + "]").getString(0));
+                    pageName = metadata.optString("name", "");
+                    pageLabel = metadata.optString("label", "");
+                }
+            } catch (Exception ignored) { }
+            String name = SubtitleFilename.normalize(pageName, pageLabel, fallbackName,
+                SubtitleFilename.extensionOf(fallbackName, "srt"));
+            startSubtitleDownloadResolved(request, name);
+        });
+    }
+
+    private void startSubtitleDownloadResolved(PendingDownload request, String name) {
+        if (request == null || !request.active()) return;
         if (request.url.startsWith("blob:") && blobCaptureEnabled) {
             byte[] captured = capturedSubtitleBlobs.remove(request.url);
             if (captured != null) {
@@ -1919,10 +1940,12 @@ public class WebActivity extends Activity {
                 return;
             }
             pendingBlobDownloads.put(request.url, request);
+            pendingBlobDownloadNames.put(request.url, name);
             request.expectedWeb.postDelayed(() -> {
                 PendingDownload waiting = pendingBlobDownloads.get(request.url);
                 if (waiting == request) {
                     pendingBlobDownloads.remove(request.url);
+                    pendingBlobDownloadNames.remove(request.url);
                     if (request.active()) readSubtitleBlobFallback(request, name);
                 }
             }, 9000L);
@@ -3387,6 +3410,7 @@ public class WebActivity extends Activity {
         handoffWaiting = false;
         pendingDownload = null;
         pendingBlobDownloads.clear();
+        pendingBlobDownloadNames.clear();
         blobChunkTransfers.clear();
         capturedSubtitleBlobs.clear();
         storagePermissionRequestActive = false;
