@@ -1877,9 +1877,9 @@ public class WebActivity extends Activity {
             byte[] bytes = Base64.decode(transfer.encoded.toString(), Base64.DEFAULT);
             if (bytes.length == 0 || bytes.length > MAX_CAPTURED_BLOB_BYTES) return;
             PendingDownload request = pendingBlobDownloads.remove(url);
+            String capturedName = pendingBlobDownloadNames.remove(url);
             if (request != null && request.active()) {
                 String fallbackName = URLUtil.guessFileName(url, request.disposition, request.mime);
-                String capturedName = pendingBlobDownloadNames.remove(url);
                 String name = SubtitleFilename.normalize(capturedName, fallbackName,
                     SubtitleFilename.extensionOf(fallbackName, "srt"));
                 writeSubtitleBytes(request, name, bytes);
