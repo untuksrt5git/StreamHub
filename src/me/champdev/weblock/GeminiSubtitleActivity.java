@@ -161,11 +161,10 @@ public final class GeminiSubtitleActivity extends Activity {
                 if (isFinishing() || isDestroyed() || finished) return;
                 cues.addAll(parsedCues);
                 String requestedLabel = getIntent().getStringExtra(EXTRA_LABEL);
-                // PlayerActivity may copy the selected subtitle into a generic cache filename.
-                // Prefer its original display name so the translated file keeps the release name.
-                sourceFileName = requestedLabel != null
-                        && requestedLabel.toLowerCase(Locale.ROOT).endsWith(".srt")
-                    ? new File(requestedLabel).getName() : parsedFile.getName();
+                // Prefer the provider's release label; never expose SubFetch/cache hash names.
+                String parsedName = parsedFile.getName();
+                String parsedExtension = SubtitleFilename.extensionOf(parsedName, "srt");
+                sourceFileName = SubtitleFilename.normalize(requestedLabel, parsedName, parsedExtension);
                 translatedTexts = new String[cues.size()];
                 if (progress != null) {
                     progress.setIndeterminate(false);
@@ -640,28 +639,18 @@ public final class GeminiSubtitleActivity extends Activity {
             + "2. Urutan objek harus sama persis dengan data sumber.\n"
             + "3. Nilai i wajib dipertahankan persis; jangan menambah, menghapus, menggandakan, atau mengubah ID.\n"
             + "4. Terjemahkan setiap nilai t yang belum valid; tidak boleh kosong.\n"
-            + "5. Gunakan bahasa Indonesia natural dan ringkas seperti subtitle.\n"
+            + "5. Gunakan bahasa Indonesia natural, intim, dan sehari-hari.\n"
             + "6. Keluarkan hanya JSON array valid dengan setiap objek memiliki kunci i dan t.";
     }
 
     private String buildTranslationPrompt() {
-        return "Terjemahkan VALUE (\"t\") dari JSON berikut dari bahasa asli teks sumber (deteksi bahasa secara otomatis) ke Bahasa Indonesia yang sangat natural, sensual, menggoda, penuh hasrat, dan ekspresif (konteks film dewasa JAV). Gunakan bahasa informal sehari-hari yang intim, BUKAN bahasa baku yang kaku. Terjemahan harus ringkas seperti subtitle."
-                + "\n"
-                + "\nATURAN KHUSUS KONTEKS & AUDIO:"
-                + "\n- Jika ada teks hasil Whisper yang terdengar seperti salah tangkap/kata ngawur/nama benda aneh (karena kesalahan dengar audio AI, misal nama makanan/tempat yang tidak nyambung dengan adegan), abaikan arti harfiahnya dan sesuaikan terjemahannya agar tetap masuk akal dengan konteks percintaan/desahan/suasana intim, atau buat sekecil/sesenatural mungkin."
-                + "\n"
-                + "\nIKUTI ATURAN KETAT BERIKUT TANPA KECUALI:"
-                + "\n1. JUMLAH OBJEK HARUS SAMA PERSIS: Array JSON hasil WAJIB memiliki jumlah objek yang sama persis dengan array input. Dilarang keras menambah, menghapus, menggabungkan, atau memisahkan objek."
-                + "\n2. URUTAN HARUS SAMA PERSIS: Urutan objek pada hasil WAJIB identik dengan urutan pada input, berdasarkan nilai \"i\" masing-masing."
-                + "\n3. JANGAN UBAH \"i\": Nilai properti \"i\" pada setiap objek wajib dibiarkan utuh dan sama persis seperti aslinya."
-                + "\n4. TERJEMAHKAN SEMUA & JANGAN KOSONG: Setiap satu pun nilai \"t\" WAJIB diterjemahkan secara individual. Dilarang membiarkan ada teks yang kosong. Jika berupa interjeksi/desahan, sesuaikan ke padanan natural Bahasa Indonesia."
-                + "\n5. STRUKTUR JSON: Kembalikan seluruh data dalam format array of objects yang identik strukturnya dengan input."
-                + "\n6. HANYA JSON SAJA: Keluarkan hanya satu JSON array mentah yang valid. Jangan gunakan Markdown, blok kode, pembuka, penjelasan, atau catatan."
-                + "\n7. PANJANG BARIS: Jaga agar tiap baris maksimal sekitar 40 karakter dan maksimal 2 baris. Jika perlu 2 baris, pisahkan dengan \\n di dalam nilai \"t\"."
-                + "\n8. KONTEKS: Dialog film, pembicara bisa laki-laki atau perempuan."
-                + "\n9. TANDA BACA: Jika teks hanya berupa tanda baca/simbol murni, pertahankan apa adanya.";
+        return "Terjemahkan teks pada value \"text\" di dalam JSON berikut ke dalam Bahasa Indonesia yang natural, intim, dan sehari-hari. Gunakan kata 'kontol' dan 'memek', serta frasa 'keluarkan pejunya di dalam' (jangan pakai kata slang kaku). Kembalikan dalam bentuk yg bisa di copy langsung"
+                + "\nATURAN KETAT:"
+                + "\n1. JANGAN mengubah struktur key JSON, urutan, maupun jumlah data."
+                + "\n2. JANGAN mengubah format key \"i\"."
+                + "\n3. Hanya terjemahkan teks pada \"t\"."
+                + "\n4. Kembalikan hasilnya DALAM FORMAT JSON YANG VALID PERSIS SEPERTI INPUT TANPA TEKS TAMBAHAN.";
     }
-
     private void dispatchBatch() {
         if (finished || taskSent) return;
         activeBatchIndexes.clear();
@@ -1278,12 +1267,8 @@ public final class GeminiSubtitleActivity extends Activity {
         File directory = getTranslatedDirectory(this);
         if (!directory.isDirectory() && !directory.mkdirs())
             throw new IllegalStateException("Folder hasil terjemahan tidak dapat dibuat.");
-        String originalName = sourceFileName == null || sourceFileName.trim().isEmpty()
-            ? "subtitle.srt" : new File(sourceFileName).getName();
-        int dot = originalName.lastIndexOf('.');
-        String baseName = dot > 0 ? originalName.substring(0, dot) : originalName;
-        // Keep the source basename exactly (including Unicode); add only the target-language suffix.
-        File output = new File(directory, baseName + ".id.srt");
+        String originalName = SubtitleFilename.normalize(sourceFileName, "subtitle.srt", "srt");
+        File output = new File(directory, SubtitleFilename.translated(originalName));
         File temporary = new File(directory, output.getName() + ".tmp");
         try (java.io.FileOutputStream stream = new java.io.FileOutputStream(temporary)) {
             stream.write(srt.toString().getBytes(StandardCharsets.UTF_8));
