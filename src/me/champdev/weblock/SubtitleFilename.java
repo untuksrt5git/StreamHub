@@ -41,7 +41,7 @@ final class SubtitleFilename {
         if (value.isEmpty() || "null".equalsIgnoreCase(value)) return null;
         int slash = value.lastIndexOf('/');
         if (slash >= 0) value = value.substring(slash + 1);
-        value = value.replaceFirst("(?i)^(download|unduh)(\\\\s+(subtitle|subtitles|sub|caption))?\\\\s*[:\\\\-–]*\\\\s*", "");
+        value = value.replaceFirst("(?i)^(download|unduh)(\\s+(subtitle|subtitles|sub|caption|original(\\s+srt)?))?\\s*[:–-]*\\s*", "");
         value = value.replaceAll("[\\\\/:*?\\\"<>|]", "_").trim();
         value = value.replaceAll("^[. ]+|[. ]+$", "");
         if (value.isEmpty()) return null;
@@ -49,6 +49,7 @@ final class SubtitleFilename {
         String base = stripSubtitleExtension(value).toLowerCase(Locale.ROOT);
         if (base.isEmpty() || "subtitle".equals(base) || "download".equals(base)
                 || "file".equals(base) || "blob".equals(base) || "unknown".equals(base)
+                || "original srt".equals(base) || "original subtitle".equals(base)
                 || base.endsWith(".bin") || base.matches("[a-f0-9]{20,}")
                 || lower.matches("(?i)^subfetch[_-].*")) return null;
         return value;
