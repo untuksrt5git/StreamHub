@@ -637,18 +637,18 @@ public final class GeminiSubtitleActivity extends Activity {
             + "ATURAN WAJIB:\n"
             + "1. Jumlah objek harus sama persis dengan data sumber.\n"
             + "2. Urutan objek harus sama persis dengan data sumber.\n"
-            + "3. Nilai id wajib dipertahankan persis; jangan menambah, menghapus, menggandakan, atau mengubah ID.\n"
-            + "4. Terjemahkan setiap nilai text yang belum valid; tidak boleh kosong.\n"
-            + "5. Gunakan bahasa Indonesia natural dan ringkas seperti subtitle.\n"
-            + "6. Keluarkan hanya JSON array valid dengan setiap objek memiliki kunci id dan text.";
+            + "3. Nilai i wajib dipertahankan persis; jangan menambah, menghapus, menggandakan, atau mengubah ID.\n"
+            + "4. Terjemahkan setiap nilai t yang belum valid; tidak boleh kosong.\n"
+            + "5. Gunakan bahasa Indonesia natural, intim, dan sehari-hari.\n"
+            + "6. Keluarkan hanya JSON array valid dengan setiap objek memiliki kunci i dan t.";
     }
 
     private String buildTranslationPrompt() {
         return "Terjemahkan teks pada value \"text\" di dalam JSON berikut ke dalam Bahasa Indonesia yang natural, intim, dan sehari-hari. Gunakan kata 'kontol' dan 'memek', serta frasa 'keluarkan pejunya di dalam' (jangan pakai kata slang kaku). Kembalikan dalam bentuk yg bisa di copy langsung"
                 + "\nATURAN KETAT:"
                 + "\n1. JANGAN mengubah struktur key JSON, urutan, maupun jumlah data."
-                + "\n2. JANGAN mengubah format key \"id\"."
-                + "\n3. Hanya terjemahkan teks pada \"text\"."
+                + "\n2. JANGAN mengubah format key \"i\"."
+                + "\n3. Hanya terjemahkan teks pada \"t\"."
                 + "\n4. Kembalikan hasilnya DALAM FORMAT JSON YANG VALID PERSIS SEPERTI INPUT TANPA TEKS TAMBAHAN.";
     }
     private void dispatchBatch() {
@@ -673,7 +673,7 @@ public final class GeminiSubtitleActivity extends Activity {
             batchStart = Math.min(batchStart, index);
             batchEnd = Math.max(batchEnd, index + 1);
             JSONObject item = new JSONObject();
-            try { item.put("id", index + 1); item.put("text", cues.get(index).text); items.put(item); }
+            try { item.put("i", index + 1); item.put("t", cues.get(index).text); items.put(item); }
             catch (Exception ignored) { }
         }
         JSONObject task = new JSONObject();
@@ -911,8 +911,8 @@ public final class GeminiSubtitleActivity extends Activity {
         int acceptedThisRound = 0;
         for (JSONObject item : objects) {
             if (item == null) continue;
-            Object rawId = item.opt("id");
-            Object rawText = item.opt("text");
+            Object rawId = item.opt("i");
+            Object rawText = item.opt("t");
             if (!(rawId instanceof Number) || !(rawText instanceof String)) continue;
             double numericId = ((Number) rawId).doubleValue();
             if (numericId != Math.rint(numericId)) continue;
@@ -928,7 +928,7 @@ public final class GeminiSubtitleActivity extends Activity {
 
         if (acceptedThisRound == 0) {
             retryActiveBatchWithSmallerSize(taskId,
-                "Gemini tidak mengembalikan JSON valid dengan field id dan text.", rawAnswer);
+                "Gemini tidak mengembalikan JSON valid dengan field i dan t.", rawAnswer);
             return;
         }
 
@@ -1165,8 +1165,8 @@ public final class GeminiSubtitleActivity extends Activity {
         for (int i : activeBatchIndexes) {
             JSONObject item = new JSONObject();
             try {
-                item.put("id", i + 1);
-                item.put("text", cues.get(i).text);
+                item.put("i", i + 1);
+                item.put("t", cues.get(i).text);
                 items.put(item);
             } catch (Exception e) {
                 Log.e("StreamHubGeminiFlow", "stage=correction_payload_failed", e);
