@@ -2130,9 +2130,9 @@ public class WebActivity extends Activity {
     }
 
     /**
-     * Publish a second copy in shared Downloads so the user can open it from Vivaldi
-     * or srthtml. This runs only after the original Zimubaba file has passed validation;
-     * it does not change the existing blob capture, network download, or player handoff.
+     * Publish a second copy in shared Downloads after a website subtitle has passed validation.
+     * This shared path serves Zimubaba, SubtitleCat, and future subtitle websites using
+     * subtitle_download_return; it does not alter the underlying download transport.
      */
     private boolean saveWebSubtitleCopy(File source, String originalName, String ext, String sourcePrefix) {
         if (source == null || !source.isFile()) return false;
