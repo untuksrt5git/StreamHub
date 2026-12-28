@@ -167,7 +167,7 @@ public class WebActivity extends Activity {
     private static final int MAX_BLOB_CHUNK_CHARS = 32768;
     private final Map<String, BlobChunkTransfer> blobChunkTransfers = new HashMap<>();
     private final Map<String, byte[]> capturedSubtitleBlobs = new java.util.LinkedHashMap<>();
-    private final Map<String, String> capturedSubtitleBlobNames = new HashMap<>();
+    private final Map<String, String> capturedSubtitleBlobNames = new java.util.LinkedHashMap<>();
     private final Map<String, PendingDownload> pendingBlobDownloads = new HashMap<>();
     private final Map<String, String> pendingBlobDownloadNames = new HashMap<>();
 
@@ -1865,9 +1865,13 @@ public class WebActivity extends Activity {
                 || url == null || !url.startsWith("blob:") || url.length() > 2048
                 || fileName == null || fileName.trim().isEmpty() || fileName.length() > 512) return;
         String name = fileName.trim();
+        capturedSubtitleBlobNames.put(url, name);
+        while (capturedSubtitleBlobNames.size() > 4) {
+            String oldest = capturedSubtitleBlobNames.keySet().iterator().next();
+            capturedSubtitleBlobNames.remove(oldest);
+        }
         BlobChunkTransfer transfer = blobChunkTransfers.get(url);
         if (transfer != null) transfer.fileName = name;
-        if (capturedSubtitleBlobs.containsKey(url)) capturedSubtitleBlobNames.put(url, name);
         if (pendingBlobDownloads.containsKey(url)) pendingBlobDownloadNames.put(url, name);
     }
 
@@ -1890,8 +1894,11 @@ public class WebActivity extends Activity {
             blobChunkTransfers.remove(url);
             return;
         }
-        if ("Zimubaba.xyz".equalsIgnoreCase(getIntent().getStringExtra("site"))
-                && fileName != null && !fileName.trim().isEmpty()) transfer.fileName = fileName.trim();
+        if ("Zimubaba.xyz".equalsIgnoreCase(getIntent().getStringExtra("site"))) {
+            String earlyName = capturedSubtitleBlobNames.get(url);
+            if (earlyName != null && !earlyName.trim().isEmpty()) transfer.fileName = earlyName.trim();
+            if (fileName != null && !fileName.trim().isEmpty()) transfer.fileName = fileName.trim();
+        }
         transfer.encoded.append(chunk);
         transfer.next++;
         transfer.touchedAt = now;
@@ -1903,6 +1910,7 @@ public class WebActivity extends Activity {
             PendingDownload request = pendingBlobDownloads.remove(url);
             String pendingName = pendingBlobDownloadNames.remove(url);
             if (request != null && request.active()) {
+                capturedSubtitleBlobNames.remove(url);
                 String fallbackName = URLUtil.guessFileName(url, request.disposition, request.mime);
                 String name = SubtitleFilename.normalize(transfer.fileName, pendingName, fallbackName,
                     SubtitleFilename.extensionOf(fallbackName, "srt"));
