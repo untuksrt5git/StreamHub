@@ -163,8 +163,11 @@ public final class GeminiSubtitleActivity extends Activity {
                 String requestedLabel = getIntent().getStringExtra(EXTRA_LABEL);
                 // PlayerActivity may copy the selected subtitle into a generic cache filename.
                 // Prefer its original display name so the translated file keeps the release name.
-                sourceFileName = requestedLabel != null
-                        && requestedLabel.toLowerCase(Locale.ROOT).endsWith(".srt")
+                String labelLower = requestedLabel == null ? "" : requestedLabel.toLowerCase(Locale.ROOT);
+                boolean hasSubtitleExtension = labelLower.endsWith(".srt")
+                    || labelLower.endsWith(".vtt") || labelLower.endsWith(".ass")
+                    || labelLower.endsWith(".ssa");
+                sourceFileName = hasSubtitleExtension
                     ? new File(requestedLabel).getName() : parsedFile.getName();
                 translatedTexts = new String[cues.size()];
                 if (progress != null) {
