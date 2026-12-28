@@ -8,6 +8,7 @@
   var captureNames = window.__streamhubZimubabaFilenameCapture === true;
   var namesByUrl = Object.create(null);
   var namesByBlob = typeof WeakMap === 'function' ? new WeakMap() : null;
+  var namesByResponse = typeof WeakMap === 'function' ? new WeakMap() : null;
 
   function usefulName(value) {
     var name = String(value || '').trim();
@@ -99,11 +100,29 @@
         return anchorClick.apply(this, arguments);
       };
     } catch (e) { }
+    // Keep the original fetch URL as well as the final response URL. Zimubaba's
+    // /download/<id>/<release-name>.srt path can be redirected before Response.url
+    // is exposed, so response.url alone may no longer contain the release filename.
+    try {
+      if (typeof window.fetch === 'function' && namesByResponse) {
+        var originalFetch = window.fetch;
+        window.fetch = function () {
+          var args = Array.prototype.slice.call(arguments);
+          var input = args[0];
+          var requestUrl = input && typeof input.url === 'string' ? input.url : String(input || '');
+          var requestName = urlName(requestUrl);
+          return originalFetch.apply(this, args).then(function (response) {
+            if (requestName) namesByResponse.set(response, requestName);
+            return response;
+          });
+        };
+      }
+    } catch (e) { }
     try {
       if (typeof Response !== 'undefined' && Response.prototype.blob) {
         var responseBlob = Response.prototype.blob;
         Response.prototype.blob = function () {
-          var name = responseName(this);
+          var name = responseName(this) || (namesByResponse && namesByResponse.get(this)) || '';
           var result = responseBlob.apply(this, arguments);
           return result.then(function (blob) {
             if (name && namesByBlob) namesByBlob.set(blob, name);
