@@ -1,6 +1,5 @@
 package me.champdev.weblock;
 
-import java.io.File;
 import java.util.Locale;
 
 /** One filename policy for subtitle downloads and translated subtitle output. */
@@ -18,9 +17,14 @@ final class SubtitleFilename {
     }
 
     static String normalize(String preferred, String fallback, String validatedExtension) {
+        return normalize(preferred, null, fallback, validatedExtension);
+    }
+
+    static String normalize(String preferred, String secondary, String fallback, String validatedExtension) {
         String ext = isSubtitleExtension(validatedExtension)
             ? validatedExtension.toLowerCase(Locale.ROOT) : "srt";
         String candidate = usableBase(preferred);
+        if (candidate == null) candidate = usableBase(secondary);
         if (candidate == null) candidate = usableBase(fallback);
         if (candidate == null) candidate = "subtitle";
         return stripSubtitleExtension(candidate) + "." + ext;
