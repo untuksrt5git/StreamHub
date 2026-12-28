@@ -9,6 +9,9 @@
   var namesByUrl = Object.create(null);
   var namesByBlob = typeof WeakMap === 'function' ? new WeakMap() : null;
   var namesByResponse = typeof WeakMap === 'function' ? new WeakMap() : null;
+  var namesByBuffer = typeof WeakMap === 'function' ? new WeakMap() : null;
+  var recentSourceName = '';
+  var recentSourceAt = 0;
 
   function usefulName(value) {
     var name = String(value || '').trim();
@@ -91,7 +94,15 @@
     document.addEventListener('click', function (event) {
       var target = event.target;
       var anchor = target && target.closest ? target.closest('a') : null;
-      if (anchor) rememberAnchor(anchor);
+      if (!anchor) return;
+      rememberAnchor(anchor);
+      // Capture the provider's original /download/<id>/<release>.srt URL before
+      // the site turns its response into an opaque blob: URL.
+      var sourceName = urlName(anchor.href || anchor.getAttribute('href') || '');
+      if (sourceName) {
+        recentSourceName = sourceName;
+        recentSourceAt = Date.now();
+      }
     }, true);
     try {
       var anchorClick = HTMLAnchorElement.prototype.click;
@@ -119,16 +130,52 @@
       }
     } catch (e) { }
     try {
-      if (typeof Response !== 'undefined' && Response.prototype.blob) {
-        var responseBlob = Response.prototype.blob;
-        Response.prototype.blob = function () {
-          var name = responseName(this) || (namesByResponse && namesByResponse.get(this)) || '';
-          var result = responseBlob.apply(this, arguments);
-          return result.then(function (blob) {
-            if (name && namesByBlob) namesByBlob.set(blob, name);
+      if (typeof Response !== 'undefined') {
+        if (Response.prototype.blob) {
+          var responseBlob = Response.prototype.blob;
+          Response.prototype.blob = function () {
+            var name = responseName(this) || (namesByResponse && namesByResponse.get(this)) || '';
+            var result = responseBlob.apply(this, arguments);
+            return result.then(function (blob) {
+              if (name && namesByBlob) namesByBlob.set(blob, name);
+              return blob;
+            });
+          };
+        }
+        // Some site scripts use response.arrayBuffer() and then new Blob([buffer]).
+        // Preserve the original URL filename across that conversion too.
+        if (Response.prototype.arrayBuffer && namesByBuffer) {
+          var responseArrayBuffer = Response.prototype.arrayBuffer;
+          Response.prototype.arrayBuffer = function () {
+            var name = responseName(this) || (namesByResponse && namesByResponse.get(this)) || '';
+            var result = responseArrayBuffer.apply(this, arguments);
+            return result.then(function (buffer) {
+              if (name) namesByBuffer.set(buffer, name);
+              return buffer;
+            });
+          };
+        }
+      }
+    } catch (e) { }
+    try {
+      if (window.Blob && namesByBlob && namesByBuffer && typeof Proxy === 'function') {
+        var NativeBlob = window.Blob;
+        window.Blob = new Proxy(NativeBlob, {
+          construct: function (target, args, newTarget) {
+            var blob = Reflect.construct(target, args, newTarget);
+            var parts = args && args[0];
+            if (parts && typeof parts.length === 'number') {
+              for (var i = 0; i < parts.length; i++) {
+                var part = parts[i], name = part && namesByBuffer.get(part);
+                if (!name && part && part.buffer) name = namesByBuffer.get(part.buffer);
+                if (name) { namesByBlob.set(blob, name); break; }
+              }
+            }
+            if (!namesByBlob.has(blob) && recentSourceName && Date.now() - recentSourceAt < 8000)
+              namesByBlob.set(blob, recentSourceName);
             return blob;
-          });
-        };
+          }
+        });
       }
     } catch (e) { }
     try {
