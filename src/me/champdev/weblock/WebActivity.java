@@ -1822,6 +1822,31 @@ public class WebActivity extends Activity {
         } catch (Exception ignored) { return false; }
     }
 
+    /**
+     * Zimubaba's direct download endpoint embeds the actual release filename in its final
+     * path segment. URLUtil.guessFileName() can reduce that endpoint to "subtitle.srt";
+     * recover the decoded release name from the original request URL before using any
+     * generic WebView label or guessed fallback.
+     */
+    private static String zimubabaReleaseName(String value) {
+        if (value == null || value.isEmpty()) return null;
+        try {
+            java.net.URL url = new java.net.URL(value);
+            String host = url.getHost();
+            if (host == null || !(host.equalsIgnoreCase("zimubaba.xyz")
+                    || host.toLowerCase(java.util.Locale.ROOT).endsWith(".zimubaba.xyz"))) return null;
+            String path = url.getPath();
+            if (path == null || path.isEmpty()) return null;
+            int slash = path.lastIndexOf('/');
+            if (slash < 0 || slash == path.length() - 1) return null;
+            String segment = path.substring(slash + 1);
+            String decoded = java.net.URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8");
+            if (!decoded.matches("(?is).+\\.(srt|vtt|ass|ssa)$")) return null;
+            String normalized = SubtitleFilename.normalize(decoded, null, "srt");
+            return normalized.equals("subtitle.srt") ? null : normalized;
+        } catch (Exception ignored) { return null; }
+    }
+
     private static boolean isSubtitleDownloadCandidate(String url, String name, String mime) {
         String n = String.valueOf(name).toLowerCase(java.util.Locale.ROOT);
         String m = String.valueOf(mime).toLowerCase(java.util.Locale.ROOT);
@@ -1951,8 +1976,12 @@ public class WebActivity extends Activity {
                     pageLabel = metadata.optString("label", "");
                 }
             } catch (Exception ignored) { }
-            String name = SubtitleFilename.normalize(pageName, pageLabel, fallbackName,
-                SubtitleFilename.extensionOf(fallbackName, "srt"));
+            String zimubabaName = "Zimubaba.xyz".equalsIgnoreCase(getIntent().getStringExtra("site"))
+                ? zimubabaReleaseName(request.url) : null;
+            String name = zimubabaName != null ? SubtitleFilename.normalize(zimubabaName, pageName,
+                fallbackName, SubtitleFilename.extensionOf(zimubabaName, "srt"))
+                : SubtitleFilename.normalize(pageName, pageLabel, fallbackName,
+                    SubtitleFilename.extensionOf(fallbackName, "srt"));
             startSubtitleDownloadResolved(request, name);
         });
     }
