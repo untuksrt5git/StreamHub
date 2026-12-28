@@ -1896,11 +1896,13 @@ public class WebActivity extends Activity {
         if (request == null || !request.active()) return;
         String fallbackName = URLUtil.guessFileName(request.url, request.disposition, request.mime);
         String script = "(function(){try{const u=" + JSONObject.quote(request.url) + ";"
-            + "let a=null;for(const x of document.querySelectorAll('a')){try{if(x.href===u||"
-            + "(new URL(x.href)).pathname===(new URL(u,location.href)).pathname){a=x;break}}catch(e){}}"
-            + "return JSON.stringify({name:window.__dl||'',label:(a&&(a.getAttribute('data-filename')||"
-            + "a.getAttribute('title')||a.getAttribute('aria-label')||a.innerText||a.textContent)||window.__dlText||'')})"
-            + "}catch(e){return JSON.stringify({name:window.__dl||'',label:window.__dlText||''})}})()";
+            + "const same=v=>{try{return !!v&&new URL(v,location.href).href===new URL(u,location.href).href}catch(e){return false}};"
+            + "let a=null;for(const x of document.querySelectorAll('a')){if(same(x.href)){a=x;break}}"
+            + "const tracked=same(window.__dlUrl);"
+            + "return JSON.stringify({name:tracked?(window.__dl||''):'',label:(a&&(a.getAttribute('data-filename')||"
+            + "a.getAttribute('title')||a.getAttribute('aria-label')||a.innerText||a.textContent)||"
+            + "(tracked?(window.__dlText||''):'') )})"
+            + "}catch(e){return JSON.stringify({name:'',label:''})}})()";
         request.expectedWeb.evaluateJavascript(script, value -> {
             if (!request.active()) return;
             String pageName = "", pageLabel = "";
@@ -1932,7 +1934,8 @@ public class WebActivity extends Activity {
                             if (value != null && !"null".equals(value)) {
                                 String candidate = new JSONArray("[" + value + "]").getString(0);
                                 if (candidate != null && !candidate.trim().isEmpty())
-                                    sourceName = candidate.replaceAll("[\\\\/:*?\\\"<>|]", "_");
+                                    sourceName = SubtitleFilename.normalize(candidate, name,
+                                        SubtitleFilename.extensionOf(name, "srt"));
                             }
                         } catch (Exception ignored) { }
                         writeSubtitleBytes(request, sourceName, captured);
